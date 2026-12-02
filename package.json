@@ -1,0 +1,10 @@
+{
+  "name": "flux",
+  "private": true,
+  "description": "Flux: a node-based visual effects studio that runs in the browser, phone first.",
+  "scripts": {
+    "test": "node tests/run.js",
+    "format": "prettier --write \"public/js/**/*.js\" tests/run.js",
+    "serve": "cd public && python3 -m http.server 8080"
+  }
+}

@@ -1,0 +1,1197 @@
+// Tenth pack, split out of the user's flower / crystal / sparkle reference clips so every part is its own node:
+// wire cube, wire box swarm, picture to 3D points, 3D dust, tilt in 3D, square particles, grid tracker,
+// color wash, sparkle dust and the repel orb.
+// The wire cube, 3D points and 3D dust share the same camera math and default turn, so chained or layered
+// together they stay locked inside each other.
+import { R, S, C, B, G, hexRGB as hex, rgba } from '../kit.js';
+export const FX10_NODES = [];
+const add = d => FX10_NODES.push(d);
+
+const hash = n => {
+  const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+  return x - Math.floor(x);
+};
+function canvasFor(c) {
+  const s = c.state,
+    W = c.out.w,
+    H = c.out.h;
+  if (!s.cv) s.cv = document.createElement('canvas');
+  if (s.cv.width !== W || s.cv.height !== H) {
+    s.cv.width = W;
+    s.cv.height = H;
+    s.dirty = true;
+  }
+  return s.cv.getContext('2d');
+}
+function due(c, fps) {
+  const s = c.state;
+  if (s.t0 === undefined || c.t < s.t0 || c.t - s.t0 >= 1 / fps) {
+    s.t0 = c.t;
+    return true;
+  }
+  return false;
+}
+// small copy of the input, row 0 at the top: luma plus rgb
+function grid(c, gw) {
+  const s = c.state,
+    gh = Math.max(8, Math.round(gw / c.aspect));
+  if (!c.ins[0]) return null;
+  s.hold = s.hold || {};
+  const buf = c.eng.readSmall(c.ins[0], gw, gh, s.hold),
+    L = new Float32Array(gw * gh),
+    RGB = new Uint8ClampedArray(gw * gh * 3);
+  for (let y = 0; y < gh; y++) {
+    const row = gh - 1 - y;
+    for (let x = 0; x < gw; x++) {
+      const i = (row * gw + x) * 4,
+        o = y * gw + x;
+      L[o] = (0.299 * buf[i] + 0.587 * buf[i + 1] + 0.114 * buf[i + 2]) / 255;
+      RGB[o * 3] = buf[i];
+      RGB[o * 3 + 1] = buf[i + 1];
+      RGB[o * 3 + 2] = buf[i + 2];
+    }
+  }
+  return {
+    L,
+    RGB,
+    gw,
+    gh,
+    col: (o, a = 1, k = 1) =>
+      `rgba(${Math.min(255, RGB[o * 3] * k) | 0},${Math.min(255, RGB[o * 3 + 1] * k) | 0},${Math.min(255, RGB[o * 3 + 2] * k) | 0},${a})`,
+  };
+}
+const OV = `uniform sampler2D uOv;
+vec3 ovGlow(vec2 uv){ vec3 s=vec3(0.); for(int i=0;i<12;i++){ float a=float(i)*.5236+.26; for(int r=1;r<=3;r++){ vec2 o=vec2(cos(a),sin(a))*float(r*r)*.0022*vec2(1./uAspect,1.); vec4 t=texture(uOv,uv+o); s+=t.rgb*t.a/float(r); } } return s/14.; }
+void main(){ vec3 c=T0(vUv)*p_dim; vec4 ov=texture(uOv,vUv); c=c*(1.-ov.a*.5)+ov.rgb*p_gain+ovGlow(vUv)*p_gain*.9; fragColor=vec4(c,1.); }`;
+
+// ---- shared 3D camera (same math as the 3D mesh node) ----------------------------------------
+const VIEW_PARAMS = () => [
+  G('Turn and camera (keep these the same on nodes that should line up)'),
+  R('rx', 'Tilt X', -90, 90, 18, 1, '°'),
+  R('ry', 'Turn Y', -180, 180, -24, 1, '°'),
+  R('rz', 'Roll Z', -180, 180, 0, 1, '°'),
+  R('spin', 'Auto spin', -60, 60, 14, 1, '°/s'),
+  R('zoom', 'Zoom', 0.3, 2.5, 0.85),
+  R('cam', 'Perspective', 1.5, 12, 4.2),
+];
+const viewOf = (c, P) => ({
+  rot: [(P.rx * Math.PI) / 180, ((P.ry + P.spin * c.t) * Math.PI) / 180, (P.rz * Math.PI) / 180],
+  scale: P.zoom,
+  cam: P.cam,
+  asp: c.aspect,
+  W: c.out.w,
+  H: c.out.h,
+});
+function rotv([x, y, z], r) {
+  const cx = Math.cos(r[0]),
+    sx = Math.sin(r[0]),
+    cy = Math.cos(r[1]),
+    sy = Math.sin(r[1]),
+    cz = Math.cos(r[2]),
+    sz = Math.sin(r[2]);
+  [y, z] = [y * cx - z * sx, y * sx + z * cx];
+  [x, z] = [x * cy + z * sy, -x * sy + z * cy];
+  [x, y] = [x * cz - y * sz, x * sz + y * cz];
+  return [x, y, z];
+}
+function proj(p, V) {
+  let [x, y, z] = rotv(p, V.rot);
+  x *= V.scale;
+  y *= V.scale;
+  z *= V.scale;
+  const k = V.cam / Math.max(V.cam - z, 0.1);
+  return [((x / V.asp) * k * 0.5 + 0.5) * V.W, (1 - (y * k * 0.5 + 0.5)) * V.H, k, z];
+}
+const CUBE_V = [
+  [-1, -1, -1],
+  [1, -1, -1],
+  [1, 1, -1],
+  [-1, 1, -1],
+  [-1, -1, 1],
+  [1, -1, 1],
+  [1, 1, 1],
+  [-1, 1, 1],
+];
+const CUBE_E = [
+  [0, 1],
+  [1, 2],
+  [2, 3],
+  [3, 0],
+  [4, 5],
+  [5, 6],
+  [6, 7],
+  [7, 4],
+  [0, 4],
+  [1, 5],
+  [2, 6],
+  [3, 7],
+];
+const XFORM = `#version 300 es
+precision highp float; precision highp int;
+uniform vec3 uRot; uniform float uCam; uniform float uAspect; uniform float uScale;
+vec3 rotv(vec3 p){ float cx=cos(uRot.x),sx=sin(uRot.x),cy=cos(uRot.y),sy=sin(uRot.y),cz=cos(uRot.z),sz=sin(uRot.z);
+  p=vec3(p.x,p.y*cx-p.z*sx,p.y*sx+p.z*cx); p=vec3(p.x*cy+p.z*sy,p.y,-p.x*sy+p.z*cy); p=vec3(p.x*cz-p.y*sz,p.x*sz+p.y*cz,p.z); return p; }
+vec4 proj(vec3 p){ p=rotv(p)*uScale; float d=uCam-p.z; float k=uCam/max(d,.1); return vec4(p.x/uAspect*k,p.y*k,(d-uCam)*.15,1.); }
+float hash21(vec2 p){vec3 p3=fract(vec3(p.xyx)*.1031);p3+=dot(p3,p3.yzx+33.33);return fract((p3.x+p3.y)*p3.z);}
+`;
+
+// ------------------------------------------------------------------ wire cube
+// By default the cube holds your picture: it is rebuilt as 3D points inside the box and turns with it,
+// with everything outside the box black. It can also just draw the cube over the picture.
+const flat0 = inside => inside === 1;
+const CUBE_PTS_VERT =
+  XFORM +
+  `
+uniform sampler2D uH; uniform vec2 uGrid; uniform float uDepth; uniform float uThr; uniform vec2 uHalf; uniform float uPt; uniform float uTime; uniform vec2 uRes; uniform vec4 uCrop;
+out vec3 vCol;
+void main(){ int id=gl_VertexID; int nx=int(uGrid.x); vec2 ij=vec2(float(id%nx),float(id/nx)); vec2 uv=(ij+.5)/uGrid;
+  vec3 c=texture(uH,mix(uCrop.xy,uCrop.zw,uv)).rgb; float l=dot(c,vec3(.299,.587,.114)); vCol=c; gl_PointSize=1.;
+  if(l<uThr){ gl_Position=vec4(2.,2.,2.,1.); return; }
+  float h=hash21(ij); vec3 p=vec3((uv.x-.5)*2.*uHalf.x,(uv.y-.5)*2.*uHalf.y,(l-.5)*uDepth+(h-.5)*uDepth*.08);
+  p.xy+=(vec2(h,hash21(ij+7.))-.5)*.004*sin(uTime*1.7+h*6.28);
+  gl_Position=proj(p); float persp=uCam/max(uCam-rotv(p).z*uScale,.1); gl_PointSize=max(1.,uPt*persp*uRes.y/800.); }`;
+add({
+  type: 'wirecube',
+  label: 'Wire cube',
+  cat: 'd3',
+  inputs: 1,
+  optionalInput: true,
+  desc: 'A big glowing wireframe cube with bright corner points, turning in 3D with your picture held inside it as 3D points (or on a flat card), and everything outside the box blacked out. Set Inside to Nothing to just draw the cube over the picture.',
+  frags: {
+    main: OV,
+    comp: `uniform sampler2D uOv; uniform sampler2D uPts;
+vec3 ovGlow(vec2 uv){ vec3 s=vec3(0.); for(int i=0;i<12;i++){ float a=float(i)*.5236+.26; for(int r=1;r<=3;r++){ vec2 o=vec2(cos(a),sin(a))*float(r*r)*.0022*vec2(1./uAspect,1.); vec4 t=texture(uOv,uv+o); s+=t.rgb*t.a/float(r); } } return s/14.; }
+void main(){ vec3 c=texture(uPts,vUv).rgb; vec4 ov=texture(uOv,vUv); c=c*(1.-ov.a*.5)+ov.rgb*p_gain+ovGlow(vUv)*p_gain*.9; fragColor=vec4(c,1.); }`,
+  },
+  params: [
+    G('Inside the cube'),
+    S('inside', 'Inside', ['Your picture as 3D points', 'Your picture on a flat card', 'Nothing (draw over the picture)'], 0),
+    B('autofit', 'Zoom in on the subject', true),
+    R('pfit', 'Picture size in the cube', 0.3, 1.2, 0.9),
+    R('pdepth', 'Picture depth', 0, 2.5, 1.3),
+    R('pdens', 'Point density', 80, 700, 380, 1),
+    R('pdot', 'Dot size', 0.3, 5, 1.6),
+    R('thr', 'Drop dark parts', 0, 0.9, 0.06),
+    R('pgain', 'Picture brightness', 0.3, 4, 1.8),
+    G('Cube'),
+    R('size', 'Cube size', 0.3, 2.5, 1),
+    R('stretch', 'Stretch wide', 0.5, 2, 1),
+    R('alpha', 'Line opacity', 0.1, 1, 0.8),
+    R('lw', 'Line width', 0.5, 4, 1.2, 0.1),
+    R('dots', 'Corner points', 0, 12, 4, 0.5),
+    B('inner', 'Inner cross lines', false),
+    C('color', 'Line color', '#e8eef8'),
+    R('dim', 'Picture brightness (Nothing mode)', 0, 1.2, 1),
+    R('gain', 'Glow', 0.3, 3, 1.2),
+    ...VIEW_PARAMS(),
+  ],
+  render(c) {
+    const s = c.state,
+      P = c.P,
+      W = c.out.w,
+      H = c.out.h,
+      ctx = canvasFor(c),
+      V = viewOf(c, P),
+      inside = P.inside | 0;
+    ctx.clearRect(0, 0, W, H);
+    const pts = CUBE_V.map(v => proj([v[0] * P.size * P.stretch, v[1] * P.size, v[2] * P.size], V));
+    ctx.lineWidth = (P.lw * H) / 900;
+    ctx.strokeStyle = rgba(P.color, P.alpha);
+    ctx.beginPath();
+    for (const [a, b] of CUBE_E) {
+      ctx.moveTo(pts[a][0], pts[a][1]);
+      ctx.lineTo(pts[b][0], pts[b][1]);
+    }
+    if (P.inner) {
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      ctx.lineTo(pts[6][0], pts[6][1]);
+      ctx.moveTo(pts[1][0], pts[1][1]);
+      ctx.lineTo(pts[7][0], pts[7][1]);
+    }
+    ctx.stroke();
+    if (P.dots > 0) {
+      ctx.fillStyle = rgba(P.color, 1);
+      for (const p of pts) {
+        ctx.beginPath();
+        ctx.arc(p[0], p[1], ((P.dots * H) / 900) * p[2], 0, 7);
+        ctx.fill();
+      }
+    }
+    s.tex = c.eng.upload(s.tex, s.cv);
+    if (inside === 2 || !c.ins[0]) {
+      c.run('main', c.out, {}, { uOv: s.tex });
+      return;
+    }
+    // the picture as points inside the box, same camera as the cube
+    const e = c.eng,
+      gl = e.gl,
+      tmp = c.tmp('pts');
+    // find the bright subject's box every few frames so it fills the cube
+    let crop = [0, 0, 1, 1];
+    if (P.autofit && inside !== 1) {
+      if (!s.cropT || c.t - s.cropT > 0.4 || c.t < s.cropT) {
+        s.cropT = c.t;
+        const g = grid(c, 64);
+        if (g) {
+          let x0 = 1e9,
+            y0 = 1e9,
+            x1 = -1,
+            y1 = -1;
+          for (let i = 0; i < g.L.length; i++)
+            if (g.L[i] > Math.max(0.05, P.thr)) {
+              const x = i % g.gw,
+                y = (i / g.gw) | 0;
+              if (x < x0) x0 = x;
+              if (x > x1) x1 = x;
+              if (y < y0) y0 = y;
+              if (y > y1) y1 = y;
+            }
+          if (x1 >= x0 && y1 >= y0) {
+            const m = 1;
+            const t = [
+              Math.max(0, (x0 - m) / g.gw),
+              Math.max(0, 1 - (y1 + 1 + m) / g.gh),
+              Math.min(1, (x1 + 1 + m) / g.gw),
+              Math.min(1, 1 - (y0 - m) / g.gh),
+            ];
+            s.crop = s.crop ? s.crop.map((v, i) => v + (t[i] - v) * 0.5) : t;
+          }
+        }
+      }
+      if (s.crop) crop = s.crop;
+    }
+    // bind only after the subject scan above, which reads pixels through its own framebuffer
+    gl.bindFramebuffer(gl.FRAMEBUFFER, tmp.fbo);
+    gl.viewport(0, 0, tmp.w, tmp.h);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.clearColor(0, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    const pm = e.program('3d:cubepts', { vert: CUBE_PTS_VERT, frag: PTS_FRAG });
+    if (pm) {
+      const ca = (c.aspect * (crop[2] - crop[0])) / Math.max(0.01, crop[3] - crop[1]);
+      const flat = inside === 1,
+        nx = Math.round(flat ? Math.max(P.pdens, 420) : P.pdens),
+        ny = Math.max(2, Math.round(nx / ca));
+      const S = P.size * P.pfit,
+        half = ca >= 1 ? [S * P.stretch, (S * P.stretch) / ca] : [S * ca, S];
+      gl.useProgram(pm.prog);
+      e.setUniforms(
+        pm,
+        {
+          uRot: V.rot,
+          uCam: P.cam,
+          uAspect: c.aspect,
+          uScale: P.zoom,
+          uGrid: [nx, ny],
+          uDepth: flat ? 0 : P.pdepth * P.size,
+          uThr: flat ? -1 : P.thr,
+          uHalf: half,
+          uPt: flat ? Math.max(P.pdot, 2.2) : P.pdot,
+          uTime: c.t,
+          uRes: [tmp.w, tmp.h],
+          uGain: P.pgain,
+          uCrop: crop,
+        },
+        { uH: c.ins[0].tex },
+      );
+      gl.disable(gl.DEPTH_TEST);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE);
+      gl.drawArrays(gl.POINTS, 0, nx * ny);
+      gl.disable(gl.BLEND);
+    }
+    c.run('comp', c.out, {}, { uOv: s.tex, uPts: tmp.tex });
+  },
+});
+
+// ------------------------------------------------------------------ wire box swarm
+add({
+  type: 'wireswarm',
+  label: 'Wire box swarm',
+  cat: 'detect',
+  inputs: 1,
+  desc: 'Lots of small 3D wireframe boxes and solid squares hanging off the bright parts of your picture, in the picture’s colors, tilting together in perspective.',
+  frags: { main: OV },
+  params: [
+    G('Boxes'),
+    R('count', 'Boxes', 4, 200, 90, 1),
+    R('size', 'Box size', 0.005, 0.12, 0.05),
+    R('vary', 'Size variety', 0, 1, 0.7),
+    R('thr', 'Brightness needed', 0, 1, 0.25),
+    R('depth', 'Depth spread', 0, 1, 0.5),
+    R('solid', 'Solid squares', 0, 1, 0.4),
+    R('alpha', 'Line opacity', 0.1, 1, 0.9),
+    S('cmode', 'Color', ['From picture', 'One color'], 0),
+    C('color', 'Line color', '#d8e4ff'),
+    G('Motion'),
+    R('tiltx', 'Tilt X', -60, 60, 20, 1, '°'),
+    R('tilty', 'Tilt Y', -60, 60, -25, 1, '°'),
+    R('sway', 'Sway', 0, 40, 12, 1, '°'),
+    R('spin', 'Each box spins', 0, 2, 0.3),
+    R('drift', 'Drift', 0, 2, 0.5),
+    R('rate', 'Update rate', 6, 30, 24, 1, 'fps'),
+    G('Look'),
+    R('dim', 'Picture brightness', 0, 1.2, 1),
+    R('gain', 'Brightness', 0.3, 3, 1.1),
+  ],
+  render(c) {
+    const s = c.state,
+      P = c.P,
+      W = c.out.w,
+      H = c.out.h,
+      ctx = canvasFor(c);
+    if (due(c, P.rate) || s.dirty) {
+      const g = grid(c, 96);
+      ctx.clearRect(0, 0, W, H);
+      if (g) {
+        const cand = [];
+        for (let i = 0; i < g.L.length; i++) if (g.L[i] > P.thr) cand.push(i);
+        const sway = (P.sway * Math.PI) / 180,
+          ax = (P.tiltx * Math.PI) / 180 + Math.sin(c.t * 0.4) * sway,
+          ay = (P.tilty * Math.PI) / 180 + Math.cos(c.t * 0.33) * sway;
+        ctx.lineWidth = Math.max(1, H / 700);
+        for (let k = 0; k < Math.min(P.count, cand.length); k++) {
+          const i = cand[Math.floor(hash(k * 3.7 + 1) * cand.length)],
+            gx = i % g.gw,
+            gy = (i / g.gw) | 0;
+          const cx = ((gx + 0.5) / g.gw) * W + Math.sin(c.t * 0.5 + k) * P.drift * H * 0.006,
+            cy = ((gy + 0.5) / g.gh) * H + Math.cos(c.t * 0.4 + k * 1.3) * P.drift * H * 0.006;
+          const sz = P.size * H * (1 - P.vary + P.vary * 2 * hash(k * 9.1)),
+            zoff = (hash(k * 5.3) - 0.5) * P.depth * 2;
+          const rot = [ax + c.t * P.spin * (hash(k) - 0.5), ay + c.t * P.spin * (hash(k + 4) - 0.5), 0];
+          const col = P.cmode < 0.5 ? g.col(i, P.alpha, 1.4) : rgba(P.color, P.alpha);
+          if (hash(k * 2.9) < P.solid) {
+            ctx.fillStyle = P.cmode < 0.5 ? g.col(i, 0.75, 1.5) : rgba(P.color, 0.75);
+            const q = sz * 0.5 * (1 + zoff * 0.4);
+            ctx.fillRect(cx - q / 2, cy - q / 2, q, q);
+            continue;
+          }
+          const pv = CUBE_V.map(v => {
+            const [x, y, z] = rotv(v, rot);
+            const kk = 3 / (3 - z * 0.5 - zoff);
+            return [cx + x * sz * 0.5 * kk, cy - y * sz * 0.5 * kk];
+          });
+          ctx.strokeStyle = col;
+          ctx.beginPath();
+          for (const [a, b] of CUBE_E) {
+            ctx.moveTo(pv[a][0], pv[a][1]);
+            ctx.lineTo(pv[b][0], pv[b][1]);
+          }
+          ctx.stroke();
+        }
+      }
+      s.tex = c.eng.upload(s.tex, s.cv);
+      s.dirty = false;
+    }
+    c.run('main', c.out, {}, { uOv: s.tex });
+  },
+});
+
+// ------------------------------------------------------------------ picture to 3D points
+const PTS_VERT =
+  XFORM +
+  `
+uniform sampler2D uH; uniform vec2 uGrid; uniform float uDepth; uniform float uThr; uniform float uFit; uniform float uPt; uniform float uTime; uniform float uJit; uniform vec2 uRes; uniform float uInv;
+out vec3 vCol;
+void main(){ int id=gl_VertexID; int nx=int(uGrid.x); vec2 ij=vec2(float(id%nx),float(id/nx)); vec2 uv=(ij+.5)/uGrid;
+  vec3 c=texture(uH,uv).rgb; float l=dot(c,vec3(.299,.587,.114)); vCol=c; gl_PointSize=1.;
+  if(l<uThr){ gl_Position=vec4(2.,2.,2.,1.); return; }
+  float h=hash21(ij); vec3 j=(vec3(h,hash21(ij+7.),hash21(ij+13.))-.5)*uJit*.06*(.6+.4*sin(uTime*1.7+h*6.28));
+  float z=(uInv>.5?(.5-l):(l-.5))*uDepth;
+  vec3 p=vec3((uv.x-.5)*2.*uAspect*uFit,(uv.y-.5)*2.*uFit,z)+j; gl_Position=proj(p);
+  float persp=uCam/max(uCam-rotv(p).z*uScale,.1); gl_PointSize=max(1.,uPt*persp*uRes.y/800.); }`;
+const PTS_FRAG = `#version 300 es
+precision highp float; in vec3 vCol; out vec4 o; uniform float uGain;
+void main(){ vec2 q=gl_PointCoord-.5; float d=length(q); if(d>.5) discard; o=vec4(vCol*uGain*(.35+.65*smoothstep(.5,.0,d)),1.); }`;
+add({
+  type: 'points3d',
+  label: 'Picture to 3D points',
+  cat: 'd3',
+  inputs: 1,
+  depth: true,
+  desc: 'Turns a flat 2D picture into a 3D cloud of fine dots: brightness becomes depth, dark parts drop away, and it turns in space. Put a Wire cube after it to box it in.',
+  params: [
+    G('Points'),
+    R('detail', 'Point density', 60, 700, 420, 1),
+    R('pt', 'Dot size', 0.3, 6, 2.4),
+    R('depth', 'Depth', 0, 3, 1.2),
+    B('inv', 'Dark parts come forward', false),
+    R('thr', 'Drop dark parts', 0, 0.9, 0.12),
+    R('fit', 'Size in frame', 0.2, 1.5, 1),
+    R('jit', 'Shimmer', 0, 2, 0.3),
+    R('gain', 'Brightness', 0.3, 4, 2.6),
+    C('bg', 'Background', '#000000'),
+    ...VIEW_PARAMS(),
+  ],
+  render(c) {
+    const e = c.eng,
+      gl = e.gl,
+      P = c.P,
+      out = c.out,
+      bg = hex(P.bg);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, out.fbo);
+    gl.viewport(0, 0, out.w, out.h);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.clearColor(bg[0], bg[1], bg[2], 1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    if (!c.ins[0]) return;
+    const pm = e.program('3d:points3d', { vert: PTS_VERT, frag: PTS_FRAG });
+    if (!pm) return;
+    const nx = Math.round(P.detail),
+      ny = Math.max(2, Math.round(nx / c.aspect)),
+      V = viewOf(c, P);
+    gl.useProgram(pm.prog);
+    e.setUniforms(
+      pm,
+      {
+        uRot: V.rot,
+        uCam: P.cam,
+        uAspect: c.aspect,
+        uScale: P.zoom,
+        uGrid: [nx, ny],
+        uDepth: P.depth,
+        uThr: P.thr,
+        uFit: P.fit,
+        uPt: P.pt,
+        uTime: c.t,
+        uJit: P.jit,
+        uRes: [out.w, out.h],
+        uInv: P.inv ? 1 : 0,
+        uGain: P.gain,
+      },
+      { uH: c.ins[0].tex },
+    );
+    gl.disable(gl.DEPTH_TEST);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    gl.drawArrays(gl.POINTS, 0, nx * ny);
+    gl.disable(gl.BLEND);
+  },
+});
+
+// ------------------------------------------------------------------ 3D dust
+add({
+  type: 'dust3d',
+  label: '3D dust',
+  cat: 'd3',
+  inputs: 1,
+  optionalInput: true,
+  desc: 'A cloud of tiny particles floating inside a 3D box that turns with the same camera as the Wire cube. They take their color from your picture, or one color you pick.',
+  frags: { main: OV },
+  params: [
+    G('Dust'),
+    R('count', 'Particles', 50, 4000, 1600, 10),
+    R('size', 'Box size', 0.3, 2.5, 1.1),
+    R('dot', 'Dot size', 0.3, 5, 2.2),
+    R('drift', 'Float', 0, 2, 0.5),
+    R('swirl', 'Swirl', 0, 2, 0.3),
+    S('cmode', 'Color', ['From picture', 'One color', 'Rainbow'], 0),
+    C('color', 'Dust color', '#cfe3ff'),
+    R('alpha', 'Opacity', 0.1, 1, 0.8),
+    R('dim', 'Picture brightness', 0, 1.2, 1),
+    R('gain', 'Glow', 0.3, 3, 1.2),
+    ...VIEW_PARAMS(),
+  ],
+  render(c) {
+    const s = c.state,
+      P = c.P,
+      W = c.out.w,
+      H = c.out.h,
+      ctx = canvasFor(c),
+      V = viewOf(c, P);
+    const g = P.cmode < 0.5 && due(c, 12) ? grid(c, 64) : null;
+    if (g) s.g = g;
+    ctx.clearRect(0, 0, W, H);
+    const n = P.count | 0,
+      t = c.t;
+    for (let k = 0; k < n; k++) {
+      const h1 = hash(k * 1.3),
+        h2 = hash(k * 2.7 + 1),
+        h3 = hash(k * 4.1 + 2),
+        a = t * P.swirl * (0.3 + h1) * 0.3;
+      let x = h1 * 2 - 1 + Math.sin(t * 0.3 * P.drift + k) * 0.05 * P.drift,
+        y = h2 * 2 - 1 + Math.sin(t * 0.23 * P.drift + k * 1.7) * 0.05 * P.drift,
+        z = h3 * 2 - 1;
+      [x, z] = [x * Math.cos(a) - z * Math.sin(a), x * Math.sin(a) + z * Math.cos(a)];
+      const p = proj([x * P.size, y * P.size, z * P.size], V);
+      if (p[0] < 0 || p[1] < 0 || p[0] > W || p[1] > H) continue;
+      let col;
+      if (P.cmode < 0.5 && s.g) {
+        const gx = Math.min(s.g.gw - 1, ((p[0] / W) * s.g.gw) | 0),
+          gy = Math.min(s.g.gh - 1, ((p[1] / H) * s.g.gh) | 0);
+        col = s.g.col(gy * s.g.gw + gx, P.alpha, 1.6);
+      } else if (P.cmode < 1.5) col = rgba(P.color, P.alpha);
+      else col = `hsla(${(h1 * 360 + t * 20) % 360},90%,65%,${P.alpha})`;
+      ctx.fillStyle = col;
+      const r = Math.max(0.6, ((P.dot * H) / 1000) * p[2]);
+      ctx.fillRect(p[0] - r, p[1] - r, r * 2, r * 2);
+    }
+    s.tex = c.eng.upload(s.tex, s.cv);
+    c.run('main', c.out, {}, { uOv: s.tex });
+  },
+});
+
+// ------------------------------------------------------------------ tilt in 3D
+add({
+  type: 'tilt3d',
+  label: 'Tilt in 3D',
+  cat: 'd3',
+  inputs: 1,
+  desc: 'Tilts the whole picture like a flat card leaning in 3D on the X and Y axes, with perspective, while everything on it stays as it is. It can sway on its own.',
+  params: [
+    R('tx', 'Tilt X', -80, 80, 30, 1, '°'),
+    R('ty', 'Tilt Y', -80, 80, -34, 1, '°'),
+    R('rz', 'Roll', -45, 45, -4, 1, '°'),
+    R('sway', 'Sway', 0, 40, 16, 1, '°'),
+    R('speed', 'Sway speed', 0, 2, 0.4),
+    R('persp', 'Perspective', 0.6, 6, 1.7),
+    R('zoom', 'Zoom', 0.3, 2, 0.8),
+    S('bgm', 'Behind it', ['Black', 'Dim picture'], 0),
+    R('edge', 'Edge line', 0, 1, 0.55),
+    C('edgec', 'Edge color', '#ffffff'),
+    R('shade', 'Light falloff', 0, 1, 0.25),
+  ],
+  frag: `
+void main(){ vec2 p=(vUv-.5)*vec2(uAspect,1.)/p_zoom; float ax=radians(p_tx+sin(uTime*p_speed)*p_sway), ay=radians(p_ty+cos(uTime*p_speed*.8)*p_sway), az=radians(p_rz);
+  vec3 u=vec3(1.,0.,0.), v=vec3(0.,1.,0.); mat2 R1=rot(ax); v.yz=R1*v.yz; u.yz=R1*u.yz; mat2 R2=rot(ay); u.xz=R2*u.xz; v.xz=R2*v.xz; mat2 R3=rot(az); u.xy=R3*u.xy; v.xy=R3*v.xy;
+  vec3 n=cross(u,v); vec3 ro=vec3(0.,0.,-p_persp); vec3 rd=normalize(vec3(p,p_persp)); float dn=dot(rd,n);
+  vec3 bg=p_bgm>.5?T0(vUv)*.25:vec3(0.); vec3 col=bg;
+  if(abs(dn)>1e-4){ float t=-dot(ro,n)/dn; if(t>0.){ vec3 h=ro+rd*t; vec2 q=vec2(dot(h,u),dot(h,v)); vec2 uv=q/vec2(uAspect,1.)+.5;
+    if(uv.x>=0.&&uv.x<=1.&&uv.y>=0.&&uv.y<=1.){ col=T0(uv)*(1.-p_shade*clamp((t-p_persp)/p_persp*1.5,0.,1.));
+      vec2 ed=min(uv,1.-uv)*vec2(uAspect,1.); col=mix(col,p_edgec,p_edge*smoothstep(.006,.0,min(ed.x,ed.y))); } } }
+  fragColor=vec4(clamp(col,0.,1.),1.); }`,
+});
+
+// ------------------------------------------------------------------ square particles
+add({
+  type: 'squareparts',
+  label: 'Square particles',
+  cat: 'fx',
+  inputs: 1,
+  desc: 'Breaks the bright parts of the picture into little colored squares of different sizes that float and drift off the subject, like pixels coming loose.',
+  params: [
+    R('size', 'Square scale', 0.01, 0.15, 0.05),
+    R('sq', 'Square size', 0.2, 1.5, 0.95),
+    R('density', 'How many', 0, 1, 0.55),
+    R('thr', 'Brightness needed', 0, 1, 0.18),
+    R('spread', 'Drift distance', 0, 3, 1.6),
+    R('speed', 'Drift speed', 0, 2, 0.45),
+    R('opacity', 'Opacity', 0, 1, 0.95),
+    R('boost', 'Color boost', 0.5, 3, 1.9),
+    R('pic', 'Picture behind', 0, 1, 0.55),
+  ],
+  frag: `
+void main(){ vec3 acc=T0(vUv)*p_pic; vec2 asp=vec2(uAspect,1.);
+  for(int L=0;L<3;L++){ float cs=p_size*(L==0?1.:(L==1?.55:.3)); vec2 g=vUv*asp/cs;
+    for(int j=-1;j<=1;j++) for(int i=-1;i<=1;i++){ vec2 id=floor(g)+vec2(float(i),float(j)); float h=hash21(id+float(L)*17.3); if(h>p_density) continue;
+      vec2 ctr=(id+.5+(hash22(id+float(L))-.5)*.6)*cs/asp; vec3 col=T0(ctr); if(luma(col)<p_thr) continue;
+      vec2 dr=(hash22(id*1.7+3.)-.5)*2.; vec2 pos=ctr+dr*p_spread*cs*(.5+.5*sin(uTime*p_speed+h*6.28))/asp;
+      float sz=cs*(.12+.38*hash11(h*91.7))*p_sq; vec2 d=abs((vUv-pos)*asp); if(max(d.x,d.y)<sz) acc=mix(acc,col*p_boost,p_opacity); } }
+  fragColor=vec4(acc,1.); }`,
+});
+
+// ------------------------------------------------------------------ grid tracker
+add({
+  type: 'gridtrack',
+  label: 'Grid tracker',
+  cat: 'detect',
+  inputs: 1,
+  desc: 'A measuring-grid tracker: white frames marked 0.375 / 0.5 / 0.625, with thin right-angle lines running from the bright points in the picture to the frames, in the picture’s colors.',
+  frags: { main: OV },
+  params: [
+    R('count', 'Points', 5, 200, 70, 1),
+    R('thr', 'Brightness needed', 0, 1, 0.3),
+    R('bands', 'Frames', 0, 6, 3, 1),
+    R('fx0', 'Frame left', 0, 1, 0.375),
+    R('fx1', 'Frame right', 0, 1, 0.625),
+    B('labels', 'Number labels', true),
+    R('alpha', 'Line opacity', 0.05, 1, 0.45),
+    S('cmode', 'Line color', ['From picture', 'White'], 0),
+    R('dot', 'Point squares', 0, 8, 2.5, 0.5),
+    R('rate', 'Update rate', 2, 30, 12, 1, 'fps'),
+    R('dim', 'Picture brightness', 0, 1.2, 1),
+    R('gain', 'Brightness', 0.3, 3, 1.1),
+  ],
+  render(c) {
+    const s = c.state,
+      P = c.P,
+      W = c.out.w,
+      H = c.out.h,
+      ctx = canvasFor(c);
+    if (due(c, P.rate) || s.dirty) {
+      const g = grid(c, 80);
+      ctx.clearRect(0, 0, W, H);
+      if (g) {
+        const cand = [];
+        for (let i = 0; i < g.L.length; i++) if (g.L[i] > P.thr) cand.push(i);
+        const seed = Math.floor(c.t * 0.5),
+          pts = [];
+        for (let k = 0; k < Math.min(P.count, cand.length); k++) {
+          const i = cand[Math.floor(hash(k * 7.3 + seed * 0.13) * cand.length)];
+          pts.push({ i, x: ((i % g.gw) + 0.5) / g.gw, y: (((i / g.gw) | 0) + 0.5) / g.gh });
+        }
+        const ys = pts.map(p => p.y).sort((a, b) => a - b),
+          bands = [];
+        for (let b = 0; b < P.bands; b++)
+          bands.push(ys.length ? ys[Math.floor(((b + 0.5) / P.bands) * ys.length)] : (b + 1) / (P.bands + 1));
+        const cols = [P.fx0, (P.fx0 + P.fx1) / 2, P.fx1],
+          lw = Math.max(0.8, H / 1100),
+          fs = Math.max(8, Math.round(H / 70));
+        ctx.lineWidth = lw;
+        for (const p of pts) {
+          const col = P.cmode < 0.5 ? g.col(p.i, P.alpha, 1.5) : `rgba(255,255,255,${P.alpha})`;
+          const gx = cols.reduce((a, b) => (Math.abs(b - p.x) < Math.abs(a - p.x) ? b : a), cols[0]) + (hash(p.i) - 0.5) * 0.25,
+            by = bands.length ? bands.reduce((a, b) => (Math.abs(b - p.y) < Math.abs(a - p.y) ? b : a)) : p.y;
+          ctx.strokeStyle = col;
+          ctx.beginPath();
+          ctx.moveTo(p.x * W, p.y * H);
+          ctx.lineTo(gx * W, p.y * H);
+          ctx.lineTo(gx * W, by * H);
+          ctx.stroke();
+          if (P.dot > 0) {
+            const q = ((P.dot * H) / 600) * (0.5 + hash(p.i * 3.1));
+            ctx.fillStyle = P.cmode < 0.5 ? g.col(p.i, 0.9, 1.6) : 'rgba(255,255,255,.9)';
+            ctx.fillRect(p.x * W - q / 2, p.y * H - q / 2, q, q);
+          }
+        }
+        ctx.strokeStyle = 'rgba(255,255,255,.9)';
+        ctx.fillStyle = 'rgba(255,255,255,.95)';
+        ctx.lineWidth = lw * 1.8;
+        ctx.font = `${fs}px ui-monospace,Menlo,monospace`;
+        for (let b = 0; b < bands.length; b++) {
+          const y = bands[b] * H,
+            y2 = (b + 1 < bands.length ? bands[b + 1] : Math.min(0.98, bands[b] + 0.15)) * H;
+          ctx.beginPath();
+          ctx.moveTo(cols[0] * W, y);
+          ctx.lineTo(cols[2] * W, y);
+          ctx.moveTo(cols[1] * W, y);
+          ctx.lineTo(cols[1] * W, y2);
+          ctx.moveTo(cols[0] * W, y);
+          ctx.lineTo(cols[0] * W, y2);
+          ctx.stroke();
+          for (const x of cols) {
+            ctx.beginPath();
+            ctx.arc(x * W, y, lw * 2.4, 0, 7);
+            ctx.fill();
+            if (P.labels) ctx.fillText(x.toFixed(3).replace(/0+$/, '').replace(/\.$/, ''), x * W + 4, y - 4);
+          }
+        }
+      }
+      s.tex = c.eng.upload(s.tex, s.cv);
+      s.dirty = false;
+    }
+    c.run('main', c.out, {}, { uOv: s.tex });
+  },
+});
+
+// ------------------------------------------------------------------ color wash
+add({
+  type: 'colorwash',
+  label: 'Color wash',
+  cat: 'fx',
+  inputs: 1,
+  desc: 'Repaints the picture with a sweep of color while keeping its light and shade: a rainbow across it, a rainbow by brightness, around the middle, or two colors you pick. Dark stays dark.',
+  params: [
+    S(
+      'mode',
+      'Colors go',
+      ['Rainbow across', 'Rainbow by brightness', 'Rainbow around the middle', 'Two colors across', 'Two colors by brightness'],
+      0,
+    ),
+    R('angle', 'Direction', 0, 360, 35, 1, '°'),
+    R('scale', 'How many colors', 0.2, 3, 1),
+    R('hue', 'Start color', 0, 1, 0.3),
+    R('speed', 'Cycle speed', -1, 1, 0.05),
+    R('sat', 'Saturation', 0, 1, 0.9),
+    C('c1', 'Color 1', '#1fff7a'),
+    C('c2', 'Color 2', '#ff3ad1'),
+    R('amount', 'Amount', 0, 1, 1),
+    R('gain', 'Brightness', 0.3, 3, 1.4),
+    R('black', 'Deeper blacks', 0, 1, 0.3),
+  ],
+  frag: `
+void main(){ vec3 src=T0(vUv); float l=luma(src); vec2 p=(vUv-.5)*vec2(uAspect,1.); float a=radians(p_angle);
+  float k=p_mode<.5||p_mode>2.5&&p_mode<3.5?dot(p,vec2(cos(a),sin(a)))+.5:(p_mode<1.5||p_mode>3.5?l:atan(p.y,p.x)/TAU+.5);
+  vec3 tint=p_mode<2.5?hsv2rgb(vec3(fract(p_hue+k*p_scale+uTime*p_speed),p_sat,1.)):mix(p_c1,p_c2,clamp(k*p_scale+(p_scale<1.?(1.-p_scale)*.5:0.),0.,1.));
+  float lv=pow(l,1.+p_black*1.5); vec3 c=mix(src,tint*lv*p_gain,p_amount); fragColor=vec4(c,1.); }`,
+});
+
+// ------------------------------------------------------------------ sparkle dust
+add({
+  type: 'sparkle',
+  label: 'Sparkle dust',
+  cat: 'sim',
+  inputs: 1,
+  desc: 'Rebuilds the picture out of thousands of tiny twinkling sparkles in its own colors, slowly swirling, with star rays on the brightest ones.',
+  params: [
+    R('density', 'Sparkle density', 20, 260, 110, 1),
+    R('size', 'Sparkle size', 0.2, 3, 1.4),
+    R('thr', 'Brightness needed', 0, 1, 0.08),
+    R('twinkle', 'Twinkle speed', 0, 8, 2.5),
+    R('swirl', 'Swirl', 0, 2, 0.6),
+    R('speed', 'Swirl speed', 0, 2, 0.3),
+    R('rays', 'Star rays', 0, 2, 1),
+    R('boost', 'Sparkle brightness', 0.3, 6, 3.2),
+    R('pic', 'Picture behind', 0, 1, 0.12),
+  ],
+  frag: `
+void main(){ vec2 asp=vec2(uAspect,1.); vec3 c=T0(vUv)*p_pic; float t=uTime*p_speed;
+  for(int L=0;L<2;L++){ float n=p_density*(L==0?1.:1.9); vec2 q=vUv*asp; q+=vec2(sin(q.y*3.+t),cos(q.x*3.-t*1.3))*.02*p_swirl; vec2 g=q*n;
+    for(int j=-1;j<=1;j++) for(int i=-1;i<=1;i++){ vec2 id=floor(g)+vec2(float(i),float(j)); float h=hash21(id+float(L)*31.); vec2 pp=id+hash22(id+float(L)*7.);
+      vec3 col=T0(clamp(pp/n/asp,0.,1.)); float l=luma(col); if(l<p_thr) continue;
+      float tw=.5+.5*sin(uTime*p_twinkle*(.4+h)+h*40.); tw=tw*tw*tw;
+      vec2 d=(g-pp); float r2=dot(d,d); float sz=.09*p_size*(.5+l)*(L==0?1.:.6);
+      float core=exp(-r2/(sz*sz))+exp(-sqrt(r2)/(sz*2.5))*.12; float ray=0.; if(h>.82) ray=(exp(-abs(d.x)*14./p_size)*exp(-abs(d.y)*1.6/p_size)+exp(-abs(d.y)*14./p_size)*exp(-abs(d.x)*1.6/p_size))*p_rays*.5;
+      c+=col*p_boost*(core+ray)*tw*(.35+l); } }
+  fragColor=vec4(c,1.); }`,
+});
+
+// ------------------------------------------------------------------ repel orb
+add({
+  type: 'repelorb',
+  label: 'Repel orb',
+  cat: 'sim',
+  inputs: 1,
+  desc: 'A big glowing orb drifts around and everything in the picture pushes away from it, leaving a clear ring around the light. It can wander by itself, follow your finger, or follow your hand.',
+  actions: [{ id: 'hand', label: 'Start hand tracking' }],
+  params: [
+    S('follow', 'Orb moves', ['Wanders by itself', 'Follows my finger', 'Follows my hand'], 0),
+    R('roam', 'Wander range', 0, 1, 0.55),
+    R('wspeed', 'Wander speed', 0, 2, 0.35),
+    G('Push'),
+    R('radius', 'Push radius', 0.02, 0.6, 0.22),
+    R('push', 'Push strength', 0, 1.5, 0.8),
+    R('swirlp', 'Swirl around it', 0, 2, 0.3),
+    G('Glow'),
+    R('core', 'Orb size', 0.005, 0.15, 0.035),
+    R('bright', 'Orb brightness', 0, 4, 1.6),
+    R('halo', 'Halo', 0, 3, 1),
+    R('rays', 'Light rays', 0, 2, 0.7),
+    C('oc', 'Orb color', '#dff6ff'),
+  ],
+  frag: `
+uniform vec2 uOrb;
+void main(){ vec2 asp=vec2(uAspect,1.); vec2 d=(vUv-uOrb)*asp; float r=length(d); vec2 dir=r>1e-4?d/r:vec2(0.);
+  float f=exp(-(r*r)/(p_radius*p_radius)); float rs=r-p_radius*p_push*f; float sw=p_swirlp*f*1.5;
+  vec2 dd=rot(sw)*dir; vec3 c=rs>0.?T0(uOrb+dd*rs/asp):vec3(0.);
+  float core=exp(-r*r/(p_core*p_core))*p_bright; float halo=p_halo*.06/(.02+r*r*30.);
+  float ang=atan(d.y,d.x); float ray=pow(abs(sin(ang*7.+uTime*.3)),24.)+pow(abs(sin(ang*11.-uTime*.2)),40.)*.6; ray*=p_rays*exp(-r*6.)*.5;
+  c+=p_oc*(core+halo*.15+ray); fragColor=vec4(c,1.); }`,
+  render(c) {
+    const P = c.P,
+      inp = c.app.inputs,
+      s = c.state;
+    let x, y;
+    const t = c.t * P.wspeed;
+    const wx = 0.5 + (Math.sin(t * 1.07) * 0.7 + Math.sin(t * 2.31 + 1) * 0.3) * 0.5 * P.roam,
+      wy = 0.5 + (Math.sin(t * 0.83 + 2) * 0.7 + Math.cos(t * 1.9) * 0.3) * 0.5 * P.roam;
+    if (P.follow > 1.5 && inp.hand.present) {
+      x = inp.hand.x;
+      y = inp.hand.y;
+    } else if (P.follow > 0.5 && P.follow < 1.5) {
+      x = inp.pointer.x;
+      y = 1 - inp.pointer.y;
+    } else {
+      x = wx;
+      y = wy;
+    }
+    s.ox = s.ox === undefined ? x : s.ox + (x - s.ox) * 0.15;
+    s.oy = s.oy === undefined ? y : s.oy + (y - s.oy) * 0.15;
+    c.run('main', c.out, { uOrb: [s.ox, s.oy] });
+  },
+});
+
+// ------------------------------------------------------------------ space lines
+add({
+  type: 'spacelines',
+  label: 'Space lines',
+  cat: 'd3',
+  inputs: 1,
+  optionalInput: true,
+  desc: 'Long thin lines stretched through 3D space around your picture, turning with the same camera as the Wire cube and 3D points, so the scene feels like a huge measured room.',
+  frags: { main: OV },
+  params: [
+    G('Lines'),
+    R('count', 'Lines', 2, 120, 18, 1),
+    R('spread', 'Room size', 1, 8, 3.5),
+    R('alpha', 'Opacity', 0.05, 1, 0.35),
+    R('lw', 'Line width', 0.4, 3, 0.8, 0.1),
+    R('mix', 'Warm lines', 0, 1, 0.5),
+    C('c1', 'Warm color', '#ff8a3a'),
+    C('c2', 'Cool color', '#e8eef8'),
+    R('reshuffle', 'Reshuffle every', 0, 10, 0, 0.5, 's'),
+    R('dim', 'Picture brightness', 0, 1.2, 1),
+    R('gain', 'Brightness', 0.3, 3, 1.1),
+    ...VIEW_PARAMS(),
+  ],
+  render(c) {
+    const s = c.state,
+      P = c.P,
+      W = c.out.w,
+      H = c.out.h,
+      ctx = canvasFor(c),
+      V = viewOf(c, P),
+      seed = P.reshuffle > 0 ? Math.floor(c.t / P.reshuffle) * 31 : 0;
+    ctx.clearRect(0, 0, W, H);
+    ctx.lineWidth = (P.lw * H) / 900;
+    for (let k = 0; k < P.count; k++) {
+      const r = i => (hash(k * 13.1 + i + seed) * 2 - 1) * P.spread;
+      const a = [r(1), r(2), r(3)],
+        b = [r(4), r(5), r(6)];
+      // long lines: push both ends far out along their direction
+      const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
+        A = a.map((v, i) => v - d[i] * 2),
+        Bp = b.map((v, i) => v + d[i] * 2);
+      const steps = 24;
+      ctx.strokeStyle = hash(k * 5.7 + seed) < P.mix ? rgba(P.c1, P.alpha) : rgba(P.c2, P.alpha);
+      ctx.beginPath();
+      let pen = false;
+      for (let i = 0; i <= steps; i++) {
+        const f = i / steps,
+          p = proj([A[0] + (Bp[0] - A[0]) * f, A[1] + (Bp[1] - A[1]) * f, A[2] + (Bp[2] - A[2]) * f], V);
+        if (p[3] * 1 > P.cam * 0.9) {
+          pen = false;
+          continue;
+        }
+        if (!pen) {
+          ctx.moveTo(p[0], p[1]);
+          pen = true;
+        } else ctx.lineTo(p[0], p[1]);
+      }
+      ctx.stroke();
+    }
+    s.tex = c.eng.upload(s.tex, s.cv);
+    c.run('main', c.out, {}, { uOv: s.tex });
+  },
+});
+
+// ------------------------------------------------------------------ slit streak
+add({
+  type: 'slitstreak',
+  label: 'Slit streak',
+  cat: 'glitch',
+  inputs: 1,
+  desc: 'Bands of the picture get pulled sideways into long thin streaks, like a scanner slit dragging one column across, with bright hairline glints. The bands jump around over time.',
+  params: [
+    R('bands', 'Bands', 1, 8, 3, 1),
+    R('height', 'Band height', 0.01, 0.4, 0.13),
+    R('stretch', 'Streak', 0, 1, 0.95),
+    R('speed', 'Jump speed', 0, 4, 0.8),
+    R('glint', 'Hairline glints', 0, 2, 1.3),
+    R('lines', 'Line spacing', 20, 400, 160, 1),
+    B('both', 'Streak both ways', false),
+  ],
+  frag: `
+void main(){ vec3 c=T0(vUv); float tq=floor(uTime*p_speed);
+  for(int i=0;i<8;i++){ if(float(i)>=p_bands) break; float h=hash11(float(i)*3.7+tq*.13); float y0=h*(1.-p_height); if(vUv.y<y0||vUv.y>y0+p_height) continue;
+    float sx=hash11(float(i)*9.1+tq*.71); float dir=p_both>.5?sign(vUv.x-sx):1.; float x=mix(vUv.x,sx,p_stretch*(dir>0.?step(sx,vUv.x):1.));
+    vec3 s=T0(vec2(x,vUv.y)); float ln=pow(.5+.5*sin(vUv.y*p_lines*6.2831+hash11(floor(vUv.y*p_lines))*6.),18.)*p_glint; c=s+vec3(ln)*luma(s+.2); }
+  fragColor=vec4(c,1.); }`,
+});
+
+// ------------------------------------------------------------------ particle emission
+add({
+  type: 'emit',
+  label: 'Particle emission',
+  cat: 'sim',
+  inputs: 1,
+  desc: 'Bright parts of the picture constantly give off tiny glowing particles that stream upward (or any way you point them), drift and fade, so a face or body looks like it is burning off into dust.',
+  frags: { main: OV },
+  params: [
+    R('rate', 'Particles per frame', 5, 500, 260, 1),
+    R('max', 'Most at once', 200, 8000, 4500, 50),
+    R('thr', 'Brightness needed', 0, 1, 0.3),
+    R('angle', 'Direction', 0, 360, 90, 1, '°'),
+    R('speed', 'Speed', 0, 3, 0.8),
+    R('spread', 'Spread', 0, 2, 0.5),
+    R('turb', 'Turbulence', 0, 2, 0.6),
+    R('life', 'Lifetime', 0.3, 6, 2.6, 0.1, 's'),
+    R('dot', 'Dot size', 0.3, 4, 1.7),
+    R('boost', 'Particle brightness', 0.5, 3, 2),
+    R('dim', 'Picture brightness', 0, 1.2, 0.8),
+    R('gain', 'Glow', 0.3, 3, 1.2),
+  ],
+  render(c) {
+    const s = c.state,
+      P = c.P,
+      W = c.out.w,
+      H = c.out.h,
+      ctx = canvasFor(c);
+    const dt = Math.min(0.05, Math.max(0, c.t - (s.lt ?? c.t)));
+    s.lt = c.t;
+    s.ps = s.ps || [];
+    if (due(c, 15) || !s.g) s.g = grid(c, 96) || s.g;
+    const g = s.g,
+      ps = s.ps,
+      a = (P.angle * Math.PI) / 180,
+      vx = Math.cos(a) * P.speed * 0.15,
+      vy = -Math.sin(a) * P.speed * 0.15;
+    if (g && dt > 0) {
+      let tries = 0;
+      for (let n = 0; n < P.rate && tries < P.rate * 4 && ps.length < P.max; tries++) {
+        const i = Math.floor(Math.random() * g.L.length);
+        if (g.L[i] < P.thr) continue;
+        n++;
+        ps.push({
+          x: ((i % g.gw) + Math.random()) / g.gw,
+          y: (((i / g.gw) | 0) + Math.random()) / g.gh,
+          vx: vx + (Math.random() - 0.5) * P.spread * 0.1,
+          vy: vy + (Math.random() - 0.5) * P.spread * 0.1,
+          age: 0,
+          life: P.life * (0.5 + Math.random()),
+          o: i,
+        });
+      }
+    }
+    ctx.clearRect(0, 0, W, H);
+    const r = (P.dot * H) / 1000;
+    for (let k = ps.length - 1; k >= 0; k--) {
+      const p = ps[k];
+      p.age += dt;
+      if (p.age > p.life) {
+        ps[k] = ps[ps.length - 1];
+        ps.pop();
+        continue;
+      }
+      const n = Math.sin(p.y * 13 + c.t * 2 + p.o) * P.turb * 0.05;
+      p.x += (p.vx + n) * dt;
+      p.y += (p.vy + Math.cos(p.x * 11 + c.t * 1.7) * P.turb * 0.03) * dt;
+      const f = 1 - p.age / p.life;
+      ctx.fillStyle = g ? g.col(p.o, f, P.boost) : `rgba(255,255,255,${f})`;
+      const q = r * (0.5 + f);
+      ctx.fillRect(p.x * W - q, p.y * H - q, q * 2, q * 2);
+    }
+    s.tex = c.eng.upload(s.tex, s.cv);
+    c.run('main', c.out, {}, { uOv: s.tex });
+  },
+});
+
+// ------------------------------------------------------------------ voxel boxes
+// From the flower clip: a few areas of the picture are each caught in their own 3D wire box. Inside, that
+// patch is rebuilt as chunky 3D voxels (brightness pushes them out) and the box turns on its axis, while the
+// rest of the picture stays flat and dimmer.
+const VOX_VERT = `#version 300 es
+precision highp float; precision highp int;
+uniform sampler2D uH; uniform vec4 uReg; uniform vec3 uRot; uniform float uN; uniform float uAy; uniform float uDepth; uniform float uThr; uniform float uCam; uniform float uAspect; uniform float uVox; uniform vec2 uRes; uniform float uTime;
+out vec3 vCol; out float vSh;
+vec3 rotv(vec3 p){ float cx=cos(uRot.x),sx=sin(uRot.x),cy=cos(uRot.y),sy=sin(uRot.y),cz=cos(uRot.z),sz=sin(uRot.z);
+  p=vec3(p.x,p.y*cx-p.z*sx,p.y*sx+p.z*cx); p=vec3(p.x*cy+p.z*sy,p.y,-p.x*sy+p.z*cy); p=vec3(p.x*cz-p.y*sz,p.x*sz+p.y*cz,p.z); return p; }
+void main(){ int id=gl_VertexID; int nx=int(uN); int ny=max(2,int(uN*uAy+.5)); vec2 ij=vec2(float(id%nx),float(id/nx));
+  if(ij.y>=float(ny)){ gl_Position=vec4(2.,2.,2.,1.); return; }
+  vec2 lu=(ij+.5)/vec2(float(nx),float(ny)); vec2 uv=uReg.xy-uReg.zw+lu*uReg.zw*2.;
+  vec3 c=texture(uH,uv).rgb; float l=dot(c,vec3(.299,.587,.114)); vCol=c; gl_PointSize=1.;
+  if(l<uThr){ gl_Position=vec4(2.,2.,2.,1.); return; }
+  vec3 p=vec3(lu.x*2.-1.,(lu.y*2.-1.)*uAy,(l-.5)*uDepth); vec3 r=rotv(p); float k=uCam/max(uCam-r.z,.2);
+  vSh=.65+.35*clamp(r.z*.8+.5,0.,1.);
+  vec2 clip=(uReg.xy*2.-1.)+vec2(r.x*k*uReg.z*2.,r.y*k*uReg.z*2.*uAspect);
+  gl_Position=vec4(clip,clamp(-r.z*.1,-1.,1.),1.); gl_PointSize=max(1.,uReg.z*2.*uRes.x/uN*k*uVox); }`;
+const VOX_FRAG = `#version 300 es
+precision highp float; in vec3 vCol; in float vSh; out vec4 o; uniform float uGain;
+void main(){ vec2 q=abs(gl_PointCoord-.5); float e=max(q.x,q.y); o=vec4(vCol*uGain*vSh*(e>.42?.55:1.),1.); }`;
+add({
+  type: 'voxelboxes',
+  label: 'Voxel boxes',
+  cat: 'd3',
+  inputs: 1,
+  desc: 'Catches a few areas of the picture (it finds the brightest, or you place them on a grid) each in its own 3D wire box. Inside, that patch becomes chunky 3D pixel blocks that turn on an axis, while the rest of the picture stays flat and dimmer.',
+  frags: {
+    comp: `uniform sampler2D uOv; uniform sampler2D uVx;
+vec3 ovGlow(vec2 uv){ vec3 s=vec3(0.); for(int i=0;i<12;i++){ float a=float(i)*.5236+.26; for(int r=1;r<=3;r++){ vec2 o=vec2(cos(a),sin(a))*float(r*r)*.0022*vec2(1./uAspect,1.); vec4 t=texture(uOv,uv+o); s+=t.rgb*t.a/float(r); } } return s/14.; }
+uniform vec4 uR0,uR1,uR2,uR3,uR4,uR5;
+vec4 RR(int i){ return i==0?uR0:i==1?uR1:i==2?uR2:i==3?uR3:i==4?uR4:uR5; }
+void main(){ vec3 base=T0(vUv); float inBox=0.; vec2 asp=vec2(uAspect,1.);
+  for(int i=0;i<6;i++){ vec4 r=RR(i); if(r.z<=0.) continue; vec2 d=abs(vUv-r.xy); if(d.x<r.z*p_pad&&d.y<r.w*p_pad) inBox=1.; }
+  vec3 c=base*mix(p_outside,p_hole,inBox); vec4 vx=texture(uVx,vUv); c=max(c,vx.rgb); vec4 ov=texture(uOv,vUv); c=c*(1.-ov.a*.5)+ov.rgb*p_gain+ovGlow(vUv)*p_gain*.8; fragColor=vec4(c,1.); }`,
+  },
+  params: [
+    G('Boxes'),
+    R('count', 'Boxes', 1, 6, 3, 1),
+    S('place', 'Where', ['Brightest areas', 'Stacked down the middle', 'Grid'], 0),
+    R('bsize', 'Box size', 0.04, 0.3, 0.085),
+    R('rescan', 'Look for new areas every', 0, 10, 3, 0.5, 's'),
+    G('Voxels'),
+    R('n', 'Blocks across', 8, 80, 26, 1),
+    R('vox', 'Block size', 0.4, 1.6, 0.95),
+    R('depth', 'Depth', 0, 2, 0.7),
+    R('thr', 'Drop dark blocks', 0, 0.8, 0.06),
+    R('vgain', 'Block brightness', 0.3, 3, 1.4),
+    G('Turning'),
+    S('axis', 'Turn on', ['Y axis', 'X axis', 'Both'], 0),
+    R('spin', 'Spin speed', -90, 90, 25, 1, '°/s'),
+    R('tilt', 'Tilt', -60, 60, 15, 1, '°'),
+    R('stagger', 'Each box turns differently', 0, 1, 0.6),
+    G('Wire box'),
+    R('pad', 'Box padding', 1, 1.6, 1.1),
+    R('lat', 'Lattice lines', 0, 8, 3, 1),
+    C('color', 'Line color', '#e8eef8'),
+    R('alpha', 'Line opacity', 0.1, 1, 0.75),
+    B('labels', 'Number labels', true),
+    G('Picture'),
+    R('outside', 'Picture outside the boxes', 0, 1.2, 0.45),
+    R('hole', 'Flat picture behind the blocks', 0, 1, 0.12),
+    R('gain', 'Line glow', 0.3, 3, 1.2),
+  ],
+  render(c) {
+    const s = c.state,
+      P = c.P,
+      W = c.out.w,
+      H = c.out.h,
+      ctx = canvasFor(c),
+      asp = c.aspect,
+      n = P.count | 0;
+    // pick the regions (centre + half size, uv with y up)
+    if (
+      !s.regs ||
+      s.regs.length !== n ||
+      s.placeKey !== `${P.place}|${P.bsize}` ||
+      (P.rescan > 0 && c.t - (s.scanT ?? -99) > P.rescan) ||
+      c.t < (s.scanT ?? 0)
+    ) {
+      s.scanT = c.t;
+      s.placeKey = `${P.place}|${P.bsize}`;
+      const rw = P.bsize,
+        rh = P.bsize * asp * 0.9,
+        regs = [];
+      if (P.place < 0.5) {
+        const g = grid(c, 48);
+        if (g) {
+          const used = [];
+          const score = (gx, gy) => {
+            let a = 0,
+              k = 0;
+            for (let y = gy - 3; y <= gy + 3; y++)
+              for (let x = gx - 3; x <= gx + 3; x++)
+                if (x >= 0 && y >= 0 && x < g.gw && y < g.gh) {
+                  a += g.L[y * g.gw + x];
+                  k++;
+                }
+            return a / k;
+          };
+          const cands = [];
+          for (let y = 2; y < g.gh - 2; y += 2)
+            for (let x = 2; x < g.gw - 2; x += 2)
+              cands.push([score(x, y) + hash(x * 3 + y * 7 + Math.floor(c.t / Math.max(1, P.rescan))) * 0.05, x, y]);
+          cands.sort((a, b) => b[0] - a[0]);
+          for (const [, x, y] of cands) {
+            if (regs.length >= n) break;
+            const u = (x + 0.5) / g.gw,
+              v = 1 - (y + 0.5) / g.gh;
+            if (used.some(([uu, vv]) => Math.abs(uu - u) < rw * 2.1 && Math.abs(vv - v) < rh * 2.1)) continue;
+            used.push([u, v]);
+            regs.push([Math.min(1 - rw, Math.max(rw, u)), Math.min(1 - rh, Math.max(rh, v))]);
+          }
+        }
+      }
+      while (regs.length < n) {
+        const i = regs.length;
+        if (P.place > 1.5) {
+          const cols = Math.ceil(Math.sqrt(n)),
+            rows = Math.ceil(n / cols);
+          regs.push([((i % cols) + 0.5) / cols, 1 - (((i / cols) | 0) + 0.5) / rows]);
+        } else regs.push([0.5 + (i % 2 ? 0.08 : -0.08), 1 - (i + 0.5) / n]);
+      }
+      s.target = regs.map(([u, v]) => [u, v, rw, rh]);
+      if (!s.regs || s.regs.length !== n) s.regs = s.target.map(r => r.slice());
+    }
+    s.regs = s.regs.map((r, i) => r.map((v, j) => v + (s.target[i][j] - v) * 0.08));
+    // draw voxels per region
+    const e = c.eng,
+      gl = e.gl;
+    if (!s.vrt || s.vrt.w !== W || s.vrt.h !== H) {
+      if (s.vrt) e.free(s.vrt);
+      s.vrt = e.rt(W, H, { depth: true });
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, s.vrt.fbo);
+    gl.viewport(0, 0, W, H);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.clearColor(0, 0, 0, 1);
+    gl.clearDepth(1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    const pm = e.program('3d:voxelboxes', { vert: VOX_VERT, frag: VOX_FRAG });
+    ctx.clearRect(0, 0, W, H);
+    const rots = s.regs.map((r, i) => {
+      const a = ((P.spin * c.t + i * 47 * P.stagger) * Math.PI) / 180,
+        tl = ((P.tilt + Math.sin(c.t * 0.5 + i) * 6 * P.stagger) * Math.PI) / 180;
+      return P.axis < 0.5 ? [tl, a, 0] : P.axis < 1.5 ? [a, tl, 0] : [a * 0.7, a, 0];
+    });
+    if (pm && c.ins[0]) {
+      gl.useProgram(pm.prog);
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthFunc(gl.LESS);
+      gl.disable(gl.BLEND);
+      s.regs.forEach((r, i) => {
+        const ay = r[3] / (r[2] * asp),
+          N = Math.round(P.n);
+        e.setUniforms(
+          pm,
+          {
+            uReg: r,
+            uRot: rots[i],
+            uN: N,
+            uAy: ay,
+            uDepth: P.depth,
+            uThr: P.thr,
+            uCam: 3.2,
+            uAspect: asp,
+            uVox: P.vox,
+            uRes: [W, H],
+            uTime: c.t,
+            uGain: P.vgain,
+          },
+          { uH: c.ins[0].tex },
+        );
+        gl.drawArrays(gl.POINTS, 0, N * Math.max(2, Math.round(N * ay)));
+      });
+      gl.disable(gl.DEPTH_TEST);
+    }
+    // wire boxes with the same math
+    const lw = Math.max(0.7, H / 1000),
+      fs = Math.max(8, Math.round(H / 80));
+    ctx.lineWidth = lw;
+    ctx.font = `${fs}px ui-monospace,Menlo,monospace`;
+    s.regs.forEach((r, i) => {
+      const ay = r[3] / (r[2] * asp),
+        pd = P.pad,
+        dz = Math.max(0.35, P.depth * 0.6) * pd;
+      const pj = ([x, y, z]) => {
+        const [X, Y, Z] = rotv([x, y, z], rots[i]);
+        const k = 3.2 / Math.max(3.2 - Z, 0.2);
+        return [(r[0] + X * k * r[2]) * W, (1 - (r[1] + Y * k * r[2] * asp)) * H];
+      };
+      const V8 = CUBE_V.map(([x, y, z]) => pj([x * pd, y * ay * pd, z * dz]));
+      ctx.strokeStyle = rgba(P.color, P.alpha);
+      ctx.beginPath();
+      for (const [a, b] of CUBE_E) {
+        ctx.moveTo(...V8[a]);
+        ctx.lineTo(...V8[b]);
+      }
+      for (let k = 1; k <= P.lat; k++) {
+        const f = -1 + (2 * k) / (P.lat + 1);
+        let a = pj([f * pd, -ay * pd, -dz]),
+          b = pj([f * pd, -ay * pd, dz]);
+        ctx.moveTo(...a);
+        ctx.lineTo(...b);
+        a = pj([-pd, f * ay * pd, -dz]);
+        b = pj([pd, f * ay * pd, -dz]);
+        ctx.moveTo(...a);
+        ctx.lineTo(...b);
+      }
+      ctx.stroke();
+      ctx.fillStyle = rgba(P.color, 0.95);
+      for (const v of V8) {
+        ctx.beginPath();
+        ctx.arc(v[0], v[1], lw * 2.2, 0, 7);
+        ctx.fill();
+      }
+      if (P.labels) {
+        const fr = [r[0] - r[2], r[0], r[0] + r[2]];
+        ctx.fillText(fr[0].toFixed(3), V8[3][0] + 4, V8[3][1] - 4);
+        ctx.fillText(fr[2].toFixed(3), V8[2][0] + 4, V8[2][1] - 4);
+      }
+    });
+    s.tex = c.eng.upload(s.tex, s.cv);
+    const u = {};
+    for (let i = 0; i < 6; i++) u['uR' + i] = s.regs[i] || [0, 0, 0, 0];
+    c.run('comp', c.out, u, { uOv: s.tex, uVx: s.vrt.tex });
+  },
+});

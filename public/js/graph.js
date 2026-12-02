@@ -1,0 +1,629 @@
+// Graph model (nodes, cables, signal bindings) and the per-frame runner that evaluates it on the GPU.
+import { NODE_TYPES, composeFrag, HEADER } from './nodes.js';
+import { fingers, fingerUniforms } from './touch.js';
+import { hexRGB } from './kit.js';
+// Shown to any effect node that has nothing plugged in, so it never looks like a black box: a neon figure with colour and detail to chew on.
+const DEMOFRAG =
+  HEADER +
+  `void main(){ vec2 p=(vUv-.5)*vec2(uAspect,1.); float t=uTime*.4; vec3 c=mix(vec3(.02,.01,.08),vec3(.0,.05,.12),vUv.y);
+  for(int i=0;i<5;i++){ float fi=float(i); vec2 q=p-vec2(sin(t+fi*1.3)*.32,cos(t*.8+fi*2.1)*.18); float d=length(q); c+=ramp3(fract(fi*.23+t*.1),vec3(1.,.2,.5),vec3(.2,.7,1.),vec3(1.,.85,.2))*(smoothstep(.2,.0,d)*.9+exp(-d*9.)*.5); }
+  float r=length(p); c+=vec3(.3,.6,1.)*smoothstep(.012,.0,abs(r-.38-sin(t*2.)*.03))*.9; c+=vec3(1.,.4,.7)*smoothstep(.01,.0,abs(abs(p.x)+abs(p.y)-.55))*.8;
+  float g=smoothstep(.02,.0,abs(fract(p.x*8.)-.5)-.47)*.12+smoothstep(.02,.0,abs(fract(p.y*8.)-.5)-.47)*.12; c+=g; fragColor=vec4(c,1.); }`;
+// Mixes the untouched picture (uIn0) with the effected one (uIn1). "Where it applies" can limit the effect to chosen parts of the picture.
+const WETFRAG =
+  HEADER +
+  `uniform sampler2D uIn2; uniform float uWet,uArea,uSoft,uInv,uLvl,uTol,uX,uY,uSize,uShow; uniform vec3 uCol;
+float soft(float d){ float s=.002+uSoft*.25; return smoothstep(s,-s,d); }
+void main(){ vec3 a=texture(uIn0,vUv).rgb, b=texture(uIn1,vUv).rgb; float m=1.; vec2 p=(vUv-vec2(uX,uY))*vec2(uAspect,1.); float l=luma(a); float s=.01+uSoft*.4;
+  if(uArea<1.5) m=smoothstep(uLvl-s,uLvl+s,l); else if(uArea<2.5) m=smoothstep(uLvl+s,uLvl-s,l);
+  else if(uArea<3.5){ vec3 h=rgb2hsv(a),h2=rgb2hsv(uCol); float dh=abs(h.x-h2.x); dh=min(dh,1.-dh); float d=dh/uTol+(1.-smoothstep(.08,.25,h.y*h.z))*2.; m=smoothstep(1.+uSoft*2.,.6,d); }
+  else if(uArea<4.5) m=soft(length(p)-uSize); else if(uArea<5.5){ vec2 q=abs(p)-vec2(uSize*1.3,uSize); m=soft(max(q.x,q.y)); } else if(uArea<6.5) m=soft(abs(vUv.y-uY)-uSize*.5);
+  else if(uArea<7.5) m=smoothstep(.02,.02+s,texture(uIn2,vUv).r);
+  else if(uArea<8.5){ float n=fbm((vUv*vec2(uAspect,1.))*(2.+uSize*8.)+uX*9.+uTime*.1); m=smoothstep(uLvl-s*.6,uLvl+s*.6,n); }
+  else { float e=abs(luma(texture(uIn0,vUv+vec2(.003,0.)).rgb)-l)+abs(luma(texture(uIn0,vUv+vec2(0.,.003)).rgb)-l); m=smoothstep(uLvl*.12,uLvl*.12+s*.2,e); }
+  if(uInv>.5) m=1.-m; m*=uWet; vec3 r=mix(a,b,m); if(uShow>.5) r=mix(r*.45,r*.5+vec3(.1,.9,.5)*.6,m); fragColor=vec4(r,1.); }`;
+const PAINTFRAG =
+  HEADER +
+  `uniform vec4 uT0,uT1,uT2,uT3; uniform float uDecay,uBrush,uClear;
+float dot_(vec4 f){ if(f.z<.01) return 0.; vec2 d=(vUv-f.xy)*vec2(uAspect,1.); return smoothstep(uBrush,uBrush*.35,length(d)); }
+void main(){ float o=texture(uIn0,vUv).r*uDecay; float m=max(max(dot_(uT0),dot_(uT1)),max(dot_(uT2),dot_(uT3))); fragColor=vec4(vec3(uClear>.5?0.:max(o,m)),1.); }`;
+
+const ISOFRAG =
+  HEADER +
+  `uniform float uThr;
+void main(){ vec3 a=texture(uIn0,vUv).rgb, b=texture(uIn1,vUv).rgb; float m=smoothstep(uThr,uThr*3.,length(a-b)); fragColor=vec4(a*m,1.); }`;
+const MIXFRAG =
+  HEADER +
+  `uniform sampler2D uIn2; uniform float uThr, uPart, uMix;
+void main(){ vec3 a=texture(uIn0,vUv).rgb, fx=texture(uIn1,vUv).rgb, b=texture(uIn2,vUv).rgb;
+  vec3 r=fx; if(uPart>.5){ float m=smoothstep(uThr,uThr*3.,length(a-b)); r=a*(1.-m)+fx; } fragColor=vec4(mix(a,r,uMix),1.); }`;
+const GENFRAG =
+  HEADER +
+  `uniform float uMode; uniform float uAmt;
+void main(){ vec3 b=texture(uIn0,vUv).rgb; vec3 g=texture(uIn1,vUv).rgb; float l=luma(g); vec3 r=g;
+  if(uMode<1.5){ vec2 d=vec2(l,luma(texture(uIn1,fract(vUv+vec2(.31,.17))).rgb))-.5; r=texture(uIn0,clamp(vUv+d*uAmt*.22,0.,1.)).rgb; fragColor=vec4(r,1.); return; }
+  else if(uMode<2.5) r=b+g; else if(uMode<3.5) r=1.-(1.-b)*(1.-g); else if(uMode<4.5) r=b*g*1.6;
+  else if(uMode<5.5) r=mix(2.*b*g,1.-2.*(1.-b)*(1.-g),step(.5,b)); else if(uMode<6.5) r=abs(b-g); else r=b*(.1+1.4*l);
+  fragColor=vec4(mix(b,r,uAmt),1.); }`;
+
+export const ASPECTS = { '16:9': 16 / 9, '9:16': 9 / 16, '1:1': 1, '4:3': 4 / 3, '21:9': 21 / 9 };
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+export const isMod = n => NODE_TYPES[n.type]?.cat === 'mod';
+export const defaultsFor = def => {
+  const o = {};
+  for (const p of def.params || []) if (p.t !== 'group') o[p.k] = p.v;
+  return o;
+};
+
+export function cleanParams(def, raw) {
+  const params = {};
+  for (const p of def.params || []) {
+    if (p.t === 'group') continue;
+    const v = raw?.[p.k];
+    if (p.t === 'range') params[p.k] = Number.isFinite(v) ? clamp(v, p.min, p.max) : p.v;
+    else if (p.t === 'bool') params[p.k] = typeof v === 'boolean' ? v : p.v;
+    else if (p.t === 'select') params[p.k] = Number.isInteger(v) && v >= 0 && v < p.opts.length ? v : p.v;
+    else if (p.t === 'color') params[p.k] = typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v : p.v;
+    else if (p.t === 'text') params[p.k] = typeof v === 'string' ? v.slice(0, 2000) : p.v;
+  }
+  return params;
+}
+export class Graph {
+  constructor() {
+    this.nodes = new Map();
+    this.nextId = 1;
+    this.viewId = null;
+    this.cfg = { aspect: '16:9', height: 540 };
+  }
+
+  add(type, { x = 0, y = 0, params = {}, name, id } = {}) {
+    const def = NODE_TYPES[type];
+    if (!def) throw new Error('Unknown node type: ' + type);
+    id = id ?? this.nextId++;
+    this.nextId = Math.max(this.nextId, id + 1);
+    const node = {
+      id,
+      type,
+      x,
+      y,
+      name: name || '',
+      params: { ...defaultsFor(def), ...params },
+      inputs: Array(def.inputs || 0).fill(null),
+      mods: [],
+      bypass: false,
+      fx: [],
+    };
+    this.nodes.set(id, node);
+    return node;
+  }
+  remove(id) {
+    this.nodes.delete(id);
+    for (const n of this.nodes.values()) {
+      n.inputs = n.inputs.map(s => (s === id ? null : s));
+      n.mods = n.mods.filter(m => m.src !== id);
+    }
+    if (this.viewId === id) this.viewId = null;
+  }
+  reaches(from, to, seen = new Set()) {
+    // does `from` depend (upstream) on `to`?
+    if (from === to) return true;
+    if (seen.has(from)) return false;
+    seen.add(from);
+    const n = this.nodes.get(from);
+    if (!n) return false;
+    return n.inputs.some(s => s != null && this.reaches(s, to, seen));
+  }
+  connect(src, dst, slot) {
+    const a = this.nodes.get(src),
+      b = this.nodes.get(dst);
+    if (!a || !b || src === dst || isMod(a) || slot >= b.inputs.length) return false;
+    if (this.reaches(src, dst)) return false; // would create a loop
+    b.inputs[slot] = src;
+    return true;
+  }
+  disconnect(dst, slot) {
+    const b = this.nodes.get(dst);
+    if (b) b.inputs[slot] = null;
+  }
+  bind(nodeId, param, src, amt = 0.5) {
+    const n = this.nodes.get(nodeId),
+      s = this.nodes.get(src);
+    if (!n || !s || !isMod(s) || isMod(n)) return null;
+    let m = n.mods.find(m => m.p === param && m.src === src);
+    if (!m) {
+      m = { p: param, src, amt };
+      n.mods.push(m);
+    }
+    return m;
+  }
+  unbind(nodeId, param, src) {
+    const n = this.nodes.get(nodeId);
+    if (n) n.mods = n.mods.filter(m => !(m.p === param && m.src === src));
+  }
+  clone(id) {
+    const n = this.nodes.get(id);
+    if (!n) return null;
+    const c = this.add(n.type, { x: n.x + 40, y: n.y + 40, params: { ...n.params }, name: n.name });
+    c.bypass = n.bypass;
+    c.inputs = [...n.inputs];
+    c.mods = n.mods.map(m => ({ ...m }));
+    c.fx = (n.fx || []).map(a => ({ ...a, params: { ...a.params } }));
+    return c;
+  }
+  output() {
+    for (const n of this.nodes.values()) if (n.type === 'output') return n;
+    return null;
+  }
+  get aspect() {
+    return ASPECTS[this.cfg.aspect] || 16 / 9;
+  }
+  size() {
+    const H = Math.round(Math.min(this.cfg.height, this.previewCap || 1e9) / 2) * 2;
+    return { W: Math.min(3840, Math.round((H * this.aspect) / 2) * 2), H };
+  }
+
+  toJSON() {
+    return {
+      v: 3,
+      cfg: this.cfg,
+      nodes: [...this.nodes.values()].map(n => ({
+        id: n.id,
+        type: n.type,
+        x: Math.round(n.x),
+        y: Math.round(n.y),
+        name: n.name,
+        params: n.params,
+        inputs: n.inputs,
+        mods: n.mods,
+        bypass: n.bypass,
+        fx: n.fx?.length ? n.fx : undefined,
+      })),
+    };
+  }
+  static from(json) {
+    const g = new Graph();
+    if (!json || !Array.isArray(json.nodes)) return g;
+    if (json.cfg && ASPECTS[json.cfg.aspect]) g.cfg.aspect = json.cfg.aspect;
+    if (json.cfg && [360, 540, 720, 1080, 1440, 2160].includes(json.cfg.height)) g.cfg.height = json.cfg.height;
+    if (json.cfg && typeof json.cfg.finger === 'string') g.cfg.finger = json.cfg.finger;
+    if (json.cfg?.files && typeof json.cfg.files === 'object') {
+      const f = {};
+      for (const [k, v] of Object.entries(json.cfg.files)) if (/^\d+$/.test(k) && typeof v === 'string' && v.length < 40) f[k] = v;
+      g.cfg.files = f;
+    } // node id -> saved file on this device
+    for (const raw of json.nodes) {
+      const def = NODE_TYPES[raw.type];
+      if (!def || !Number.isInteger(raw.id)) continue;
+      const params = cleanParams(def, raw.params);
+      const n = g.add(raw.type, {
+        id: raw.id,
+        x: Number(raw.x) || 0,
+        y: Number(raw.y) || 0,
+        params,
+        name: typeof raw.name === 'string' ? raw.name.slice(0, 40) : '',
+      });
+      n.bypass = !!raw.bypass;
+      n.fx = (Array.isArray(raw.fx) ? raw.fx : [])
+        .slice(0, 12)
+        .filter(a => a && NODE_TYPES[a.type] && Number.isInteger(a.id))
+        .map(a => ({
+          id: a.id,
+          type: a.type,
+          params: cleanParams(NODE_TYPES[a.type], a.params),
+          scope: a.scope === 1 ? 1 : 0,
+          on: a.on !== false,
+          mix: Number.isFinite(a.mix) ? clamp(a.mix, 0, 1) : 1,
+          thr: Number.isFinite(a.thr) ? clamp(a.thr, 0.005, 0.5) : 0.04,
+        }));
+      n._in = Array.isArray(raw.inputs) ? raw.inputs : [];
+      n._mods = Array.isArray(raw.mods) ? raw.mods : [];
+    }
+    for (const n of g.nodes.values()) {
+      (n._in || []).forEach((s, i) => {
+        if (s != null && g.nodes.has(s)) g.connect(s, n.id, i);
+      });
+      for (const m of n._mods || []) {
+        const def = NODE_TYPES[n.type];
+        if (def.params.some(p => p.k === m.p && p.t === 'range') && Number.isFinite(m.amt)) g.bind(n.id, m.p, m.src, clamp(m.amt, -3, 3));
+      }
+      delete n._in;
+      delete n._mods;
+    }
+    if (!g.output()) g.add('output', { x: 800, y: 0 });
+    return g;
+  }
+}
+
+export class History {
+  constructor(max = 80) {
+    this.max = max;
+    this.stack = [];
+    this.i = -1;
+  }
+  reset(json) {
+    this.stack = [JSON.stringify(json)];
+    this.i = 0;
+  }
+  push(json) {
+    const s = JSON.stringify(json);
+    if (s === this.stack[this.i]) return false;
+    this.stack = this.stack.slice(0, this.i + 1);
+    this.stack.push(s);
+    if (this.stack.length > this.max) this.stack.shift();
+    this.i = this.stack.length - 1;
+    return true;
+  }
+  get canUndo() {
+    return this.i > 0;
+  }
+  get canRedo() {
+    return this.i < this.stack.length - 1;
+  }
+  undo() {
+    return this.canUndo ? JSON.parse(this.stack[--this.i]) : null;
+  }
+  redo() {
+    return this.canRedo ? JSON.parse(this.stack[++this.i]) : null;
+  }
+}
+
+export class Runner {
+  constructor(eng, graph, app) {
+    this.eng = eng;
+    this.g = graph;
+    this.app = app;
+    this.t = 0;
+    this.paused = false;
+    this.rts = new Map();
+    this.states = new Map();
+    this.res = new Map();
+    this.vals = new Map();
+    this.hist = new Map();
+    this.sizeKey = '';
+    this.frags = new Map();
+    this.errors = new Set();
+  }
+  setGraph(g) {
+    this.freeAll();
+    this.g = g;
+  }
+  freeAll() {
+    this.demoRT = null;
+    for (const [id, st] of this.states) {
+      const n = this.g.nodes.get(id);
+      const d = n && NODE_TYPES[n.type];
+      d?.dispose?.(st, this.eng);
+      for (const k in st.tmps || {}) this.eng.free(st.tmps[k]);
+    }
+    for (const rt of this.rts.values()) this.eng.free(rt);
+    this.rts.clear();
+    this.states.clear();
+    this.res.clear();
+  }
+  drop(id) {
+    const st = this.states.get(id);
+    const n = this.g.nodes.get(id);
+    if (st) {
+      NODE_TYPES[n?.type]?.dispose?.(st, this.eng);
+      for (const k in st.tmps || {}) this.eng.free(st.tmps[k]);
+      for (const k in st.fx || {}) this.freeAddon(st.fx[k]);
+    }
+    this.states.delete(id);
+    this.eng.free(this.rts.get(id));
+    this.rts.delete(id);
+    this.res.delete(id);
+    this.vals.delete(id);
+    this.hist.delete(id);
+  }
+
+  ctxFor(def, n, P, ins, tgt, st, t, W, H) {
+    const eng = this.eng;
+    return {
+      eng,
+      node: n,
+      P,
+      ins,
+      out: tgt,
+      t,
+      W,
+      H,
+      aspect: W / H,
+      state: st,
+      app: this.app,
+      run: (name = 'main', target = tgt, extraU = {}, samplers = {}) => {
+        const k = def.type + ':' + name;
+        let frag = this.frags.get(k);
+        if (!frag) {
+          frag = composeFrag(def, name);
+          this.frags.set(k, frag);
+        }
+        const ok = eng.pass(
+          k,
+          frag,
+          target,
+          {
+            uRes: [target.w, target.h],
+            uTime: t,
+            uAspect: target.w / target.h,
+            uHas: [ins[0] ? 1 : 0, ins[1] ? 1 : 0],
+            ...this.paramUniforms(def, P),
+            ...extraU,
+          },
+          { uIn0: ins[0]?.tex, uIn1: ins[1]?.tex, uIn2: ins[2]?.tex, uIn3: ins[3]?.tex, ...samplers },
+        );
+        if (!ok) this.errors.add(n.id);
+        return ok;
+      },
+      tmp: name => {
+        st.tmps = st.tmps || {};
+        if (!st.tmps[name]) st.tmps[name] = eng.rt(W, H);
+        return st.tmps[name];
+      },
+    };
+  }
+  // Add-on effects attached to one node. Each runs on that node's result only, so nothing upstream or
+  // in other branches changes. "Just this node's part" isolates what the node changed compared with its
+  // input, runs the add-on on that, and lays it back over the untouched rest.
+  applyAddons(n, rt, ins, t, W, H) {
+    if (!n.fx?.length) return rt;
+    const eng = this.eng,
+      st = this.states.get(n.id);
+    st.fx = st.fx || {};
+    const live = new Set(n.fx.map(a => a.id));
+    for (const k of Object.keys(st.fx))
+      if (!live.has(+k)) {
+        this.freeAddon(st.fx[k]);
+        delete st.fx[k];
+      }
+    let cur = rt;
+    const base = ins[0];
+    for (const a of n.fx) {
+      const ad = NODE_TYPES[a.type];
+      if (!a.on || !ad || ['mod', 'out'].includes(ad.cat)) continue;
+      let S = st.fx[a.id];
+      if (S && (S.out.w !== W || S.out.h !== H)) {
+        this.freeAddon(S);
+        S = null;
+      }
+      if (!S) S = st.fx[a.id] = { st: {}, out: eng.rt(W, H, { depth: !!ad.depth }), iso: eng.rt(W, H), res: eng.rt(W, H) };
+      const part = a.scope !== 1 && !!base;
+      const U = { uRes: [W, H], uAspect: W / H, uTime: t, uHas: [1, 1], uThr: a.thr ?? 0.04, uPart: part ? 1 : 0, uMix: a.mix ?? 1 };
+      let src = cur;
+      if (part) {
+        eng.pass('fx:iso', ISOFRAG, S.iso, U, { uIn0: cur.tex, uIn1: base.tex });
+        src = S.iso;
+      }
+      const P = { ...defaultsFor(ad), ...a.params };
+      try {
+        const ctx = this.ctxFor(ad, n, P, [src, null, null, null], S.out, S.st, t, W, H);
+        if (ad.render) ad.render(ctx);
+        else ctx.run('main');
+      } catch (e) {
+        console.error('[flux add-on]', ad.type, e);
+        continue;
+      }
+      eng.pass('fx:mix', MIXFRAG, S.res, U, { uIn0: cur.tex, uIn1: S.out.tex, uIn2: (base || cur).tex });
+      cur = S.res;
+    }
+    return cur;
+  }
+  freeAddon(S) {
+    if (!S) return;
+    for (const r of [S.out, S.iso, S.res]) this.eng.free(r);
+    for (const k in S.st.tmps || {}) this.eng.free(S.st.tmps[k]);
+  }
+  effective(node, def) {
+    const P = {};
+    for (const p of def.params || []) {
+      if (p.t === 'group') continue;
+      P[p.k] = node.params[p.k];
+    }
+    for (const m of node.mods) {
+      const p = def.params.find(q => q.k === m.p);
+      if (!p) continue;
+      const mv = this.vals.get(m.src);
+      if (mv === undefined) continue;
+      P[m.p] = clamp(P[m.p] + (mv - 0.5) * m.amt * (p.max - p.min), p.min, p.max);
+    }
+    return P;
+  }
+  paramUniforms(def, P) {
+    const u = {};
+    for (const p of def.params || []) {
+      if (p.t === 'group' || p.t === 'text') continue;
+      const v = P[p.k];
+      u['p_' + p.k] = p.t === 'color' ? hexRGB(v) : p.t === 'bool' ? (v ? 1 : 0) : +v;
+    }
+    return u;
+  }
+
+  frame(dt, visible = new Set()) {
+    const g = this.g,
+      eng = this.eng,
+      { W, H } = g.size();
+    const key = W + 'x' + H;
+    if (key !== this.sizeKey) {
+      this.freeAll();
+      this.sizeKey = key;
+      eng.W = W;
+      eng.H = H;
+    }
+    if (!this.paused) this.t += dt;
+    const t = this.t,
+      nodes = g.nodes;
+    // signals first
+    for (const n of nodes.values()) {
+      const def = NODE_TYPES[n.type];
+      if (def.cat !== 'mod') continue;
+      let st = this.states.get(n.id);
+      if (!st) this.states.set(n.id, (st = {}));
+      let v = def.evalMod(this.effective(n, def), { t, node: n, state: st, app: this.app });
+      v = clamp(Number.isFinite(v) ? v : 0, 0, 1);
+      this.vals.set(n.id, v);
+      let h = this.hist.get(n.id);
+      if (!h) this.hist.set(n.id, (h = []));
+      h.push(v);
+      if (h.length > 120) h.shift();
+    }
+    // which texture nodes do we need?
+    const need = new Set(),
+      roots = [];
+    const out = g.output();
+    if (out) roots.push(out.id);
+    if (g.viewId != null) roots.push(g.viewId);
+    for (const id of visible) roots.push(id);
+    const order = [],
+      mark = new Set();
+    // Finger FX on the output screen: a hidden effect node slotted between the last effect and the output, driven by touches on the screen.
+    let post = null;
+    const fm = (g.cfg.finger || '').split(':');
+    if (out && fm[0] && NODE_TYPES[fm[0]] && out.inputs[0] != null) {
+      const pd = NODE_TYPES[fm[0]];
+      post = {
+        id: '__post',
+        type: fm[0],
+        x: 0,
+        y: 0,
+        name: '',
+        params: { ...defaultsFor(pd), ghost: 0, picbg: 0, ...(fm[1] !== undefined ? { mode: +fm[1] } : {}) },
+        inputs: [out.inputs[0]],
+        mods: [],
+        bypass: false,
+      };
+      nodes.set('__post', post);
+    }
+    const inp = n => (post && n === out ? ['__post'] : n.inputs);
+    const visit = id => {
+      if (mark.has(id)) return;
+      mark.add(id);
+      const n = nodes.get(id);
+      if (!n || isMod(n)) return;
+      if (!(n.bypass && n.type !== 'output'))
+        for (const s of inp(n))
+          if (s != null) visit(s);
+          else; // bypassed nodes still alias input 0
+      if (n.bypass && n.type !== 'output') {
+        const s = n.inputs[0];
+        if (s != null) visit(s);
+      }
+      order.push(id);
+      need.add(id);
+    };
+    // the output (and a pinned node) and everything feeding them are "core"; nodes only needed for their own little preview
+    // update every other frame, which roughly halves the cost of busy graphs on a phone
+    visit(out?.id);
+    if (g.viewId != null) visit(g.viewId);
+    const core = new Set(order);
+    for (const r of roots) visit(r);
+    this.fno = (this.fno || 0) + 1;
+    for (const id of order) {
+      if (!core.has(id) && this.fno & 1 && this.res.has(id)) continue;
+      const n = nodes.get(id),
+        def = NODE_TYPES[n.type];
+      const ins = inp(n).map(s => (s != null ? this.res.get(s) || null : null));
+      if (!ins[0] && def.inputs >= 1 && !def.optionalInput && !['out', 'mod', 'src'].includes(def.cat) && !n.bypass) {
+        if (!this.demoRT || this.demoRT.w !== W) {
+          this.demoRT = eng.rt(W, H);
+          this.demoT = -1;
+        }
+        if (this.demoT !== t) {
+          eng.pass('demo', DEMOFRAG, this.demoRT, { uRes: [W, H], uTime: t, uAspect: W / H, uHas: [0, 0] }, {});
+          this.demoT = t;
+        }
+        ins[0] = this.demoRT;
+      }
+      if (n.bypass && n.type !== 'output') {
+        this.res.set(id, ins[0] || null);
+        continue;
+      }
+      let rt = this.rts.get(id);
+      if (!rt) {
+        rt = eng.rt(W, H, { depth: !!def.depth });
+        this.rts.set(id, rt);
+      }
+      let st = this.states.get(id);
+      if (!st) this.states.set(id, (st = {}));
+      const P = this.effective(n, def);
+      const mk = P.wh_area | 0;
+      const wet = P.wet !== undefined && (P.wet < 0.999 || mk > 0) && ins[0] && !def.depth;
+      const gb = !!def.genBlend && !!ins[0] && (P.gmode | 0) > 0;
+      let tgt = rt;
+      if (wet || gb) {
+        st.tmps = st.tmps || {};
+        tgt = st.tmps.__wet || (st.tmps.__wet = eng.rt(W, H));
+      }
+      const ctx = this.ctxFor(def, n, P, ins, tgt, st, t, W, H);
+      try {
+        if (def.render) def.render(ctx);
+        else ctx.run('main');
+        if (wet) {
+          let paint = null;
+          if (mk === 7) {
+            // finger-painted area: a persistent mask that fingers on the output screen draw into
+            st.tmps = st.tmps || {};
+            st.tmps.pa = st.tmps.pa || eng.rt(W, H);
+            st.tmps.pb = st.tmps.pb || eng.rt(W, H);
+            const T = st.tmps;
+            const fs = fingers(this.app, t, false);
+            const dtp = Math.min(0.1, dt || 0.016);
+            eng.pass(
+              'paint',
+              PAINTFRAG,
+              T.pb,
+              {
+                uRes: [W, H],
+                uAspect: W / H,
+                uTime: t,
+                uHas: [0, 0],
+                ...fingerUniforms(fs),
+                uDecay: Math.pow(Math.max(0.0001, 1 - P.wh_fade), dtp * 1.5),
+                uBrush: P.wh_brush,
+                uClear: P.wh_clear ? 1 : 0,
+              },
+              { uIn0: T.pa.tex },
+            );
+            [T.pa, T.pb] = [T.pb, T.pa];
+            paint = T.pa;
+          }
+          const col = hexRGB(P.wh_col || '#ff3a8c');
+          eng.pass(
+            'wetmix',
+            WETFRAG,
+            rt,
+            {
+              uRes: [W, H],
+              uAspect: W / H,
+              uTime: t,
+              uHas: [1, 0],
+              uWet: P.wet,
+              uArea: mk,
+              uSoft: P.wh_soft,
+              uInv: P.wh_inv ? 1 : 0,
+              uLvl: P.wh_lvl,
+              uTol: P.wh_tol,
+              uX: P.wh_x,
+              uY: P.wh_y,
+              uSize: P.wh_size,
+              uShow: P.wh_show ? 1 : 0,
+              uCol: col,
+            },
+            { uIn0: ins[0].tex, uIn1: tgt.tex, uIn2: paint ? paint.tex : undefined },
+          );
+        }
+        if (gb) eng.pass('genblend', GENFRAG, rt, { uRes: [W, H], uMode: P.gmode | 0, uAmt: P.gamt }, { uIn0: ins[0].tex, uIn1: tgt.tex });
+        this.res.set(id, this.applyAddons(n, rt, ins, t, W, H));
+      } catch (e) {
+        console.error('[flux]', def.type, e);
+        this.errors.add(id);
+        this.res.set(id, rt);
+      }
+    }
+    // free textures of nodes that no longer exist
+    for (const id of [...this.rts.keys()]) if (!nodes.has(id)) this.drop(id);
+    for (const id of [...this.states.keys()]) if (!nodes.has(id)) this.drop(id);
+    if (post) nodes.delete('__post');
+    const viewNode = g.viewId != null && nodes.has(g.viewId) ? g.viewId : out?.id;
+    return this.res.get(viewNode) || null;
+  }
+}

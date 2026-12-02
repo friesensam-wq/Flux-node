@@ -1,0 +1,163 @@
+// Source nodes: footage (demo scenes or your own file), camera, and text.
+import { R, S, C, B, T, G } from './kit.js';
+import { drawDemo, SCENES } from './demo.js';
+
+const FIT = `
+uniform vec2 uMediaSize; uniform float uHasBg;
+void main(){
+  float M=uMediaSize.x/uMediaSize.y; float A=uAspect; vec2 s;
+  if(p_fit<.5) s=A>M?vec2(1.,M/A):vec2(A/M,1.); else s=A>M?vec2(A/M,1.):vec2(1.,M/A);
+  vec2 q=vUv-.5; q.x*=A; q=rot(radians(p_rotate))*q; q/=p_zoom; q-=vec2(p_x,p_y); q.x/=A;
+  vec2 uv=q*s+.5; if(p_flip>.5)uv.x=1.-uv.x;
+  bool outside=(uv.x<0.||uv.y<0.||uv.x>1.||uv.y>1.); vec3 c=outside?vec3(0.):texture(uIn0,uv).rgb; c=(c-.5)*p_contrast+.5; c=max(c*p_gain,0.); if(outside&&uHasBg>.5) c=texture(uIn1,vUv).rgb; fragColor=vec4(c,1.);
+}`;
+const fitParams = (fit = 0) => [
+  S('fit', 'Fit', ['Fill frame', 'Show all'], fit),
+  R('zoom', 'Zoom', 0.3, 4, 1),
+  R('rotate', 'Rotate', -180, 180, 0, 1, '°'),
+  R('x', 'Shift X', -1, 1, 0),
+  R('y', 'Shift Y', -1, 1, 0),
+  B('flip', 'Mirror'),
+  R('gain', 'Brightness', 0.2, 3, 1),
+  R('contrast', 'Contrast', 0.4, 3, 1),
+];
+
+function uploadFit(c, source, w, h, still) {
+  const s = c.state;
+  if (!still || s.upKey !== still) {
+    s.tex = c.eng.upload(s.tex, source);
+    s.upKey = still;
+  }
+  c.run('main', c.out, { uMediaSize: [w, h], uHasBg: c.ins[0] ? 1 : 0 }, { uIn0: s.tex, uIn1: c.ins[0]?.tex });
+}
+
+function demoCanvas(c, scene, t) {
+  const s = c.state,
+    w = Math.min(960, c.out.w),
+    h = Math.round((w * c.out.h) / c.out.w);
+  if (!s.cv) s.cv = document.createElement('canvas');
+  if (s.cv.width !== w || s.cv.height !== h) {
+    s.cv.width = w;
+    s.cv.height = h;
+  }
+  drawDemo(s.cv.getContext('2d'), w, h, t, scene);
+  return s.cv;
+}
+
+export const SOURCE_NODES = [
+  {
+    type: 'media',
+    label: 'Footage',
+    cat: 'src',
+    inputs: 1,
+    optionalInput: true,
+    inputNames: ['picture behind'],
+    desc: 'Built-in demo scenes, or load your own image or video. Optionally plug a picture into the left port to show behind it when the footage does not fill the frame (set Fit to Show all).',
+    params: [S('src', 'Source', ['Demo scene', 'My file'], 0), S('scene', 'Demo scene', SCENES, 0), ...fitParams(0)],
+    actions: [{ id: 'load', label: 'Load image or video…' }],
+    frag: FIT,
+    render(c) {
+      const m = c.app.inputs.media.get(c.node.id);
+      if (c.P.src > 0.5 && m) {
+        const el = m.el;
+        if (m.kind === 'video') {
+          if (el.readyState >= 2) uploadFit(c, el, el.videoWidth, el.videoHeight, null);
+          else c.run('main', c.out, { uMediaSize: [16, 9], uHasBg: c.ins[0] ? 1 : 0 }, { uIn0: null, uIn1: c.ins[0]?.tex });
+        } else uploadFit(c, el, el.naturalWidth, el.naturalHeight, el);
+        return;
+      }
+      const cv = demoCanvas(c, c.P.scene, c.t);
+      uploadFit(c, cv, cv.width, cv.height, null);
+    },
+  },
+
+  {
+    type: 'camera',
+    label: 'Camera',
+    cat: 'src',
+    inputs: 1,
+    optionalInput: true,
+    inputNames: ['picture behind'],
+    desc: 'Live webcam. Starts only when you press the button; frames never leave your device. Optionally plug a picture into the left port to show behind it (Fit: Show all).',
+    params: [
+      S('facing', 'Lens', ['Front (selfie)', 'Rear'], 0),
+      ...fitParams(0).map(p => (p.k === 'flip' ? B('flip', 'Mirror', true) : p)),
+    ],
+    actions: [{ id: 'camera', label: 'Start camera' }],
+    frag: FIT,
+    render(c) {
+      const v = c.app.inputs.video;
+      if (c.app.inputs.cameraOn && v.readyState >= 2) {
+        uploadFit(c, v, v.videoWidth, v.videoHeight, null);
+        return;
+      }
+      const cv = demoCanvas(c, 2, c.t);
+      uploadFit(c, cv, cv.width, cv.height, null);
+    },
+  },
+
+  {
+    type: 'text',
+    label: 'Text',
+    cat: 'src',
+    inputs: 0,
+    desc: 'Titles and small paragraphs. Blend onto footage with Composite.',
+    params: [
+      T('title', 'Title', 'Wave of Eternity'),
+      R('tsize', 'Title size', 0.01, 0.3, 0.06),
+      R('tx', 'Title X', 0, 1, 0.08),
+      R('ty', 'Title Y', 0, 1, 0.09),
+      T('body', 'Body text', 'Pure and clean, a treasure true\nSparkling droplets, crystal bright\nReflecting sun’s warm, golden light', 5),
+      R('bsize', 'Body size', 0.008, 0.1, 0.02),
+      R('bx', 'Body X', 0, 1, 0.08),
+      R('by', 'Body Y', 0, 1, 0.16),
+      S('font', 'Font', ['Sans', 'Mono', 'Serif', 'Condensed'], 0),
+      S('weight', 'Weight', ['Light', 'Regular', 'Bold'], 1),
+      R('lead', 'Line spacing', 1, 2.5, 1.5),
+      R('track', 'Letter spacing', 0, 12, 0, 0.5, 'px'),
+      C('color', 'Text color', '#ffffff'),
+      C('bg', 'Background', '#000000'),
+    ],
+    frag: `void main(){ fragColor=vec4(texture(uIn0,vUv).rgb,1.); }`,
+    render(c) {
+      const s = c.state,
+        P = c.P,
+        W = c.out.w,
+        H = c.out.h;
+      const key = JSON.stringify([P, W, H]);
+      if (s.key !== key) {
+        s.key = key;
+        if (!s.cv) s.cv = document.createElement('canvas');
+        s.cv.width = W;
+        s.cv.height = H;
+        const g = s.cv.getContext('2d');
+        g.fillStyle = P.bg;
+        g.fillRect(0, 0, W, H);
+        g.fillStyle = P.color;
+        g.textBaseline = 'top';
+        const fam = [
+          '-apple-system,Segoe UI,Helvetica,Arial,sans-serif',
+          'ui-monospace,Menlo,Consolas,monospace',
+          'Georgia,Times New Roman,serif',
+          'Impact,Haettenschweiler,Arial Narrow,sans-serif',
+        ][P.font | 0];
+        const wt = [300, 400, 700][P.weight | 0];
+        try {
+          g.letterSpacing = (P.track || 0) + 'px';
+        } catch {
+          /* older browsers */
+        }
+        const draw = (text, size, x, y, lead) => {
+          g.font = `${wt} ${Math.round(size * H)}px ${fam}`;
+          String(text || '')
+            .split('\n')
+            .forEach((ln, i) => g.fillText(ln, x * W, y * H + i * size * H * lead));
+        };
+        draw(P.title, P.tsize, P.tx, P.ty, 1.1);
+        draw(P.body, P.bsize, P.bx, P.by, P.lead);
+        s.tex = c.eng.upload(s.tex, s.cv);
+      }
+      c.run('main', c.out, {}, { uIn0: s.tex });
+    },
+  },
+];

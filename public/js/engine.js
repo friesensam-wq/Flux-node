@@ -1,0 +1,287 @@
+// Thin WebGL2 layer: fullscreen-pass programs, render targets, previews blitted into DOM rectangles.
+const VERT = `#version 300 es
+out vec2 vUv;
+void main(){ vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2)); vUv=p; gl_Position=vec4(p*2.-1.,0.,1.); }`;
+
+const BLIT = `#version 300 es
+precision highp float; in vec2 vUv; out vec4 o; uniform sampler2D uT;
+void main(){ o=vec4(texture(uT,vUv).rgb,1.); }`;
+
+export class Engine {
+  constructor(canvas) {
+    const gl = canvas.getContext('webgl2', {
+      alpha: true,
+      premultipliedAlpha: true,
+      antialias: false,
+      powerPreference: 'high-performance',
+    });
+    if (!gl) throw new Error('WebGL2 is not available in this browser.');
+    this.gl = gl;
+    this.canvas = canvas;
+    this.dpr = 1;
+    this.floatOK = !!gl.getExtension('EXT_color_buffer_float');
+    gl.getExtension('EXT_color_buffer_half_float');
+    this.vao = gl.createVertexArray();
+    gl.bindVertexArray(this.vao);
+    this.programs = new Map();
+    this.errors = {};
+    this.black = this.texFromPixels(1, 1, new Uint8Array([0, 0, 0, 255]));
+    this.W = 960;
+    this.H = 540;
+    this.live = new Set();
+  }
+
+  resizeCanvas() {
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const w = Math.round(innerWidth * dpr),
+      h = Math.round(innerHeight * dpr);
+    if (this.canvas.width !== w || this.canvas.height !== h) {
+      this.canvas.width = w;
+      this.canvas.height = h;
+    }
+    const cw = innerWidth + 'px',
+      ch = innerHeight + 'px';
+    if (this.canvas.style.width !== cw) this.canvas.style.width = cw;
+    if (this.canvas.style.height !== ch) this.canvas.style.height = ch;
+    this.dpr = dpr;
+  }
+
+  program(key, frag) {
+    let p = this.programs.get(key);
+    if (p) return p.ok ? p : null;
+    const gl = this.gl;
+    const compile = (type, src) => {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+        const log = gl.getShaderInfoLog(s);
+        this.errors[key] = log;
+        console.error('[flux] shader error in', key, '\n' + log);
+        return null;
+      }
+      return s;
+    };
+    const fsrc = typeof frag === 'string' ? frag : frag.frag;
+    const vsrc = typeof frag === 'string' ? VERT : frag.vert || VERT;
+    const vs2 = compile(gl.VERTEX_SHADER, vsrc);
+    const fs = compile(gl.FRAGMENT_SHADER, fsrc);
+    if (!vs2 || !fs) {
+      this.programs.set(key, { ok: false });
+      return null;
+    }
+    const prog = gl.createProgram();
+    gl.attachShader(prog, vs2);
+    gl.attachShader(prog, fs);
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      this.errors[key] = gl.getProgramInfoLog(prog);
+      console.error('[flux] link error', key, this.errors[key]);
+      this.programs.set(key, { ok: false });
+      return null;
+    }
+    p = { ok: true, prog, locs: new Map() };
+    this.programs.set(key, p);
+    return p;
+  }
+
+  loc(p, name) {
+    let l = p.locs.get(name);
+    if (l === undefined) {
+      l = this.gl.getUniformLocation(p.prog, name);
+      p.locs.set(name, l);
+    }
+    return l;
+  }
+
+  setUniforms(p, u, s) {
+    const gl = this.gl;
+    for (const k in u) {
+      const l = this.loc(p, k);
+      if (l === null) continue;
+      const v = u[k];
+      if (typeof v === 'number') gl.uniform1f(l, v);
+      else if (v.length === 2) gl.uniform2f(l, v[0], v[1]);
+      else if (v.length === 3) gl.uniform3f(l, v[0], v[1], v[2]);
+      else if (v.length === 4) gl.uniform4f(l, v[0], v[1], v[2], v[3]);
+    }
+    let unit = 0;
+    for (const k in s) {
+      const l = this.loc(p, k);
+      if (l === null) continue;
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      gl.bindTexture(gl.TEXTURE_2D, s[k] || this.black);
+      gl.uniform1i(l, unit++);
+    }
+  }
+
+  // Draw a fullscreen pass into target (RT or null for the canvas)
+  pass(key, frag, target, u = {}, s = {}) {
+    const gl = this.gl;
+    const p = this.program(key, frag);
+    if (!p) return false;
+    gl.useProgram(p.prog);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target ? target.fbo : null);
+    if (target) gl.viewport(0, 0, target.w, target.h);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.SCISSOR_TEST);
+    this.setUniforms(p, u, s);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    return true;
+  }
+
+  // Render targets ----------------------------------------------------------
+  rt(w, h, { depth = false, eightBit = false } = {}) {
+    const gl = this.gl;
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    const useFloat = this.floatOK && !eightBit;
+    gl.texImage2D(gl.TEXTURE_2D, 0, useFloat ? gl.RGBA16F : gl.RGBA8, w, h, 0, gl.RGBA, useFloat ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    const fbo = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    let rb = null;
+    if (depth) {
+      rb = gl.createRenderbuffer();
+      gl.bindRenderbuffer(gl.RENDERBUFFER, rb);
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, w, h);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, rb);
+    }
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE && useFloat) {
+      this.floatOK = false;
+      gl.deleteFramebuffer(fbo);
+      gl.deleteTexture(tex);
+      if (rb) gl.deleteRenderbuffer(rb);
+      return this.rt(w, h, { depth, eightBit });
+    }
+    gl.clearColor(0, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    return { tex, fbo, rb, w, h, depth };
+  }
+
+  free(r) {
+    if (!r) return;
+    const gl = this.gl;
+    gl.deleteTexture(r.tex);
+    gl.deleteFramebuffer(r.fbo);
+    if (r.rb) gl.deleteRenderbuffer(r.rb);
+  }
+
+  texFromPixels(w, h, data) {
+    const gl = this.gl,
+      t = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    this._tp(t, gl.LINEAR);
+    return t;
+  }
+  _tp(t, filter) {
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  }
+  // Upload a canvas/image/video into a (reused) texture. Row 0 of the source ends up at the TOP of the picture.
+  upload(tex, source, filter) {
+    const gl = this.gl;
+    tex = tex || gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, source);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    this._tp(tex, filter || gl.LINEAR);
+    return tex;
+  }
+  uploadBytes(tex, w, h, data, filter) {
+    const gl = this.gl;
+    tex = tex || gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    this._tp(tex, filter || gl.NEAREST);
+    return tex;
+  }
+
+  // Screen output ------------------------------------------------------------
+  beginScreen() {
+    const gl = this.gl;
+    this.resizeCanvas();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.DEPTH_TEST);
+    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+  }
+  // Draw an RT letterboxed into a CSS-pixel box, clipped to `clip` (CSS px). {x,y,w,h}
+  blit(rt, box, clip, aspect) {
+    const gl = this.gl,
+      d = this.dpr,
+      H = this.canvas.height;
+    const x0 = Math.max(box.x, clip.x),
+      y0 = Math.max(box.y, clip.y);
+    const x1 = Math.min(box.x + box.w, clip.x + clip.w),
+      y1 = Math.min(box.y + box.h, clip.y + clip.h);
+    if (x1 <= x0 || y1 <= y0) return;
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(Math.floor(x0 * d), Math.floor(H - y1 * d), Math.ceil((x1 - x0) * d), Math.ceil((y1 - y0) * d));
+    gl.clearColor(0, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    if (!rt) return;
+    let fw = box.w,
+      fh = box.w / aspect;
+    if (fh > box.h) {
+      fh = box.h;
+      fw = box.h * aspect;
+    }
+    const fx = box.x + (box.w - fw) / 2,
+      fy = box.y + (box.h - fh) / 2;
+    const p = this.program('blit', BLIT);
+    if (!p) return;
+    gl.useProgram(p.prog);
+    gl.viewport(Math.round(fx * d), Math.round(H - (fy + fh) * d), Math.round(fw * d), Math.round(fh * d));
+    this.setUniforms(p, {}, { uT: rt.tex });
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  copy(src, dst) {
+    this.pass('blit', BLIT, dst, {}, { uT: src.tex });
+  }
+
+  // Read an RT back as ImageData (top-down), optionally scaled
+  snapshot(rt, outW, outH) {
+    const gl = this.gl;
+    outW = outW || rt.w;
+    outH = outH || rt.h;
+    const tmp = this.rt(outW, outH, { eightBit: true });
+    this.pass('blit', BLIT, tmp, {}, { uT: rt.tex });
+    const buf = new Uint8Array(outW * outH * 4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, tmp.fbo);
+    gl.readPixels(0, 0, outW, outH, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+    this.free(tmp);
+    const img = new ImageData(outW, outH),
+      row = outW * 4;
+    for (let y = 0; y < outH; y++) img.data.set(buf.subarray((outH - 1 - y) * row, (outH - y) * row), y * row);
+    return img;
+  }
+  // Read a small downsample of an RT into a Uint8Array (bottom-up rows, as GL gives them)
+  readSmall(rt, w, h, tmpHolder) {
+    const gl = this.gl;
+    if (!tmpHolder.rt || tmpHolder.rt.w !== w || tmpHolder.rt.h !== h) {
+      this.free(tmpHolder.rt);
+      tmpHolder.rt = this.rt(w, h, { eightBit: true });
+      tmpHolder.buf = new Uint8Array(w * h * 4);
+    }
+    this.pass('blit', BLIT, tmpHolder.rt, {}, { uT: rt.tex });
+    gl.bindFramebuffer(gl.FRAMEBUFFER, tmpHolder.rt.fbo);
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, tmpHolder.buf);
+    return tmpHolder.buf;
+  }
+}

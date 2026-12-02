@@ -1,0 +1,860 @@
+// Starter graphs. Each is a ready-made chain you can pull apart. The first five are built from the reference clips.
+import { NODE_LIST, NODE_TYPES } from './nodes.js';
+
+const GX = 250,
+  GY = 186;
+function make(nodes) {
+  return g => {
+    const ids = {};
+    for (const n of nodes) ids[n.k] = g.add(n.type, { x: n.col * GX, y: n.row * GY, params: n.p || {} }).id;
+    for (const n of nodes) {
+      (n.in || []).forEach((s, i) => {
+        if (s) g.connect(ids[s], ids[n.k], i);
+      });
+      for (const [param, src, amt] of n.bind || []) g.bind(ids[n.k], param, ids[src], amt);
+    }
+  };
+}
+const chain = nodes => nodes.map(n => NODE_TYPES[n.type].label);
+
+const defs = [
+  {
+    name: 'Head scan',
+    note: 'Voxel bust in a 3D cage, with tracker dots and blue corruption blocks.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 3 } },
+      {
+        k: 'ms',
+        type: 'mesh',
+        col: 1,
+        row: 0,
+        in: ['m'],
+        p: { mode: 3, detail: 150, height: 0.7, cage: true, floor: true, ry: -18, rx: 12, zoom: 1.05 },
+        bind: [['ry', 'lf', 0.12]],
+      },
+      { k: 'tn', type: 'trackernet', col: 2, row: 0, in: ['ms'], p: { count: 9, thr: 0.3, tint: '#7dffc4' } },
+      { k: 'pa', type: 'patches', col: 3, row: 0, in: ['tn'], p: { count: 9, solid: 0.22, color: '#19d9c8' } },
+      { k: 'hd', type: 'hud', col: 4, row: 0, in: ['pa'] },
+      { k: 'out', type: 'output', col: 5, row: 0, in: ['hd'] },
+      { k: 'lf', type: 'lfo', col: 1, row: 1.2, p: { rate: 0.06 } },
+    ],
+  },
+  {
+    name: 'Wave of Eternity',
+    note: 'Stippled particle dust, plexus lines, a text block and a strip of stage thumbnails.',
+    nodes: [
+      { k: 'a', type: 'media', col: 0, row: 0, p: { scene: 0 } },
+      { k: 'b', type: 'stipple', col: 1, row: 0, in: ['a'], p: { color: 1, tint: '#9fd0ff', size: 4 } },
+      { k: 'c', type: 'plexus', col: 2, row: 0, in: ['b'], p: { color: '#bcd8ff' } },
+      { k: 'e', type: 'text', col: 2, row: 1.3 },
+      { k: 'f', type: 'composite', col: 3, row: 0, in: ['c', 'e'], p: { mode: 1 } },
+      { k: 'd', type: 'edge', col: 1, row: 1.3, in: ['a'] },
+      { k: 'g', type: 'strip', col: 4, row: 0, in: ['f', 'a', 'b', 'd'] },
+      { k: 'out', type: 'output', col: 5, row: 0, in: ['g'] },
+    ],
+  },
+  {
+    name: 'Lightning net',
+    note: 'Night grade with bright-spot boxes joined by thin lines.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 1 } },
+      { k: 'cg', type: 'colorgrade', col: 1, row: 0, in: ['m'], p: { sat: 0.7, tintAmt: 0.45, tint: '#3a62c8', contrast: 1.15 } },
+      { k: 'bt', type: 'blobtrack', col: 2, row: 0, in: ['cg'], p: { count: 14, thr: 0.38 } },
+      { k: 'cr', type: 'crt', col: 3, row: 0, in: ['bt'], p: { curve: 0, scan: 0.08, mask: 0, flicker: 0, grain: 0.06, vig: 0.5 } },
+      { k: 'out', type: 'output', col: 4, row: 0, in: ['cr'] },
+    ],
+  },
+  {
+    name: 'Motion boxes',
+    note: 'Whatever moves gets labelled boxes and a noisy purple-blue fill.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 2 } },
+      { k: 'mb', type: 'motionbox', col: 1, row: 0, in: ['m'] },
+      { k: 'cr', type: 'crt', col: 2, row: 0, in: ['mb'], p: { curve: 0, scan: 0.12, mask: 0, flicker: 0, grain: 0.05, vig: 0.4 } },
+      { k: 'out', type: 'output', col: 3, row: 0, in: ['cr'] },
+    ],
+  },
+  {
+    name: 'Tree dissolve',
+    note: 'A glowing tree that breaks into blocks, with prism edges and bloom.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 0 } },
+      { k: 'ds', type: 'dissolve', col: 1, row: 0, in: ['m'], p: { amount: 0.6, block: 34 }, bind: [['amount', 'lf', 1.1]] },
+      { k: 'rg', type: 'rgbsplit', col: 2, row: 0, in: ['ds'], p: { amount: 0.012 } },
+      { k: 'bl', type: 'bloom', col: 3, row: 0, in: ['rg'], p: { thr: 0.55, amount: 1.1 } },
+      { k: 'out', type: 'output', col: 4, row: 0, in: ['bl'] },
+      { k: 'lf', type: 'lfo', col: 1, row: 1.2, p: { rate: 0.12 } },
+    ],
+  },
+  {
+    name: 'Thread body',
+    note: 'A figure rebuilt from thousands of drifting threads, turning in 3D, with an audio scope panel underneath.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 2 } },
+      { k: 't', type: 'threadbody', col: 1, row: 0, in: ['m'] },
+      { k: 'sp', type: 'scopepanel', col: 2, row: 0, in: ['t'] },
+      { k: 'g', type: 'colorgrade', col: 3, row: 0, in: ['sp'] },
+      { k: 'out', type: 'output', col: 4, row: 0, in: ['g'] },
+    ],
+  },
+  {
+    name: 'Hand tracker',
+    note: 'Boxes, ID numbers and blue fingertip lenses that follow your hand. Start the camera and hand tracking.',
+    nodes: [
+      { k: 'cam', type: 'camera', col: 0, row: 0 },
+      { k: 'h', type: 'handmark', col: 1, row: 0, in: ['cam'] },
+      { k: 'out', type: 'output', col: 2, row: 0, in: ['h'] },
+    ],
+  },
+  {
+    name: 'Smeared bloom',
+    note: 'Colors pulled into long, soft, breathing streaks with a dreamy glow.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 0 } },
+      { k: 's', type: 'smear', col: 1, row: 0, in: ['m'] },
+      { k: 'b', type: 'bloom', col: 2, row: 0, in: ['s'], p: { amount: 0.5 } },
+      { k: 'out', type: 'output', col: 3, row: 0, in: ['b'] },
+    ],
+  },
+  {
+    name: 'Code tree',
+    note: 'A tree swaying in the wind, its glowing branches made of tiny flickering characters.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 0 } },
+      { k: 'w', type: 'sway', col: 1, row: 0, in: ['m'] },
+      { k: 'gl', type: 'glyphglow', col: 2, row: 0, in: ['w'] },
+      { k: 'b', type: 'bloom', col: 3, row: 0, in: ['gl'], p: { amount: 1.2 } },
+      { k: 'out', type: 'output', col: 4, row: 0, in: ['b'] },
+    ],
+  },
+  {
+    name: 'Burning tracker',
+    note: 'The bright parts catch fire while tracker boxes and blue patches lock onto the flames.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 0 } },
+      { k: 'f', type: 'fire', col: 1, row: 0, in: ['m'] },
+      { k: 'tn', type: 'trackernet', col: 2, row: 0, in: ['f'] },
+      { k: 'pa', type: 'patches', col: 3, row: 0, in: ['tn'], p: { count: 6, color: '#4aa3ff' } },
+      { k: 'out', type: 'output', col: 4, row: 0, in: ['pa'] },
+    ],
+  },
+  {
+    name: 'Particle studio',
+    note: 'Your picture rebuilt from glowing particles you can reshape: dots, rings, donuts, lines, stars or real 3D objects. Open the Particle studio node and try its Quick looks.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 3 } },
+      { k: 'p', type: 'particles', col: 1, row: 0, in: ['m'], p: { depth: 1, ry: -20, rx: 12, sway3: 12 } },
+      { k: 'b', type: 'bloom', col: 2, row: 0, in: ['p'], p: { amount: 0.6 } },
+      { k: 'out', type: 'output', col: 3, row: 0, in: ['b'] },
+    ],
+  },
+  {
+    name: 'Flower data',
+    note: 'Picture tilted in 3D, broken into square particles, with wire boxes, a measuring-grid tracker and a moody color look. Every part is its own node.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 0 } },
+      { k: 'cw', type: 'colorwash', col: 1, row: 0, in: ['m'], p: { mode: 2, amount: 0.6, black: 0.5 } },
+      { k: 'tl', type: 'tilt3d', col: 2, row: 0, in: ['cw'] },
+      { k: 'sq', type: 'squareparts', col: 3, row: 0, in: ['tl'] },
+      { k: 'vb', type: 'voxelboxes', col: 4, row: 1, in: ['sq'] },
+      { k: 'ws', type: 'wireswarm', col: 4, row: 0, in: ['vb'], p: { count: 24 } },
+      { k: 'gt', type: 'gridtrack', col: 5, row: 0, in: ['ws'] },
+      { k: 'out', type: 'output', col: 6, row: 0, in: ['gt'] },
+    ],
+  },
+  {
+    name: 'Crystal in a cube',
+    note: 'A flat picture held inside a turning wire cube as a rainbow 3D point cloud, with floating dust.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 3 } },
+      { k: 'cw', type: 'colorwash', col: 1, row: 0, in: ['m'], p: { black: 0 } },
+      { k: 'wc', type: 'wirecube', col: 2, row: 0, in: ['cw'] },
+      { k: 'du', type: 'dust3d', col: 3, row: 0, in: ['wc'], p: { count: 400, size: 0.8, cmode: 2, alpha: 0.45 } },
+      { k: 'out', type: 'output', col: 4, row: 0, in: ['du'] },
+    ],
+  },
+  {
+    name: 'Sparkle orb',
+    note: 'The picture as twinkling sparkle dust, with a glowing orb wandering through it and pushing the sparkles away.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 0 } },
+      { k: 'sp', type: 'sparkle', col: 1, row: 0, in: ['m'] },
+      { k: 'ro', type: 'repelorb', col: 2, row: 0, in: ['sp'] },
+      { k: 'out', type: 'output', col: 3, row: 0, in: ['ro'] },
+    ],
+  },
+  {
+    name: 'Body in space',
+    note: 'A point-cloud figure in a dark room of long measuring lines, with slit-scan streaks cutting across.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 2 } },
+      { k: 'p3', type: 'points3d', col: 1, row: 0, in: ['m'], p: { detail: 320, depth: 1.6 } },
+      { k: 'sl', type: 'spacelines', col: 2, row: 0, in: ['p3'] },
+      { k: 'st', type: 'slitstreak', col: 3, row: 0, in: ['sl'] },
+      { k: 'out', type: 'output', col: 4, row: 0, in: ['st'] },
+    ],
+  },
+  {
+    name: 'Emission face',
+    note: 'Bright parts burn off into streams of glowing particles drifting upward.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 3 } },
+      { k: 'e', type: 'emit', col: 1, row: 0, in: ['m'] },
+      { k: 'sp', type: 'sparkle', col: 2, row: 0, in: ['e'], p: { pic: 0.7, density: 160, boost: 1 } },
+      { k: 'out', type: 'output', col: 3, row: 0, in: ['sp'] },
+    ],
+  },
+  {
+    name: 'Thermal boxes',
+    note: 'Machine vision boxes on a grey picture, with a heat-camera view showing only inside each box.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 2 } },
+      { k: 'th', type: 'thermal', col: 1, row: 1.3, in: ['m'] },
+      { k: 'v', type: 'vision', col: 2, row: 0, in: ['m', 'th'], p: { dim: 0.7, mono: 1, style: 1, label: 2 } },
+      { k: 'cr', type: 'crt', col: 3, row: 0, in: ['v'], p: { curve: 0, scan: 0.15, mask: 0, flicker: 0, grain: 0.05, vig: 0.4 } },
+      { k: 'out', type: 'output', col: 4, row: 0, in: ['cr'] },
+    ],
+  },
+  {
+    name: 'Body HUD',
+    note: 'Person, face and joint boxes with labels, code and a status line over any picture. Load your own video in Footage.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 2 } },
+      { k: 'b', type: 'bodyhud', col: 1, row: 0, in: ['m'], p: { dim: 0.8 } },
+      { k: 'out', type: 'output', col: 2, row: 0, in: ['b'] },
+    ],
+  },
+  {
+    name: 'Mosh boxes',
+    note: 'Moving things get boxes. Inside them the picture is datamoshed; the background stays clean.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 2 } },
+      { k: 'dm', type: 'datamosh', col: 1, row: 1.3, in: ['m'], p: { amount: 1, gain: 1.6, blocky: 0.6 } },
+      { k: 'v', type: 'vision', col: 2, row: 0, in: ['m', 'dm'], p: { detect: 0, style: 2, label: 3, trail: 24, vel: true, merge: 2 } },
+      { k: 'out', type: 'output', col: 3, row: 0, in: ['v'] },
+    ],
+  },
+  {
+    name: 'ASCII boxes',
+    note: 'A bust where only the bright areas are boxed and rebuilt from characters.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 3 } },
+      { k: 'a', type: 'ascii', col: 1, row: 1.3, in: ['m'], p: { color: 2, cell: 9 } },
+      {
+        k: 'v',
+        type: 'vision',
+        col: 2,
+        row: 0,
+        in: ['m', 'a'],
+        p: { detect: 1, thr: 0.45, style: 0, label: 1, dim: 0.5, merge: 2, min: 8 },
+      },
+      { k: 'out', type: 'output', col: 3, row: 0, in: ['v'] },
+    ],
+  },
+  {
+    name: 'Tape ghost',
+    note: 'The tree on worn VHS tape with static.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 0 } },
+      { k: 'vh', type: 'vhs', col: 1, row: 0, in: ['m'] },
+      { k: 'ns', type: 'noisefx', col: 2, row: 0, in: ['vh'], p: { amount: 0.2 } },
+      { k: 'b', type: 'bloom', col: 3, row: 0, in: ['ns'] },
+      { k: 'out', type: 'output', col: 4, row: 0, in: ['b'] },
+    ],
+  },
+  {
+    name: 'Pixel sort',
+    note: 'Bright pixels stream downward in streaks.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 0 } },
+      { k: 'ps', type: 'pixelsort', col: 1, row: 0, in: ['m'] },
+      { k: 'b', type: 'bloom', col: 2, row: 0, in: ['ps'], p: { thr: 0.75, amount: 0.6 } },
+      { k: 'out', type: 'output', col: 3, row: 0, in: ['b'] },
+    ],
+  },
+  {
+    name: 'Matrix bust',
+    note: 'Falling green glyphs that glow where the picture is bright.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 3 } },
+      { k: 'mr', type: 'matrixrain', col: 1, row: 0, in: ['m'] },
+      { k: 'b', type: 'bloom', col: 2, row: 0, in: ['mr'] },
+      { k: 'cr', type: 'crt', col: 3, row: 0, in: ['b'], p: { curve: 0.1, scan: 0.25, mask: 0, flicker: 0, grain: 0.05, vig: 0.5 } },
+      { k: 'out', type: 'output', col: 4, row: 0, in: ['cr'] },
+    ],
+  },
+  {
+    name: 'Dancer echo',
+    note: 'Long-exposure ghost trails of the dancer with prism edges.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 2 } },
+      { k: 'e', type: 'echo', col: 1, row: 0, in: ['m'], p: { count: 6, gap: 0.09, decay: 0.85 } },
+      { k: 'r', type: 'rgbsplit', col: 2, row: 0, in: ['e'], p: { amount: 0.01 } },
+      { k: 'b', type: 'bloom', col: 3, row: 0, in: ['r'] },
+      { k: 'out', type: 'output', col: 4, row: 0, in: ['b'] },
+    ],
+  },
+  {
+    name: 'Coral growth',
+    note: 'Reaction-diffusion that grows on its own.',
+    nodes: [
+      { k: 'rd', type: 'reactdiff', col: 0, row: 0 },
+      { k: 'b', type: 'bloom', col: 1, row: 0, in: ['rd'], p: { amount: 0.7 } },
+      { k: 'out', type: 'output', col: 2, row: 0, in: ['b'] },
+    ],
+  },
+  {
+    name: 'Hyperspace',
+    note: 'Starfield streaming past, with CRT glow.',
+    nodes: [
+      { k: 's', type: 'starfield', col: 0, row: 0 },
+      { k: 'b', type: 'bloom', col: 1, row: 0, in: ['s'] },
+      { k: 'cr', type: 'crt', col: 2, row: 0, in: ['b'], p: { curve: 0.15, scan: 0.15, mask: 0.1, flicker: 0.03, grain: 0.06, vig: 0.7 } },
+      { k: 'out', type: 'output', col: 3, row: 0, in: ['cr'] },
+    ],
+  },
+  {
+    name: 'Ink sketch',
+    note: 'The bust redrawn as pen cross-hatching on paper.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 3, gain: 1.6 } },
+      { k: 'h', type: 'crosshatch', col: 1, row: 0, in: ['m'] },
+      { k: 'out', type: 'output', col: 2, row: 0, in: ['h'] },
+    ],
+  },
+  {
+    name: 'Liquid prism',
+    note: 'Warped color field folded into a kaleidoscope with prism edges.',
+    nodes: [
+      { k: 'f', type: 'flow', col: 0, row: 0 },
+      { k: 'k', type: 'kaleido', col: 1, row: 0, in: ['f'], bind: [['rotate', 'lf', 1]] },
+      { k: 'r', type: 'rgbsplit', col: 2, row: 0, in: ['k'], p: { style: 1, amount: 0.03 } },
+      { k: 'b', type: 'bloom', col: 3, row: 0, in: ['r'] },
+      { k: 'out', type: 'output', col: 4, row: 0, in: ['b'] },
+      { k: 'lf', type: 'lfo', col: 1, row: 1.2, p: { rate: 0.05 } },
+    ],
+  },
+  {
+    name: 'Terrain wire',
+    note: 'Noise lifted into a glowing wireframe landscape that pulses with a beat.',
+    nodes: [
+      { k: 'n', type: 'noise', col: 0, row: 0, p: { scale: 2.4 } },
+      {
+        k: 'm',
+        type: 'mesh',
+        col: 1,
+        row: 0,
+        in: ['n'],
+        p: { mode: 0, detail: 110, height: 0.6, tint: '#8fe9ff', color: 1, rx: 52, ry: 0, spin: 6, zoom: 1.05, gain: 0.45 },
+        bind: [['height', 'au', 0.8]],
+      },
+      { k: 'b', type: 'bloom', col: 2, row: 0, in: ['m'], p: { amount: 1.1, thr: 0.3 } },
+      { k: 'out', type: 'output', col: 3, row: 0, in: ['b'] },
+      { k: 'au', type: 'audio', col: 1, row: 1.2 },
+    ],
+  },
+  {
+    name: 'Halftone pop',
+    note: 'Flowing color turned into print dots, then re-graded.',
+    nodes: [
+      { k: 'f', type: 'flow', col: 0, row: 0, p: { c2: '#ff2d75', c3: '#ffe14a' } },
+      { k: 'h', type: 'halftone', col: 1, row: 0, in: ['f'], p: { size: 10 } },
+      { k: 'c', type: 'colorgrade', col: 2, row: 0, in: ['h'], p: { contrast: 1.2 } },
+      { k: 'out', type: 'output', col: 3, row: 0, in: ['c'] },
+    ],
+  },
+  {
+    name: 'Signal rot',
+    note: 'Tunnel rings fed back into themselves, then torn and scanned.',
+    nodes: [
+      { k: 't', type: 'tunnel', col: 0, row: 0 },
+      { k: 'fb', type: 'feedback', col: 1, row: 0, in: ['t'], p: { rotate: 1.2, decay: 0.94 } },
+      { k: 'g', type: 'glitch', col: 2, row: 0, in: ['fb'] },
+      { k: 'cr', type: 'crt', col: 3, row: 0, in: ['g'] },
+      { k: 'out', type: 'output', col: 4, row: 0, in: ['cr'] },
+    ],
+  },
+  {
+    name: 'ASCII storm',
+    note: 'The thunderstorm rebuilt from green characters.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 1 } },
+      { k: 'a', type: 'ascii', col: 1, row: 0, in: ['m'] },
+      { k: 'b', type: 'bloom', col: 2, row: 0, in: ['a'] },
+      { k: 'cr', type: 'crt', col: 3, row: 0, in: ['b'] },
+      { k: 'out', type: 'output', col: 4, row: 0, in: ['cr'] },
+    ],
+  },
+  {
+    name: 'Ridge portrait',
+    note: 'A bust drawn as stacked pulsing lines.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 3 } },
+      { k: 'r', type: 'ridges', col: 1, row: 0, in: ['m'], bind: [['amp', 'au', 0.6]] },
+      { k: 'b', type: 'bloom', col: 2, row: 0, in: ['r'], p: { amount: 1 } },
+      { k: 'out', type: 'output', col: 3, row: 0, in: ['b'] },
+      { k: 'au', type: 'audio', col: 1, row: 1.2, p: { band: 0 } },
+    ],
+  },
+  {
+    name: 'Hand-drawn light',
+    note: 'Camera edges that smear into trails. Wave your hand to steer (press Start hand tracking).',
+    nodes: [
+      { k: 'c', type: 'camera', col: 0, row: 0 },
+      { k: 'e', type: 'edge', col: 1, row: 0, in: ['c'], p: { mode: 2, gain: 3.5 } },
+      { k: 'fb', type: 'feedback', col: 2, row: 0, in: ['e'], p: { decay: 0.95 }, bind: [['zoom', 'h', 0.6]] },
+      { k: 'b', type: 'bloom', col: 3, row: 0, in: ['fb'] },
+      { k: 'out', type: 'output', col: 4, row: 0, in: ['b'] },
+      { k: 'h', type: 'hand', col: 2, row: 1.2 },
+    ],
+  },
+  {
+    name: 'Glass cube',
+    note: 'Your footage wrapped on a spinning, lit 3D cube with soft shadows and a halo.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 3 } },
+      { k: 'o', type: 'obj3d', col: 1, row: 0, in: ['m'], p: { shape: 2, bgm: 1 } },
+      { k: 'b', type: 'bloom', col: 2, row: 0, in: ['o'] },
+      { k: 'out', type: 'output', col: 3, row: 0, in: ['b'] },
+    ],
+  },
+  {
+    name: 'Terrain flight',
+    note: 'Fly low over mountains built from your footage, with haze and glowing grid lines.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 0 } },
+      { k: 't', type: 'terrain3d', col: 1, row: 0, in: ['m'], p: { wire: 0.6 } },
+      { k: 'g', type: 'godrays', col: 2, row: 0, in: ['t'], p: { y: 0.3, inten: 1 } },
+      { k: 'out', type: 'output', col: 3, row: 0, in: ['g'] },
+    ],
+  },
+  {
+    name: 'Tunnel ride',
+    note: 'A corkscrew tunnel with your footage on the walls and light pulses.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 1 } },
+      { k: 't', type: 'tunnel3d', col: 1, row: 0, in: ['m'], p: { shape: 2 } },
+      { k: 'b', type: 'bloom', col: 2, row: 0, in: ['t'] },
+      { k: 'out', type: 'output', col: 3, row: 0, in: ['b'] },
+    ],
+  },
+  {
+    name: 'Mandelbulb',
+    note: 'A ray-marched 3D fractal that morphs and glows.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 3 } },
+      { k: 'f', type: 'fractal3d', col: 1, row: 0, in: ['m'] },
+      { k: 'out', type: 'output', col: 2, row: 0, in: ['f'] },
+    ],
+  },
+  {
+    name: 'Depth parallax',
+    note: 'A flat picture turned 2.5D with drifting camera, depth of field and moving lights.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 3 } },
+      { k: 'p', type: 'parallax', col: 1, row: 0, in: ['m'], p: { dof: 1.2 } },
+      { k: 'l', type: 'bumplight', col: 2, row: 0, in: ['p'] },
+      { k: 'out', type: 'output', col: 3, row: 0, in: ['l'] },
+    ],
+  },
+  {
+    name: 'Dust portrait',
+    note: 'Thousands of 3D particles that only show where your footage is bright, so the picture forms out of dust.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 3 } },
+      { k: 'p', type: 'particles3d', col: 1, row: 0, in: ['m'], p: { gate: 1, ghost: 0, density: 11, size: 0.3 } },
+      { k: 'b', type: 'bloom', col: 2, row: 0, in: ['p'] },
+      { k: 'out', type: 'output', col: 3, row: 0, in: ['b'] },
+    ],
+  },
+  {
+    name: 'Neon city',
+    note: 'Your footage built as lit 3D towers with glowing roofs, sonar ripples and fog, orbiting.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 0 } },
+      {
+        k: 'c',
+        type: 'cubecity',
+        col: 1,
+        row: 0,
+        in: ['m'],
+        p: { color: 1, tint: '#35f0ff', glow: 1.6, topc: '#ff4fd8', fog: 1.2, wave: 0.6 },
+      },
+      { k: 'b', type: 'bloom', col: 2, row: 0, in: ['c'] },
+      { k: 'out', type: 'output', col: 3, row: 0, in: ['b'] },
+    ],
+  },
+  {
+    name: 'Chrome ring',
+    note: 'A chrome hero object circled by melting shapes over a mirror floor, reflecting your footage.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 0 } },
+      { k: 's', type: 'scene3d', col: 1, row: 0, in: ['m'], p: { mat: 0, op: 1, count: 7 } },
+      { k: 'b', type: 'bloom', col: 2, row: 0, in: ['s'] },
+      { k: 'out', type: 'output', col: 3, row: 0, in: ['b'] },
+    ],
+  },
+  {
+    name: 'Kaleido crystal',
+    note: 'Iridescent shapes folded into six mirrored slices.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 0 } },
+      { k: 's', type: 'scene3d', col: 1, row: 0, in: ['m'], p: { mat: 5, slices: 6, op: 1, count: 4, camspin: 14, floor: false } },
+      { k: 'out', type: 'output', col: 2, row: 0, in: ['s'] },
+    ],
+  },
+  {
+    name: 'Synthwave drive',
+    note: 'Retro sun and grid with moving glow, scanlines and bloom.',
+    nodes: [
+      { k: 'g', type: 'retrogrid', col: 0, row: 0 },
+      { k: 'c', type: 'crt', col: 1, row: 0, in: ['g'] },
+      { k: 'b', type: 'bloom', col: 2, row: 0, in: ['c'] },
+      { k: 'out', type: 'output', col: 3, row: 0, in: ['b'] },
+    ],
+  },
+  {
+    name: 'Storm sea',
+    note: 'A choppy 3D ocean with a stormy sky and a flash of lightning.',
+    nodes: [
+      { k: 'o', type: 'ocean3d', col: 0, row: 0, p: { height: 1, chop: 1.8, sky1: '#2a3340', sky2: '#8a96a8', sea: '#1c3a4a', foam: 1 } },
+      { k: 'out', type: 'output', col: 1, row: 0, in: ['o'] },
+    ],
+  },
+  {
+    name: 'Planet with moon',
+    note: 'Your footage becomes the surface of a spinning planet with atmosphere and a moon.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 0 } },
+      { k: 'p', type: 'planet3d', col: 1, row: 0, in: ['m'] },
+      { k: 'out', type: 'output', col: 2, row: 0, in: ['p'] },
+    ],
+  },
+  {
+    name: 'Liquid chrome',
+    note: 'Merging chrome blobs reflecting your footage.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 0 } },
+      { k: 'l', type: 'metal3d', col: 1, row: 0, in: ['m'] },
+      { k: 'b', type: 'bloom', col: 2, row: 0, in: ['l'] },
+      { k: 'out', type: 'output', col: 3, row: 0, in: ['b'] },
+    ],
+  },
+  {
+    name: 'Crystal cave flight',
+    note: 'Fly through a glowing neon cavern.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 0 } },
+      { k: 'c', type: 'cave3d', col: 1, row: 0, in: ['m'] },
+      { k: 'out', type: 'output', col: 2, row: 0, in: ['c'] },
+    ],
+  },
+  {
+    name: 'Gyroscope',
+    note: 'Tumbling chrome rings around a core.',
+    nodes: [
+      { k: 'g', type: 'gyro3d', col: 0, row: 0 },
+      { k: 'b', type: 'bloom', col: 1, row: 0, in: ['g'] },
+      { k: 'out', type: 'output', col: 2, row: 0, in: ['b'] },
+    ],
+  },
+  {
+    name: 'Hex terminal',
+    note: 'Your footage rebuilt from hex characters over a green terminal glow.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 0 } },
+      { k: 'h', type: 'hexdata', col: 1, row: 0, in: ['m'], p: { color: 1 } },
+      { k: 'b', type: 'bloom', col: 2, row: 0, in: ['h'] },
+      { k: 'out', type: 'output', col: 3, row: 0, in: ['b'] },
+    ],
+  },
+  {
+    name: 'Corrupt file',
+    note: 'Block corruption, databend, bit flips and signal loss stacked together.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 0 } },
+      { k: 'a', type: 'blockcorrupt', col: 1, row: 0, in: ['m'] },
+      { k: 'd', type: 'databend', col: 2, row: 0, in: ['a'], p: { amt: 0.3 } },
+      { k: 'b', type: 'bitcrush', col: 3, row: 0, in: ['d'], p: { bits: 5, flip: 0.3 } },
+      { k: 's', type: 'signalloss', col: 4, row: 0, in: ['b'] },
+      { k: 'out', type: 'output', col: 5, row: 0, in: ['s'] },
+    ],
+  },
+  {
+    name: 'Mandala bloom',
+    note: 'Folded mandala glow.',
+    nodes: [
+      { k: 'g', type: 'mandala', col: 0, row: 0 },
+      { k: 'b', type: 'bloom', col: 1, row: 0, in: ['g'] },
+      { k: 'out', type: 'output', col: 2, row: 0, in: ['b'] },
+    ],
+  },
+  {
+    name: 'Extruded logo',
+    note: 'A flat picture pushed into a 3D slab. Drag to turn it.',
+    nodes: [
+      { k: 'g', type: 'mandala', col: 0, row: 0 },
+      { k: 'e', type: 'extrude3d', col: 1, row: 0, in: ['g'], p: { mode: 1, depth: 0.5, side: 2, sidec: '#e8b84a' } },
+      { k: 'out', type: 'output', col: 2, row: 0, in: ['e'] },
+    ],
+  },
+  {
+    name: 'Paper layers',
+    note: 'Cut-paper depth model. Drag to orbit.',
+    nodes: [
+      { k: 'g', type: 'noise', col: 0, row: 0, p: { scale: 1.6 } },
+      { k: 'p', type: 'papercut3d', col: 1, row: 0, in: ['g'], p: { color: 1, layers: 14 } },
+      { k: 'out', type: 'output', col: 2, row: 0, in: ['p'] },
+    ],
+  },
+  {
+    name: 'Picture card room',
+    note: 'Your footage as a card in a reflective 3D room.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 0 } },
+      { k: 'c', type: 'card3d', col: 1, row: 0, in: ['m'] },
+      { k: 'b', type: 'bloom', col: 2, row: 0, in: ['c'] },
+      { k: 'out', type: 'output', col: 3, row: 0, in: ['b'] },
+    ],
+  },
+  {
+    name: 'Hand-held slab',
+    note: 'Start hand tracking: hand height tilts it, pinch resizes, spread spins it.',
+    nodes: [
+      { k: 'g', type: 'mandala', col: 0, row: 0 },
+      {
+        k: 'e',
+        type: 'extrude3d',
+        col: 1,
+        row: 0,
+        in: ['g'],
+        p: { mode: 1, depth: 0.5 },
+        bind: [
+          ['tilt', 'hy', 0.9],
+          ['size', 'hp', 0.9],
+          ['spiny', 'hs', 0.9],
+        ],
+      },
+      { k: 'hy', type: 'hand', col: 0, row: 1.2, p: { ch: 1 } },
+      { k: 'hp', type: 'hand', col: 0, row: 2.2, p: { ch: 2 } },
+      { k: 'hs', type: 'hand', col: 0, row: 3.2, p: { ch: 3 } },
+      { k: 'out', type: 'output', col: 2, row: 0, in: ['e'] },
+    ],
+  },
+  {
+    name: 'Finger dust',
+    note: 'Touch the output: particles scatter away from your finger.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 0 } },
+      { k: 't', type: 'touchdust', col: 1, row: 0, in: ['m'] },
+      { k: 'b', type: 'bloom', col: 2, row: 0, in: ['t'] },
+      { k: 'out', type: 'output', col: 3, row: 0, in: ['b'] },
+    ],
+  },
+  {
+    name: 'Finger drag',
+    note: 'Drag the final image around with your finger, pinch to zoom.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 0 } },
+      { k: 'd', type: 'touchmove', col: 1, row: 0, in: ['m'] },
+      { k: 'out', type: 'output', col: 2, row: 0, in: ['d'] },
+    ],
+  },
+  {
+    name: 'Ink smoke',
+    note: 'Smoke flow with bleeding colour.',
+    nodes: [
+      { k: 'g', type: 'aurora', col: 0, row: 0 },
+      { k: 's', type: 'smoke', col: 1, row: 0, in: ['g'], p: { amount: 1, steps: 10 } },
+      { k: 'i', type: 'inkdrop', col: 2, row: 0, in: ['s'] },
+      { k: 'out', type: 'output', col: 3, row: 0, in: ['i'] },
+    ],
+  },
+  {
+    name: 'Rainy window',
+    note: 'Footage seen through rain on glass.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 1 } },
+      { k: 'r', type: 'raindrops', col: 1, row: 0, in: ['m'] },
+      { k: 'out', type: 'output', col: 2, row: 0, in: ['r'] },
+    ],
+  },
+  {
+    name: 'Living veins',
+    note: 'Glowing vein network over the picture.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 0 } },
+      { k: 'v', type: 'bioform', col: 1, row: 0, in: ['m'] },
+      { k: 'b', type: 'bloom', col: 2, row: 0, in: ['v'] },
+      { k: 'out', type: 'output', col: 3, row: 0, in: ['b'] },
+    ],
+  },
+  {
+    name: 'MV: neon dancer',
+    note: 'Echo trails, chromatic split and heavy glow on your footage.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 0 } },
+      { k: 'g', type: 'gradmap', col: 1, row: 0, in: ['m'] },
+      { k: 'e', type: 'echo', col: 2, row: 0, in: ['g'], p: { count: 8, gap: 0.07, decay: 0.88 } },
+      { k: 'f', type: 'feedback', col: 3, row: 0, in: ['e'], p: { decay: 0.92, rotate: 0.6 }, bind: [['zoom', 'lf', 0.5]] },
+      { k: 'r', type: 'rgbsplit', col: 4, row: 0, in: ['f'], p: { amount: 0.018 } },
+      { k: 'b', type: 'bloom', col: 5, row: 0, in: ['r'], p: { thr: 0.25, amount: 1.6 } },
+      { k: 'lf', type: 'lfo', col: 2, row: 1.4, p: { rate: 0.1 } },
+      { k: 'out', type: 'output', col: 6, row: 0, in: ['b'] },
+    ],
+  },
+  {
+    name: 'MV: crystal tunnel',
+    note: 'Facets, kaleidoscope, infinite zoom and light shafts.',
+    nodes: [
+      { k: 'g', type: 'fractal2d', col: 0, row: 0 },
+      { k: 'k', type: 'kaleido', col: 1, row: 0, in: ['g'], bind: [['rotate', 'lf', 1]] },
+      { k: 'c', type: 'lowpoly', col: 2, row: 0, in: ['k'], p: { size: 24, light: 1 } },
+      { k: 'z', type: 'zoomtunnel', col: 3, row: 0, in: ['c'] },
+      { k: 'r', type: 'godrays', col: 4, row: 0, in: ['z'], p: { inten: 1.2 } },
+      { k: 'b', type: 'bloom', col: 5, row: 0, in: ['r'], p: { amount: 1.4 } },
+      { k: 'lf', type: 'lfo', col: 1, row: 1.4, p: { rate: 0.06 } },
+      { k: 'out', type: 'output', col: 6, row: 0, in: ['b'] },
+    ],
+  },
+  {
+    name: 'MV: liquid chrome room',
+    note: 'A chrome ring above a reflective floor, with smoke and glow.',
+    nodes: [
+      { k: 'g', type: 'aurora', col: 0, row: 0 },
+      { k: 'c', type: 'metal3d', col: 1, row: 0, in: ['g'] },
+      { k: 's', type: 'smoke', col: 2, row: 0, in: ['c'], p: { amount: 0.7, steps: 8 } },
+      { k: 'r', type: 'rgbsplit', col: 3, row: 0, in: ['s'], p: { amount: 0.012 } },
+      { k: 'b', type: 'bloom', col: 4, row: 0, in: ['r'], p: { amount: 1.3 } },
+      { k: 'out', type: 'output', col: 5, row: 0, in: ['b'] },
+    ],
+  },
+  {
+    name: 'MV: touch storm',
+    note: 'Neon particles scatter from your finger over shattered, glowing footage.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 0 } },
+      { k: 's', type: 'shatter', col: 1, row: 0, in: ['m'], p: { apart: 0.6 } },
+      { k: 't', type: 'touchdust', col: 2, row: 0, in: ['s'] },
+      { k: 'r', type: 'rgbsplit', col: 3, row: 0, in: ['t'], p: { amount: 0.014 } },
+      { k: 'b', type: 'bloom', col: 4, row: 0, in: ['r'], p: { amount: 1.5 } },
+      { k: 'out', type: 'output', col: 5, row: 0, in: ['b'] },
+    ],
+  },
+  {
+    name: 'Glitter transition',
+    note: 'The picture breaks into sparkling glitter and becomes another one. Loops by itself, or set it to open from your finger.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 0 } },
+      { k: 'a', type: 'aurora', col: 0, row: 1.4 },
+      { k: 'g', type: 'glitter', col: 1, row: 0, in: ['m', 'a'] },
+      { k: 'b', type: 'bloom', col: 2, row: 0, in: ['g'], p: { amount: 1.2 } },
+      { k: 'out', type: 'output', col: 3, row: 0, in: ['b'] },
+    ],
+  },
+  {
+    name: 'Glitter from my finger',
+    note: 'Touch the Output screen: your picture turns to glitter around your finger.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 0 } },
+      { k: 'g', type: 'glitter', col: 1, row: 0, in: ['m'], p: { mode: 6, auto: 0 } },
+      { k: 'b', type: 'bloom', col: 2, row: 0, in: ['g'] },
+      { k: 'out', type: 'output', col: 3, row: 0, in: ['b'] },
+    ],
+  },
+  {
+    name: '3D scan tour',
+    note: 'Load a Polycam scan (GLB or PLY) with the 3D scan button, then fly through it as glowing particles. Starts with a demo street.',
+    nodes: [
+      { k: 's', type: 'scan3d', col: 0, row: 0, p: { cam: 1, dof: 0.25 } },
+      { k: 'b', type: 'bloom', col: 1, row: 0, in: ['s'], p: { amount: 1.1 } },
+      { k: 'out', type: 'output', col: 2, row: 0, in: ['b'] },
+    ],
+  },
+  {
+    name: 'Neon scan',
+    note: 'Your scan as a neon height-coloured point cloud, slowly orbiting.',
+    nodes: [
+      { k: 's', type: 'scan3d', col: 0, row: 0, p: { color: 2, c1: '#35f0ff', c2: '#ff4fd8', glow: 1, size: 0.8 } },
+      { k: 'b', type: 'bloom', col: 1, row: 0, in: ['s'], p: { amount: 1.4 } },
+      { k: 'out', type: 'output', col: 2, row: 0, in: ['b'] },
+    ],
+  },
+];
+
+export const LOOKS = defs.map(d => ({
+  name: d.name,
+  note: d.note,
+  chain: chain(d.nodes).filter(l => l !== 'Output'),
+  build: make(d.nodes),
+}));
+
+// "Surprise me": a random generator, a few effects, bloom, and a couple of signals wired in.
+const rnd = a => a[Math.floor(Math.random() * a.length)];
+export function surprise(g) {
+  const gens = ['flow', 'noise', 'voronoi', 'tunnel', 'moire', 'gradient'];
+  const fx = [
+    'kaleido',
+    'tile',
+    'displace',
+    'lens',
+    'rgbsplit',
+    'pixelate',
+    'halftone',
+    'dither',
+    'edge',
+    'mblur',
+    'feedback',
+    'colorgrade',
+    'gradmap',
+    'glitch',
+    'patches',
+    'dissolve',
+    'ridges',
+    'stipple',
+    'posterize',
+    'crt',
+  ];
+  const seq = [rnd(gens)];
+  const n = 3 + Math.floor(Math.random() * 3);
+  while (seq.length <= n) {
+    const t = rnd(fx);
+    if (!seq.includes(t)) seq.push(t);
+  }
+  seq.push('bloom');
+  const nodes = seq.map((type, i) => ({ k: 'n' + i, type, col: i, row: 0, in: i ? ['n' + (i - 1)] : [], p: randomParams(type) }));
+  nodes.push({ k: 'out', type: 'output', col: seq.length, row: 0, in: ['n' + (seq.length - 1)] });
+  const mods = [rnd(['lfo', 'wander', 'audio', 'steps'])];
+  mods.forEach((t, i) => {
+    const target = nodes[1 + Math.floor(Math.random() * (nodes.length - 2))];
+    const def = NODE_TYPES[target.type];
+    const rp = def.params.filter(p => p.t === 'range');
+    if (!rp.length) return;
+    nodes.push({ k: 'mod' + i, type: t, col: target.col, row: 1.2 });
+    target.bind = [[rnd(rp).k, 'mod' + i, 0.5 + Math.random() * 0.6]];
+  });
+  make(nodes)(g);
+}
+export function randomParams(type) {
+  const def = NODE_TYPES[type],
+    p = {};
+  for (const q of def.params || []) {
+    if (q.t === 'range') {
+      const spread = q.max - q.min;
+      let v = q.v + (Math.random() - 0.5) * spread * 0.6;
+      v = Math.max(q.min, Math.min(q.max, v));
+      p[q.k] = q.step >= 1 ? Math.round(v) : v;
+    } else if (q.t === 'select' && Math.random() < 0.5) p[q.k] = Math.floor(Math.random() * q.opts.length);
+    else if (q.t === 'color' && Math.random() < 0.6)
+      p[q.k] =
+        '#' +
+        [0, 1, 2]
+          .map(() =>
+            Math.floor(40 + Math.random() * 215)
+              .toString(16)
+              .padStart(2, '0'),
+          )
+          .join('');
+  }
+  return p;
+}

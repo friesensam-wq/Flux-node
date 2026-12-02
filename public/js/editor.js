@@ -1,0 +1,1285 @@
+// Node graph editor + inspector (DOM/SVG). Node previews are punched holes; the GL canvas behind paints into them.
+import { NODE_TYPES, NODE_LIST, CATS } from './nodes.js';
+import { isMod, defaultsFor } from './graph.js';
+import { randomParams } from './looks.js';
+
+export const NODE_W = 196,
+  HDR = 32,
+  PREV_H = 110,
+  MOD_H = 76;
+const SIGNALS = [
+  'lfo',
+  'wander',
+  'noise',
+  'steps',
+  'seq',
+  'bounce',
+  'heart',
+  'chaos',
+  'ramp',
+  'audio',
+  'pointer',
+  'touch',
+  'tilt',
+  'shake',
+  'hand',
+  'knob',
+];
+const SIGNAL_TYPE = {
+  lfo: 'lfo',
+  wander: 'wander',
+  steps: 'steps',
+  audio: 'audio',
+  pointer: 'mouse',
+  hand: 'hand',
+  knob: 'knob',
+  noise: 'noisesig',
+  seq: 'sequencer',
+  bounce: 'bounce',
+  heart: 'heartbeat',
+  chaos: 'chaos',
+  ramp: 'ramp',
+  tilt: 'tilt',
+  shake: 'shake',
+  touch: 'touchsig',
+};
+
+const h = (tag, attrs = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'class') e.className = v;
+    else if (k === 'text') e.textContent = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (v === true) e.setAttribute(k, '');
+    else if (v !== false && v != null) e.setAttribute(k, v);
+  }
+  for (const kid of kids.flat()) if (kid != null) e.append(kid);
+  return e;
+};
+// The add-node menu opens with these, so the strongest nodes are one tap away; everything else sits in folded categories.
+const TOP_PICKS = [
+  'media',
+  'camera',
+  'flow',
+  'feedback',
+  'bloom',
+  'kaleido',
+  'displace',
+  'rgbsplit',
+  'colorgrade',
+  'particles',
+  'glitter',
+  'datamosh',
+  'pixelsort',
+  'scan3d',
+  'mesh',
+  'plexus',
+  'fire',
+  'metal3d',
+];
+const FAV_KEY = 'flux-favs';
+const loadFavs = () => {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(FAV_KEY) || '[]'));
+  } catch {
+    return new Set();
+  }
+};
+const saveFavs = f => {
+  try {
+    localStorage.setItem(FAV_KEY, JSON.stringify([...f]));
+  } catch {
+    /* storage blocked */
+  }
+};
+const svgNS = 'http://www.w3.org/2000/svg';
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const ICON = {
+  eye: '<svg viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>',
+  bypass: '<svg viewBox="0 0 24 24"><path d="M12 3v9m5.7-6.2a8 8 0 1 1-11.4 0"/></svg>',
+  x: '<svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg>',
+  wave: '<svg viewBox="0 0 24 24"><path d="M2 12c3-8 5-8 8 0s5 8 8 0 3-4 4-3"/></svg>',
+  dup: '<svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>',
+  dice: '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><circle cx="9" cy="9" r="1.2"/><circle cx="15" cy="15" r="1.2"/><circle cx="15" cy="9" r="1.2"/><circle cx="9" cy="15" r="1.2"/></svg>',
+  trash: '<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>',
+};
+
+export class Editor {
+  constructor({ pane, world, nodesEl, svg, inspector, menu, graph, cb }) {
+    Object.assign(this, { pane, world, nodesEl, svg, inspector, menuEl: menu, graph, cb });
+    this.openCats = new Set();
+    this.view = { x: 60, y: 120, k: 1 };
+    this.sel = null;
+    this.els = new Map();
+    this.scopes = new Map();
+    this.pointers = new Map();
+    this.drag = null;
+    this.paneRect = { x: 0, y: 0, w: 0, h: 0 };
+    this.cableEls = [];
+    this.tempPath = document.createElementNS(svgNS, 'path');
+    this.tempPath.setAttribute('class', 'cable temp');
+    this.svg.append(this.tempPath);
+    new ResizeObserver(() => this.measure()).observe(pane);
+    this.bind();
+    this.sync();
+    this.fit();
+  }
+
+  // ---------- geometry ----------
+  measure() {
+    const r = this.pane.getBoundingClientRect();
+    this.paneRect = { x: r.left, y: r.top, w: r.width, h: r.height };
+  }
+  nodeH(n) {
+    return isMod(n) ? HDR + MOD_H : HDR + PREV_H;
+  }
+  inPort(n, i) {
+    return { x: n.x, y: n.y + HDR + 22 + i * 30 };
+  }
+  outPort(n) {
+    return { x: n.x + NODE_W, y: n.y + (isMod(n) ? HDR + MOD_H / 2 : HDR + PREV_H / 2) };
+  }
+  toWorld(cx, cy) {
+    const r = this.pane.getBoundingClientRect();
+    return { x: (cx - r.left - this.view.x) / this.view.k, y: (cy - r.top - this.view.y) / this.view.k };
+  }
+  applyView() {
+    const { x, y, k } = this.view;
+    this.world.style.transform = `translate(${x}px,${y}px) scale(${k})`;
+    this.world.style.setProperty('--k', k);
+    const s = 24 * k;
+    document.body.style.setProperty('--gs', s + 'px');
+    document.body.style.setProperty('--gx', x + 'px');
+    document.body.style.setProperty('--gy', y + 'px');
+  }
+  fit() {
+    this.measure();
+    const ns = [...this.graph.nodes.values()];
+    if (!ns.length || !this.paneRect.w) {
+      this.applyView();
+      return;
+    }
+    const x0 = Math.min(...ns.map(n => n.x)),
+      y0 = Math.min(...ns.map(n => n.y)),
+      x1 = Math.max(...ns.map(n => n.x + NODE_W)),
+      y1 = Math.max(...ns.map(n => n.y + this.nodeH(n)));
+    const narrow = this.paneRect.w < 700;
+    const k = clamp(Math.min((this.paneRect.w - 70) / (x1 - x0), (this.paneRect.h - 90) / (y1 - y0)), narrow ? 0.55 : 0.3, 1.1);
+    const cx = narrow && (x1 - x0) * k > this.paneRect.w - 32 ? 20 - x0 * k : (this.paneRect.w - (x1 - x0) * k) / 2 - x0 * k;
+    this.view = { k, x: cx, y: (this.paneRect.h - (y1 - y0) * k) / 2 - y0 * k + 14 };
+    this.applyView();
+  }
+  zoomAt(cx, cy, f) {
+    const r = this.pane.getBoundingClientRect(),
+      v = this.view,
+      k2 = clamp(v.k * f, 0.25, 1.8),
+      px = cx - r.left,
+      py = cy - r.top;
+    v.x = px - (px - v.x) * (k2 / v.k);
+    v.y = py - (py - v.y) * (k2 / v.k);
+    v.k = k2;
+    this.applyView();
+  }
+  // screen-space preview boxes for nodes currently in view
+  previews() {
+    this.measure();
+    const r = this.paneRect,
+      v = this.view,
+      out = [];
+    if (r.w < 10) return out;
+    for (const n of this.graph.nodes.values()) {
+      if (isMod(n)) continue;
+      const x = r.x + v.x + n.x * v.k,
+        y = r.y + v.y + (n.y + HDR) * v.k,
+        w = NODE_W * v.k,
+        hh = PREV_H * v.k;
+      if (x + w < r.x || y + hh < r.y || x > r.x + r.w || y > r.y + r.h) continue;
+      out.push({ id: n.id, box: { x: x + 1, y: y, w: w - 2, h: hh - 1 } });
+    }
+    return out;
+  }
+
+  // ---------- build DOM ----------
+  sync() {
+    this.nodesEl.replaceChildren();
+    this.els.clear();
+    this.scopes.clear();
+    for (const n of this.graph.nodes.values()) this.buildNode(n);
+    if (this.sel != null && !this.graph.nodes.has(this.sel)) this.sel = null;
+    this.drawCables();
+    this.refreshAll();
+    this.renderInspector();
+    this.cb.onEmpty?.(this.graph.nodes.size <= 1);
+  }
+  buildNode(n) {
+    const def = NODE_TYPES[n.type],
+      cat = CATS[def.cat],
+      mod = isMod(n);
+    const el = h('div', {
+      class: 'node cat-' + def.cat + (mod ? ' is-mod' : ''),
+      'data-id': n.id,
+      style: `--cat:${cat.color};width:${NODE_W}px`,
+    });
+    const title = h('span', { class: 'n-title', text: n.name || def.label });
+    const head = h(
+      'header',
+      {},
+      h('i', { class: 'n-dot' }),
+      title,
+      mod ? null : h('button', { class: 'n-btn n-eye', title: 'Show this stage in the output', 'aria-label': 'View in output' }),
+      def.type === 'output' ? null : h('button', { class: 'n-btn n-byp', title: 'Bypass this node', 'aria-label': 'Bypass node' }),
+    );
+    head.querySelector('.n-eye')?.insertAdjacentHTML('beforeend', ICON.eye);
+    head.querySelector('.n-byp')?.insertAdjacentHTML('beforeend', ICON.bypass);
+    el.append(head);
+    if (mod) {
+      const cv = h('canvas', { class: 'scope', width: NODE_W * 2, height: MOD_H * 2 });
+      el.append(cv);
+      this.scopes.set(n.id, cv.getContext('2d'));
+      el.append(h('i', { class: 'port out sig', 'data-id': n.id, style: `top:${HDR + MOD_H / 2}px` }));
+    } else {
+      el.append(h('div', { class: 'preview' }), h('div', { class: 'badges' }));
+      def.inputs &&
+        n.inputs.forEach((_, i) => {
+          el.append(
+            h('i', { class: 'port in', 'data-slot': i, title: def.inputNames?.[i] || 'input', style: `top:${HDR + 22 + i * 30}px` }),
+          );
+          if (def.inputs > 1)
+            el.append(h('span', { class: 'port-name', style: `top:${HDR + 14 + i * 30}px`, text: def.inputNames?.[i] || '' }));
+        });
+      el.append(h('i', { class: 'port out', 'data-id': n.id, style: `top:${HDR + PREV_H / 2}px` }));
+    }
+    el.style.transform = `translate(${n.x}px,${n.y}px)`;
+    this.nodesEl.append(el);
+    this.els.set(n.id, el);
+    this.refreshNode(n);
+  }
+  refreshNode(n) {
+    const el = this.els.get(n.id);
+    if (!el) return;
+    const def = NODE_TYPES[n.type];
+    el.classList.toggle('sel', this.sel === n.id);
+    el.classList.toggle('bypassed', !!n.bypass);
+    el.classList.toggle('viewing', this.graph.viewId === n.id);
+    el.querySelector('.n-title').textContent = n.name || def.label;
+    el.querySelector('.n-eye')?.setAttribute('aria-pressed', String(this.graph.viewId === n.id));
+    el.querySelector('.n-byp')?.setAttribute('aria-pressed', String(!!n.bypass));
+    el.querySelectorAll('.port.in').forEach((p, i) => p.classList.toggle('on', n.inputs[i] != null));
+    const nfx = (n.fx || []).filter(a => a.on).length;
+    if (nfx) el.dataset.fx = `+${nfx} add-on${nfx > 1 ? 's' : ''}`;
+    else delete el.dataset.fx;
+    const b = el.querySelector('.badges');
+    if (b) {
+      b.replaceChildren(
+        ...n.mods.map(m => {
+          const s = this.graph.nodes.get(m.src),
+            p = def.params.find(q => q.k === m.p);
+          return h('span', { class: 'badge', text: `${p?.l || m.p} ← ${s?.name || NODE_TYPES[s?.type]?.label || '?'}` });
+        }),
+      );
+    }
+  }
+  refreshAll() {
+    for (const n of this.graph.nodes.values()) this.refreshNode(n);
+  }
+  moveNode(n) {
+    const el = this.els.get(n.id);
+    if (el) el.style.transform = `translate(${n.x}px,${n.y}px)`;
+  }
+
+  // ---------- cables ----------
+  cablePath(a, b, vertical) {
+    if (vertical) {
+      const d = Math.max(50, Math.abs(b.y - a.y) / 2);
+      return `M${a.x},${a.y} C${a.x + 60},${a.y} ${b.x},${b.y - d} ${b.x},${b.y}`;
+    }
+    const d = Math.max(50, Math.abs(b.x - a.x) / 2);
+    return `M${a.x},${a.y} C${a.x + d},${a.y} ${b.x - d},${b.y} ${b.x},${b.y}`;
+  }
+  drawCables() {
+    for (const p of this.cableEls) p.remove();
+    this.cableEls = [];
+    const add = (d, cls) => {
+      const p = document.createElementNS(svgNS, 'path');
+      p.setAttribute('d', d);
+      p.setAttribute('class', 'cable ' + cls);
+      this.svg.insertBefore(p, this.tempPath);
+      this.cableEls.push(p);
+    };
+    for (const n of this.graph.nodes.values()) {
+      n.inputs.forEach((s, i) => {
+        const src = s != null && this.graph.nodes.get(s);
+        if (src) add(this.cablePath(this.outPort(src), this.inPort(n, i)), this.sel === n.id || this.sel === s ? 'hot' : '');
+      });
+      const seen = new Set();
+      for (const m of n.mods) {
+        if (seen.has(m.src)) continue;
+        seen.add(m.src);
+        const src = this.graph.nodes.get(m.src);
+        if (src)
+          add(
+            this.cablePath(this.outPort(src), { x: n.x + NODE_W / 2, y: n.y }, true),
+            'sig ' + (this.sel === n.id || this.sel === m.src ? 'hot' : ''),
+          );
+      }
+    }
+  }
+
+  // ---------- interactions ----------
+  bind() {
+    const pane = this.pane;
+    for (const ev of ['gesturestart', 'gesturechange', 'gestureend']) pane.addEventListener(ev, e => e.preventDefault());
+    pane.addEventListener('pointerdown', e => this.down(e));
+    pane.addEventListener('pointermove', e => this.move(e));
+    pane.addEventListener('pointerup', e => this.up(e));
+    pane.addEventListener('pointercancel', e => this.up(e));
+    // A finger whose "lift" never reached us (iOS can drop it when the keyboard, a picker or page zoom steals the touch)
+    // would stay in the list, and every later one-finger touch would then look like a two-finger pinch. Forget such fingers.
+    pane.addEventListener('lostpointercapture', e => {
+      if (this.pointers.has(e.pointerId)) this.up(e);
+    });
+    const forget = () => {
+      this.pointers.clear();
+      if (this.drag?.type === 'pinch') this.drag = null;
+    };
+    addEventListener('blur', forget);
+    document.addEventListener('visibilitychange', forget);
+    pane.addEventListener(
+      'wheel',
+      e => {
+        e.preventDefault();
+        this.zoomAt(e.clientX, e.clientY, Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)));
+      },
+      { passive: false },
+    );
+    pane.addEventListener('dblclick', e => {
+      if (e.target === pane || e.target === this.world || (e.target.closest('.world') && !e.target.closest('.node')))
+        this.openAddMenu(e.clientX, e.clientY, null);
+    });
+    pane.addEventListener('click', e => {
+      const b = e.target.closest('button');
+      const nodeEl = e.target.closest('.node');
+      if (!b || !nodeEl) return;
+      const n = this.graph.nodes.get(+nodeEl.dataset.id);
+      if (!n) return;
+      if (b.classList.contains('n-eye')) {
+        this.graph.viewId = this.graph.viewId === n.id ? null : n.id;
+        this.refreshAll();
+        this.cb.onView?.();
+      }
+      if (b.classList.contains('n-byp')) {
+        n.bypass = !n.bypass;
+        this.refreshNode(n);
+        this.renderInspector();
+        this.cb.commit('Bypass');
+      }
+    });
+    document.addEventListener(
+      'pointerdown',
+      e => {
+        if (!this.menuEl.hidden && !e.target.closest('#menu')) this.closeMenu();
+      },
+      true,
+    );
+  }
+  down(e) {
+    // a primary pointer means no other finger is on the screen, so anything still remembered is stale
+    if (e.isPrimary) {
+      this.pointers.clear();
+      if (this.drag?.type === 'pinch') this.drag = null;
+    }
+    if (e.target.closest('button')) return;
+    this.pane.setPointerCapture?.(e.pointerId);
+    this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (this.pointers.size === 2) {
+      const [a, b] = [...this.pointers.values()],
+        mx = (a.x + b.x) / 2,
+        my = (a.y + b.y) / 2;
+      this.measure();
+      this.drag = {
+        type: 'pinch',
+        d0: this.pinchDist(),
+        k0: this.view.k,
+        wx: (mx - this.paneRect.x - this.view.x) / this.view.k,
+        wy: (my - this.paneRect.y - this.view.y) / this.view.k,
+      };
+      return;
+    }
+    const port = e.target.closest('.port'),
+      nodeEl = e.target.closest('.node');
+    // tap-to-connect: an output dot was tapped earlier, so this tap picks where the cable goes
+    if (this.armed && !(port && port.classList.contains('out'))) {
+      this.drag = { type: 'armed', x: e.clientX, y: e.clientY };
+      return;
+    }
+    if (port && port.classList.contains('out')) {
+      const src = this.graph.nodes.get(+port.dataset.id);
+      this.drag = { type: 'link', src, sig: isMod(src), moved: false, sx: e.clientX, sy: e.clientY };
+      this.updateTemp(e);
+      return;
+    }
+    if (port && port.classList.contains('in')) {
+      const n = this.graph.nodes.get(+nodeEl.dataset.id),
+        slot = +port.dataset.slot,
+        s = n.inputs[slot];
+      if (s != null) {
+        this.graph.disconnect(n.id, slot);
+        this.drawCables();
+        this.refreshAll();
+        this.drag = { type: 'link', src: this.graph.nodes.get(s), sig: false, moved: true, detached: true };
+        this.updateTemp(e);
+      }
+      return;
+    }
+    if (nodeEl) {
+      const n = this.graph.nodes.get(+nodeEl.dataset.id);
+      this.select(n.id);
+      this.drag = { type: 'node', n, sx: e.clientX, sy: e.clientY, ox: n.x, oy: n.y, moved: false };
+      return;
+    }
+    this.drag = { type: 'pan', sx: e.clientX, sy: e.clientY, vx: this.view.x, vy: this.view.y, moved: false };
+  }
+  // The port under the finger, or failing that the nearest input port on the node under it (fingers are fat).
+  dropAt(x, y, sig) {
+    const t = document.elementFromPoint(x, y);
+    if (!t) return null;
+    const inP = t.closest('.port.in'),
+      nodeEl = t.closest('.node');
+    if (inP && nodeEl) return { port: inP, nodeEl };
+    if (sig || !nodeEl || nodeEl.classList.contains('is-mod')) return null;
+    let best = null,
+      bd = 1e9;
+    for (const p of nodeEl.querySelectorAll('.port.in')) {
+      const r = p.getBoundingClientRect(),
+        d = Math.hypot(r.left + r.width / 2 - x, r.top + r.height / 2 - y);
+      if (d < bd) {
+        bd = d;
+        best = p;
+      }
+    }
+    return best ? { port: best, nodeEl } : null;
+  }
+  pinchDist() {
+    const p = [...this.pointers.values()];
+    return Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) || 1;
+  }
+  move(e) {
+    if (this.pointers.has(e.pointerId)) this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const d = this.drag;
+    if (!d) return;
+    if (d.type === 'pinch' && this.pointers.size >= 2) {
+      // two fingers: zoom, and the spot between them follows the fingers
+      const p = [...this.pointers.values()],
+        mx = (p[0].x + p[1].x) / 2,
+        my = (p[0].y + p[1].y) / 2,
+        k = clamp((d.k0 * this.pinchDist()) / d.d0, 0.25, 1.8);
+      this.view.k = k;
+      this.view.x = mx - this.paneRect.x - d.wx * k;
+      this.view.y = my - this.paneRect.y - d.wy * k;
+      this.applyView();
+      return;
+    }
+    if (d.type === 'pan') {
+      const dx = e.clientX - d.sx,
+        dy = e.clientY - d.sy;
+      if (Math.abs(dx) + Math.abs(dy) > 3) d.moved = true;
+      this.view.x = d.vx + dx;
+      this.view.y = d.vy + dy;
+      this.applyView();
+    } else if (d.type === 'node') {
+      const dx = (e.clientX - d.sx) / this.view.k,
+        dy = (e.clientY - d.sy) / this.view.k;
+      if (Math.abs(dx) + Math.abs(dy) > 3) d.moved = true;
+      if (d.moved) {
+        d.n.x = d.ox + dx;
+        d.n.y = d.oy + dy;
+        this.moveNode(d.n);
+        this.drawCables();
+      }
+    } else if (d.type === 'link') {
+      if (d.sx != null && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 10 && !d.moved) return;
+      d.moved = true;
+      this.updateTemp(e);
+      const t = document.elementFromPoint(e.clientX, e.clientY);
+      this.pane.querySelectorAll('.drop').forEach(x => x.classList.remove('drop'));
+      const dt = this.dropAt(e.clientX, e.clientY, d.sig);
+      const hot = dt ? dt.port : d.sig ? t?.closest('.node:not(.is-mod)') : null;
+      hot?.classList.add('drop');
+    }
+  }
+  up(e) {
+    this.pointers.delete(e.pointerId);
+    const d = this.drag;
+    if (!d) return;
+    if (d.type === 'pinch') {
+      if (this.pointers.size < 2) this.drag = null;
+      return;
+    }
+    this.drag = null;
+    this.tempPath.setAttribute('d', '');
+    this.pane.querySelectorAll('.drop').forEach(x => x.classList.remove('drop'));
+    if (d.type === 'armed') {
+      this.finishArmed(d.x, d.y);
+      return;
+    }
+    if (d.type === 'link' && !d.moved && !d.detached) {
+      this.arm(d.src);
+      return;
+    }
+    if (d.type === 'pan') {
+      if (!d.moved) this.select(null);
+    } else if (d.type === 'node') {
+      if (d.moved) {
+        d.n.x = Math.round(d.n.x / 10) * 10;
+        d.n.y = Math.round(d.n.y / 10) * 10;
+        this.moveNode(d.n);
+        this.drawCables();
+        this.cb.commit('Move');
+      }
+    } else if (d.type === 'link') {
+      const t = document.elementFromPoint(e.clientX, e.clientY),
+        dt = this.dropAt(e.clientX, e.clientY, d.sig),
+        inP = dt?.port || t?.closest('.port.in'),
+        nodeEl = dt?.nodeEl || t?.closest('.node');
+      if (d.sig) {
+        if (nodeEl && !nodeEl.classList.contains('is-mod'))
+          this.openParamMenu(e.clientX, e.clientY, this.graph.nodes.get(+nodeEl.dataset.id), d.src);
+        else this.cb.toast?.('Drop the signal cable on a node to choose which control it drives.');
+      } else if (inP && nodeEl) {
+        const dst = this.graph.nodes.get(+nodeEl.dataset.id);
+        if (this.graph.connect(d.src.id, dst.id, +inP.dataset.slot)) {
+          this.drawCables();
+          this.refreshAll();
+          this.cb.commit('Connect');
+        } else this.cb.toast?.('That would make a loop. Connect to a node further downstream instead.');
+      } else if (!nodeEl && d.moved) this.openAddMenu(e.clientX, e.clientY, d.src);
+      else if (d.detached) {
+        this.drawCables();
+        this.refreshAll();
+        this.cb.commit('Disconnect');
+      }
+    }
+  }
+  // Tap an output dot, then tap a node (or one of its input dots) to connect, no dragging needed.
+  arm(src) {
+    this.armed = src;
+    this.pane.classList.add('arming');
+    this.pane.querySelectorAll('.port.out').forEach(p => p.classList.toggle('armed', +p.dataset.id === src.id));
+    this.cb.toast?.(
+      isMod(src) ? 'Now tap the node this signal should control.' : 'Now tap the node to connect it to. Tap empty space to cancel.',
+    );
+  }
+  disarm() {
+    this.armed = null;
+    this.pane.classList.remove('arming');
+    this.pane.querySelectorAll('.port.armed').forEach(p => p.classList.remove('armed'));
+  }
+  finishArmed(x, y) {
+    const src = this.armed;
+    this.disarm();
+    if (!src) return;
+    const t = document.elementFromPoint(x, y),
+      nodeEl = t?.closest('.node');
+    if (!nodeEl || +nodeEl.dataset.id === src.id) {
+      this.cb.toast?.('Cancelled.', 1200);
+      return;
+    }
+    const dst = this.graph.nodes.get(+nodeEl.dataset.id);
+    if (isMod(src)) {
+      if (!nodeEl.classList.contains('is-mod')) this.openParamMenu(x, y, dst, src);
+      return;
+    }
+    let inP = t.closest('.port.in');
+    if (!inP) {
+      const ports = [...nodeEl.querySelectorAll('.port.in')];
+      inP = ports.find(p => dst.inputs[+p.dataset.slot] == null) || ports[0];
+    }
+    if (!inP) {
+      this.cb.toast?.('That node has no inputs.');
+      return;
+    }
+    if (this.graph.connect(src.id, dst.id, +inP.dataset.slot)) {
+      this.drawCables();
+      this.refreshAll();
+      this.cb.commit('Connect');
+      this.cb.toast?.('Connected.', 1200);
+    } else this.cb.toast?.('That would make a loop. Connect to a node further downstream instead.');
+  }
+  updateTemp(e) {
+    const d = this.drag;
+    if (!d?.src) return;
+    const w = this.toWorld(e.clientX, e.clientY);
+    this.tempPath.setAttribute('class', 'cable temp' + (d.sig ? ' sig' : ''));
+    this.tempPath.setAttribute('d', this.cablePath(this.outPort(d.src), w));
+  }
+
+  select(id) {
+    this.sel = id;
+    this.refreshAll();
+    this.drawCables();
+    this.renderInspector();
+    this.cb.onSelect?.(id);
+  }
+
+  // ---------- menus ----------
+  placeMenu(x, y) {
+    const m = this.menuEl;
+    m.hidden = false;
+    const r = m.getBoundingClientRect();
+    m.style.left = clamp(x, 8, innerWidth - r.width - 8) + 'px';
+    m.style.top = clamp(y, 8, innerHeight - r.height - 8) + 'px';
+  }
+  closeMenu() {
+    this.menuEl.hidden = true;
+    this.menuEl.replaceChildren();
+  }
+  openAddMenu(cx, cy, from, opts = {}) {
+    const world = from
+      ? this.toWorld(cx, cy)
+      : (() => {
+          this.measure();
+          return this.toWorld(this.paneRect.x + this.paneRect.w / 2, this.paneRect.y + this.paneRect.h / 2);
+        })();
+    const m = this.menuEl;
+    m.className = 'menu add';
+    m.replaceChildren();
+    const q = h('input', {
+      type: 'search',
+      placeholder: 'Search nodes: blur, glitch, mesh…',
+      'aria-label': 'Search nodes',
+      autocomplete: 'off',
+    });
+    const list = h('div', { class: 'menu-list' });
+    const fits = d =>
+      d.type !== 'output' &&
+      (opts.pick ? d.cat !== 'mod' && d.inputs > 0 : !from || (!isMod(from) ? d.cat !== 'mod' && d.inputs > 0 : false));
+    const draw = () => {
+      list.replaceChildren();
+      const t = q.value.trim().toLowerCase();
+      let first = null;
+      const favs = loadFavs();
+      // one row per node: the node button, plus a star to keep it in Favourites
+      const row = d => {
+        const cat = CATS[d.cat] || { color: '#888' };
+        const b = h(
+          'button',
+          {
+            class: 'menu-item',
+            style: `--cat:${cat.color}`,
+            onclick: () => {
+              this.closeMenu();
+              if (opts.pick) opts.pick(d.type);
+              else this.addNode(d.type, world, from);
+            },
+          },
+          h('b', { text: d.label }),
+          h('small', { text: d.desc }),
+        );
+        const on = favs.has(d.type);
+        const star = h('button', {
+          class: 'star' + (on ? ' on' : ''),
+          'aria-label': (on ? 'Remove ' : 'Add ') + d.label + (on ? ' from' : ' to') + ' favourites',
+          'aria-pressed': String(on),
+          text: on ? '★' : '☆',
+          onclick: e => {
+            e.stopPropagation();
+            const f = loadFavs();
+            f.has(d.type) ? f.delete(d.type) : f.add(d.type);
+            saveFavs(f);
+            draw();
+          },
+        });
+        first = first || b;
+        return h('div', { class: 'menu-row' }, b, star);
+      };
+      const section = (label, color, items, open, key) => {
+        if (!items.length) return;
+        const head = h(
+          'button',
+          {
+            class: 'menu-cat' + (key ? ' fold' : ''),
+            style: `--cat:${color}`,
+            'aria-expanded': String(open),
+            onclick: key
+              ? () => {
+                  this.openCats.has(key) ? this.openCats.delete(key) : this.openCats.add(key);
+                  draw();
+                }
+              : null,
+          },
+          h('span', { text: label }),
+          key ? h('span', { class: 'menu-count', text: `${items.length} ${open ? '▾' : '▸'}` }) : null,
+        );
+        list.append(head);
+        if (open) for (const d of items) list.append(row(d));
+      };
+      if (t) {
+        // searching: every match, grouped by category
+        for (const [cid, cat] of Object.entries(CATS))
+          section(
+            cat.label,
+            cat.color,
+            NODE_LIST.filter(d => d.cat === cid && fits(d) && (d.label + ' ' + d.desc).toLowerCase().includes(t)),
+            true,
+          );
+      } else {
+        // browsing: favourites and top picks open, the full categories folded so the list stays short
+        section(
+          'Favourites',
+          'var(--sig)',
+          [...favs].map(k => NODE_TYPES[k]).filter(d => d && fits(d)),
+          true,
+        );
+        section(
+          'Top picks',
+          'var(--wire)',
+          TOP_PICKS.map(k => NODE_TYPES[k]).filter(d => d && fits(d) && !favs.has(d.type)),
+          true,
+        );
+        for (const [cid, cat] of Object.entries(CATS))
+          section(
+            cat.label,
+            cat.color,
+            NODE_LIST.filter(d => d.cat === cid && fits(d)),
+            this.openCats.has(cid),
+            cid,
+          );
+      }
+      if (!list.children.length) list.append(h('p', { class: 'menu-empty', text: 'No node matches. Try “blur”, “mesh” or “glitch”.' }));
+      q.onkeydown = e => {
+        if (e.key === 'Enter' && first) first.click();
+        if (e.key === 'Escape') this.closeMenu();
+      };
+    };
+    q.addEventListener('input', draw);
+    draw();
+    m.append(q, list);
+    this.placeMenu(cx, cy);
+    if (!matchMedia('(pointer:coarse)').matches) q.focus();
+  }
+  addNode(type, world, from) {
+    const def = NODE_TYPES[type],
+      n = this.graph.add(type, { x: Math.round((world.x - NODE_W / 2) / 10) * 10, y: Math.round((world.y - 20) / 10) * 10 });
+    if (from && !isMod(from) && def.inputs) {
+      this.graph.connect(from.id, n.id, 0);
+      if (def.genBlend) n.params.gmode = 1;
+    }
+    this.buildNode(n);
+    this.drawCables();
+    this.refreshAll();
+    this.select(n.id);
+    this.cb.commit('Add ' + def.label);
+    this.cb.onEmpty?.(false);
+  }
+  openParamMenu(cx, cy, node, src) {
+    const def = NODE_TYPES[node.type],
+      m = this.menuEl;
+    m.className = 'menu params';
+    m.replaceChildren();
+    const ps = def.params.filter(p => p.t === 'range');
+    const sname = src.name || NODE_TYPES[src.type].label;
+    m.append(
+      h('div', { class: 'menu-title', text: `Drive which control on ${node.name || def.label}?` }),
+      h('div', { class: 'menu-sub', text: `Signal: ${sname}` }),
+    );
+    if (!ps.length) m.append(h('p', { class: 'menu-empty', text: 'This node has no sliders to drive.' }));
+    const list = h('div', { class: 'menu-list' });
+    for (const p of ps)
+      list.append(
+        h(
+          'button',
+          {
+            class: 'menu-item slim',
+            onclick: () => {
+              this.closeMenu();
+              this.graph.bind(node.id, p.k, src.id, 0.5);
+              this.drawCables();
+              this.refreshAll();
+              this.select(node.id);
+              this.cb.commit('Wire signal');
+            },
+          },
+          h('b', { text: p.l }),
+          node.mods.some(x => x.p === p.k && x.src === src.id) ? h('small', { text: 'already wired' }) : null,
+        ),
+      );
+    m.append(list);
+    this.placeMenu(cx, cy);
+  }
+  openSignalMenu(cx, cy, node, param) {
+    // from a slider's wave button
+    const m = this.menuEl,
+      def = NODE_TYPES[node.type];
+    m.className = 'menu params';
+    m.replaceChildren();
+    const p = def.params.find(q => q.k === param);
+    m.append(h('div', { class: 'menu-title', text: `Animate “${p.l}”` }));
+    const mods = [...this.graph.nodes.values()].filter(isMod);
+    const list = h('div', { class: 'menu-list' });
+    if (mods.length) list.append(h('div', { class: 'menu-cat', text: 'Use a signal already in the graph' }));
+    for (const s of mods)
+      list.append(
+        h(
+          'button',
+          {
+            class: 'menu-item slim',
+            onclick: () => {
+              this.closeMenu();
+              this.graph.bind(node.id, param, s.id, 0.5);
+              this.afterBind(node);
+            },
+          },
+          h('b', { text: s.name || NODE_TYPES[s.type].label }),
+        ),
+      );
+    list.append(h('div', { class: 'menu-cat', text: 'Or add a new one' }));
+    for (const k of SIGNALS) {
+      const t = SIGNAL_TYPE[k],
+        d = NODE_TYPES[t];
+      list.append(
+        h(
+          'button',
+          {
+            class: 'menu-item',
+            onclick: () => {
+              this.closeMenu();
+              const sn = this.graph.add(t, { x: node.x - 20 + Math.random() * 40, y: node.y + this.nodeH(node) + 40 });
+              this.graph.bind(node.id, param, sn.id, 0.5);
+              this.buildNode(sn);
+              this.afterBind(node);
+            },
+          },
+          h('b', { text: d.label }),
+          h('small', { text: d.desc }),
+        ),
+      );
+    }
+    m.append(list);
+    this.placeMenu(cx, cy);
+  }
+  afterBind(node) {
+    this.drawCables();
+    this.refreshAll();
+    this.renderInspector();
+    this.cb.commit('Wire signal');
+  }
+
+  // ---------- inspector ----------
+  renderInspector() {
+    const box = this.inspector,
+      n = this.graph.nodes.get(this.sel);
+    box.replaceChildren();
+    if (!n) {
+      box.append(
+        h(
+          'div',
+          { class: 'insp-empty' },
+          h('h3', { text: 'Select a node' }),
+          h('p', {
+            text: 'Click any node to tune it here. Drag from a round port to connect nodes. Drag a yellow signal port onto a node to animate one of its controls.',
+          }),
+          h('p', { class: 'hint', text: 'Double-click the canvas to add a node.' }),
+        ),
+      );
+      return;
+    }
+    const def = NODE_TYPES[n.type],
+      cat = CATS[def.cat],
+      mod = isMod(n);
+    box.style.setProperty('--cat', cat.color);
+    const name = h('input', {
+      class: 'insp-name',
+      value: n.name || '',
+      placeholder: def.label,
+      'aria-label': 'Node name',
+      maxlength: 40,
+      oninput: () => {
+        n.name = name.value;
+        this.refreshNode(n);
+        this.drawCables();
+      },
+      onchange: () => this.cb.commit('Rename'),
+    });
+    const tools = h(
+      'div',
+      { class: 'insp-tools' },
+      mod
+        ? null
+        : this.tool(ICON.eye, 'View in output', () => {
+            this.graph.viewId = this.graph.viewId === n.id ? null : n.id;
+            this.refreshAll();
+            this.cb.onView?.();
+          }),
+      def.type === 'output'
+        ? null
+        : this.tool(ICON.bypass, 'Bypass', () => {
+            n.bypass = !n.bypass;
+            this.refreshNode(n);
+            this.cb.commit('Bypass');
+          }),
+      this.tool(ICON.dice, 'Randomize settings', () => {
+        Object.assign(n.params, randomParams(n.type));
+        this.renderInspector();
+        this.cb.commit('Randomize');
+      }),
+      def.type === 'output'
+        ? null
+        : this.tool(ICON.dup, 'Duplicate', () => {
+            const c = this.graph.clone(n.id);
+            this.buildNode(c);
+            this.select(c.id);
+            this.cb.commit('Duplicate');
+          }),
+      def.type === 'output' ? null : this.tool(ICON.trash, 'Delete node', () => this.deleteSel()),
+      Object.assign(
+        this.tool(ICON.x, 'Close settings', () => this.select(null)),
+        { className: 'icon-btn insp-close' },
+      ),
+    );
+    box.append(
+      h('div', { class: 'insp-head' }, h('span', { class: 'insp-type', text: def.label }), tools),
+      name,
+      h('p', { class: 'insp-desc', text: def.desc }),
+    );
+    if (def.actions) {
+      const row = h('div', { class: 'insp-actions' });
+      for (const a of def.actions)
+        row.append(
+          h('button', {
+            class: 'btn',
+            'data-action': a.id,
+            text: this.cb.actionLabel?.(n, a) || a.label,
+            onclick: () => this.cb.action?.(n, a.id),
+          }),
+        );
+      box.append(row);
+    }
+    if (!mod && def.inputs && !def.optionalInput) {
+      const used = n.inputs.filter(x => x != null).length;
+      if (!used)
+        box.append(
+          h('p', {
+            class: 'insp-warn',
+            text:
+              def.inputs === 1
+                ? 'Nothing connected yet. Drag from another node’s round port to this node’s left port.'
+                : 'Connect pictures to the left ports. ' + (def.inputNames || []).join(', ') + '.',
+          }),
+        );
+    }
+    if (!mod && def.params.some(p => p.t === 'range')) {
+      const row = h('div', { class: 'insp-presets' }, h('span', { class: 'insp-pl', text: 'Quick looks' }));
+      const apply = p => {
+        Object.assign(n.params, defaultsFor(def), p || {});
+        this.renderInspector();
+        this.cb.live?.();
+        this.cb.commit('Preset');
+      };
+      for (const pr of def.presets || []) row.append(h('button', { class: 'chip', onclick: () => apply(pr.p), text: pr.n }));
+      row.append(h('button', { class: 'chip ghost', onclick: () => apply(null), text: 'Reset' }));
+      box.append(row);
+    }
+    const form = h('div', { class: 'insp-form' });
+    for (const p of def.params) form.append(this.paramRow(n, def, p, mod));
+    box.append(form);
+    if (!mod && def.type !== 'output') box.append(this.addonSection(n));
+  }
+  // Add-on effects: any effect can be attached to just this node, like a mini chain inside it.
+  addonSection(n) {
+    n.fx = n.fx || [];
+    const wrap = h(
+      'section',
+      { class: 'insp-fx', 'aria-label': 'Add-on effects' },
+      h(
+        'div',
+        { class: 'fx-head' },
+        h('h4', { text: 'Add-on effects' }),
+        h('span', { class: 'fx-sub', text: 'These change only this node, not the rest of the chain.' }),
+      ),
+    );
+    const changed = label => {
+      this.refreshNode(n);
+      this.cb.live?.();
+      this.cb.commit(label);
+    };
+    n.fx.forEach((a, i) => {
+      const ad = NODE_TYPES[a.type];
+      if (!ad) return;
+      const fake = { id: `${n.id}x${a.id}`, params: a.params, mods: [] };
+      const on = h('input', {
+        type: 'checkbox',
+        checked: a.on,
+        'aria-label': `Turn ${ad.label} on or off`,
+        onchange: () => {
+          a.on = on.checked;
+          card.classList.toggle('off', !a.on);
+          changed('Add-on on/off');
+        },
+      });
+      const seg = (v, text) =>
+        h('button', {
+          class: 'seg' + (a.scope === v ? ' on' : ''),
+          'aria-pressed': String(a.scope === v),
+          text,
+          onclick: () => {
+            a.scope = v;
+            this.renderInspector();
+            changed('Add-on scope');
+          },
+        });
+      const mv = (d, label, icon) =>
+        h('button', {
+          class: 'icon-btn tiny',
+          'aria-label': label,
+          title: label,
+          text: icon,
+          disabled: i + d < 0 || i + d >= n.fx.length,
+          onclick: () => {
+            const j = i + d;
+            [n.fx[i], n.fx[j]] = [n.fx[j], n.fx[i]];
+            this.renderInspector();
+            changed('Reorder add-ons');
+          },
+        });
+      const rm = h('button', {
+        class: 'icon-btn tiny',
+        'aria-label': `Remove ${ad.label}`,
+        title: 'Remove',
+        text: '✕',
+        onclick: () => {
+          n.fx.splice(i, 1);
+          this.renderInspector();
+          changed('Remove add-on');
+        },
+      });
+      const slider = (label, key, min, max, step) => {
+        const id = `fx-${n.id}-${a.id}-${key}`;
+        const out = h('output', { for: id, text: String(Math.round(a[key] * 100)) + '%' });
+        const inp = h('input', {
+          type: 'range',
+          id,
+          min,
+          max,
+          step,
+          value: a[key],
+          oninput: () => {
+            a[key] = +inp.value;
+            out.textContent = Math.round(a[key] * 100) + '%';
+            this.cb.live?.();
+          },
+          onchange: () => this.cb.commit('Add-on ' + label),
+        });
+        return h('div', { class: 'row range' }, h('label', { for: id, text: label }), out, inp);
+      };
+      const settings = h('details', { class: 'fx-set' }, h('summary', { text: `${ad.label} settings` }));
+      for (const p of ad.params) {
+        const r = this.paramRow(fake, ad, p, true);
+        r.querySelectorAll('.wave-btn').forEach(x => x.remove());
+        settings.append(r);
+      }
+      const card = h(
+        'div',
+        { class: 'fx-card' + (a.on ? '' : ' off'), style: `--cat:${CATS[ad.cat]?.color || 'var(--wire)'}` },
+        h(
+          'div',
+          { class: 'fx-top' },
+          h('label', { class: 'fx-name' }, on, h('b', { text: ad.label })),
+          mv(-1, 'Move up', '↑'),
+          mv(1, 'Move down', '↓'),
+          rm,
+        ),
+        h(
+          'div',
+          { class: 'fx-scope', role: 'group', 'aria-label': 'What it changes' },
+          seg(0, 'Just this node’s part'),
+          seg(1, 'Whole output'),
+        ),
+        slider('Amount', 'mix', 0, 1, 0.01),
+        a.scope === 1 ? null : slider('Part detection', 'thr', 0.005, 0.3, 0.005),
+        settings,
+      );
+      wrap.append(card);
+    });
+    const addBtn = h('button', {
+      class: 'btn fx-add',
+      text: '+ Add an effect to this node',
+      onclick: ev => {
+        const r = ev.currentTarget.getBoundingClientRect();
+        this.openAddMenu(r.left, Math.max(60, r.top - 320), null, {
+          pick: type => {
+            const id = (n.fx.reduce((m, a) => Math.max(m, a.id), 0) || 0) + 1;
+            n.fx.push({ id, type, params: defaultsFor(NODE_TYPES[type]), scope: 0, on: true, mix: 1, thr: 0.04 });
+            this.renderInspector();
+            changed('Add-on ' + NODE_TYPES[type].label);
+            requestAnimationFrame(() => this.inspector.querySelector('.fx-card:last-of-type')?.scrollIntoView({ block: 'nearest' }));
+          },
+        });
+      },
+    });
+    wrap.append(addBtn);
+    return wrap;
+  }
+  tool(icon, label, fn) {
+    const b = h('button', { class: 'icon-btn', title: label, 'aria-label': label, onclick: fn });
+    b.innerHTML = icon;
+    return b;
+  }
+  deleteSel() {
+    const n = this.graph.nodes.get(this.sel);
+    if (!n || n.type === 'output') return;
+    this.graph.remove(n.id);
+    this.sel = null;
+    this.sync();
+    this.cb.commit('Delete');
+    this.cb.onView?.();
+  }
+  paramRow(n, def, p, mod) {
+    const id = `p-${n.id}-${p.k}`;
+    const commit = () => this.cb.commit('Edit ' + p.l);
+    const set = v => {
+      n.params[p.k] = v;
+      this.cb.live?.();
+    };
+    if (p.t === 'range') {
+      const out = h('output', { for: id });
+      const fmt = v =>
+        (p.step >= 1
+          ? String(Math.round(v))
+          : v
+              .toFixed(p.step < 0.01 ? 3 : 2)
+              .replace(/0+$/, '')
+              .replace(/\.$/, '')) + (p.unit || '');
+      out.textContent = fmt(n.params[p.k]);
+      const input = h('input', {
+        type: 'range',
+        id,
+        min: p.min,
+        max: p.max,
+        step: p.step,
+        value: n.params[p.k],
+        oninput: () => {
+          set(+input.value);
+          out.textContent = fmt(+input.value);
+        },
+        onchange: commit,
+      });
+      const wave = h('button', {
+        class: 'wave-btn' + (n.mods.some(m => m.p === p.k) ? ' on' : ''),
+        title: 'Animate with a signal',
+        'aria-label': `Animate ${p.l}`,
+        onclick: ev => {
+          const r = ev.currentTarget.getBoundingClientRect();
+          this.openSignalMenu(r.left, r.bottom + 4, n, p.k);
+        },
+      });
+      wave.innerHTML = ICON.wave;
+      const row = h('div', { class: 'row range' }, h('label', { for: id, text: p.l }), out, wave, input);
+      const binds = n.mods.filter(m => m.p === p.k);
+      if (!binds.length) return row;
+      const wrap = h('div', { class: 'row-wrap' }, row);
+      for (const m of binds) {
+        const s = this.graph.nodes.get(m.src);
+        const amt = h('input', {
+          type: 'range',
+          min: -2,
+          max: 2,
+          step: 0.05,
+          value: m.amt,
+          'aria-label': 'Swing amount',
+          oninput: () => {
+            m.amt = +amt.value;
+          },
+          onchange: () => this.cb.commit('Swing'),
+        });
+        const rm = h('button', {
+          class: 'icon-btn tiny',
+          title: 'Remove signal',
+          'aria-label': 'Remove signal',
+          onclick: () => {
+            this.graph.unbind(n.id, m.p, m.src);
+            this.afterBind(n);
+          },
+        });
+        rm.innerHTML = ICON.x;
+        wrap.append(
+          h(
+            'div',
+            { class: 'bind' },
+            h('span', { class: 'bind-name', text: s?.name || NODE_TYPES[s?.type]?.label || 'signal' }),
+            h('span', { class: 'bind-label', text: 'swing' }),
+            amt,
+            rm,
+          ),
+        );
+      }
+      return wrap;
+    }
+    if (p.t === 'select') {
+      const sel = h(
+        'select',
+        {
+          id,
+          onchange: () => {
+            set(+sel.value);
+            commit();
+          },
+        },
+        p.opts.map((o, i) => h('option', { value: i, text: o })),
+      );
+      sel.value = n.params[p.k];
+      return h('div', { class: 'row inline' }, h('label', { for: id, text: p.l }), sel);
+    }
+    if (p.t === 'bool') {
+      const c = h('input', {
+        type: 'checkbox',
+        id,
+        onchange: () => {
+          set(c.checked);
+          commit();
+        },
+      });
+      c.checked = !!n.params[p.k];
+      return h('div', { class: 'row inline' }, h('label', { for: id, text: p.l }), h('span', { class: 'switch' }, c, h('i')));
+    }
+    if (p.t === 'color') {
+      const c = h('input', { type: 'color', id, value: n.params[p.k], oninput: () => set(c.value), onchange: commit });
+      return h('div', { class: 'row inline' }, h('label', { for: id, text: p.l }), c);
+    }
+    if (p.t === 'text') {
+      const t = h(p.rows > 1 ? 'textarea' : 'input', { id, rows: p.rows, oninput: () => set(t.value), onchange: commit });
+      t.value = n.params[p.k];
+      return h('div', { class: 'row text' }, h('label', { for: id, text: p.l }), t);
+    }
+    return h('div');
+  }
+
+  // ---------- per-frame ----------
+  drawScopes(runner) {
+    for (const [id, g] of this.scopes) {
+      const hist = runner.hist.get(id),
+        v = runner.vals.get(id) ?? 0,
+        W = NODE_W * 2,
+        H = MOD_H * 2;
+      g.clearRect(0, 0, W, H);
+      g.fillStyle = 'rgba(255,210,74,.12)';
+      g.beginPath();
+      g.moveTo(0, H);
+      if (hist) hist.forEach((y, i) => g.lineTo((i / 119) * W, H - 12 - y * (H - 36)));
+      g.lineTo(W, H);
+      g.fill();
+      g.strokeStyle = '#ffd24a';
+      g.lineWidth = 3;
+      g.beginPath();
+      if (hist)
+        hist.forEach((y, i) => {
+          const px = (i / 119) * W,
+            py = H - 12 - y * (H - 36);
+          i ? g.lineTo(px, py) : g.moveTo(px, py);
+        });
+      g.stroke();
+      g.fillStyle = '#ffd24a';
+      g.font = '600 22px ui-monospace,Menlo,monospace';
+      g.fillText(v.toFixed(2), 12, 28);
+    }
+  }
+}
