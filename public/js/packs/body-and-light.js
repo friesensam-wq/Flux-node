@@ -1,6 +1,7 @@
 // Ninth pack, from the user's second set of reference clips:
 // thread body (Kinect + POPs), hand markers, audio scope panel, light smear, glyph glow, wind sway, fire.
-import { R, S, C, B, G, rgba } from '../kit.js';
+import { R, S, C, B, G, rgba, hexRGB } from '../kit.js';
+import { dragOrbit } from '../touch.js';
 export const FX9_NODES = [];
 const add = d => FX9_NODES.push(d);
 
@@ -53,137 +54,168 @@ function lumaGrid(c, gw) {
 const OV = `uniform sampler2D uOv;`;
 
 // ------------------------------------------------------------------ thread body
+// Drawn on the GPU: the picture is sampled on a grid like a depth camera, and every sample that belongs to the body
+// sends out a few short threads, mostly along the body's outlines. Brightness becomes depth, so the whole thing is a
+// real 3D line cloud you can turn. Tens of thousands of lines, added together, then a soft glow.
+const TB_VERT = `#version 300 es
+precision highp float; precision highp int; precision highp sampler2D;
+uniform sampler2D uPic; uniform vec2 uGrid; uniform float uAspect,uTime,uDepth,uThr,uEdge,uReach,uCurl,uFlow,uJit,uYaw,uPitch,uZoom,uMode,uLinks,uPts,uAlpha,uCol,uSize,uH,uHi;
+uniform vec3 uC1,uC2;
+out vec4 vCol;
+float h11(float n){ return fract(sin(n*12.9898+78.233)*43758.5453); }
+float lum(vec2 uv){ return dot(texture(uPic,uv).rgb,vec3(.299,.587,.114)); }
+float feat(vec2 uv){
+  float l=lum(uv);
+  vec2 e=vec2(1.5/uGrid.x,1.5/uGrid.y);
+  float g=length(vec2(lum(uv+vec2(e.x,0.))-lum(uv-vec2(e.x,0.)),lum(uv+vec2(0.,e.y))-lum(uv-vec2(0.,e.y))));
+  if(uMode<.5) return smoothstep(uEdge*.5,uEdge,g)*step(uThr*.4,l);
+  if(uMode<1.5) return smoothstep(uThr-.05,uThr+.05,l);
+  float b=0.; for(int i=0;i<8;i++){ float a=float(i)*.785398; b+=lum(uv+vec2(cos(a)/uAspect,sin(a))*.08); } b/=8.;
+  float edge=min(1.,min(min(uv.x,1.-uv.x)/.05,min(uv.y,1.-uv.y)/.04));
+  return smoothstep(uThr*.6,uThr*.6+.12,abs(l-b)*2.6+g*1.4)*edge;
+}
+void main(){
+  int v=gl_VertexID; int per=int(uLinks); int nx=int(uGrid.x);
+  int seg=uPts>.5?v:v/2; int end=uPts>.5?0:v-(v/2)*2; int pid=uPts>.5?v:seg/per; int link=uPts>.5?0:seg-pid*per;
+  float seed=float(pid)*1.37+float(link)*7.13;
+  vec2 ij=vec2(float(pid%nx),float(pid/nx));
+  vec2 uv=(ij+vec2(h11(seed+.3),h11(seed+.9)))/uGrid;
+  vCol=vec4(0.); gl_Position=vec4(2.,2.,2.,1.); gl_PointSize=1.;
+  float f0=feat(uv); if(f0<.5) return;
+  // direction: along the outline (across the brightness change), mixed with a slow wandering angle
+  vec2 e=vec2(2./uGrid.x,2./uGrid.y);
+  vec2 gr=vec2(lum(uv+vec2(e.x,0.))-lum(uv-vec2(e.x,0.)),lum(uv+vec2(0.,e.y))-lum(uv-vec2(0.,e.y)));
+  vec2 tang=length(gr)>1e-4?normalize(vec2(-gr.y,gr.x)):vec2(1.,0.);
+  float a=h11(seed+5.)*6.2832+uTime*.25*uCurl+sin(uTime*.6+seed)*uCurl;
+  vec2 dir=normalize(mix(vec2(cos(a),sin(a)),tang*(h11(seed+8.)<.5?-1.:1.),uFlow)+1e-4);
+  vec2 uv1=uv+dir*uReach*(.35+.9*h11(seed+2.))*vec2(1./uAspect,1.);
+  if(uPts<.5&&feat(uv1)<.5) return;
+  vec2 q=end==0?uv:uv1; vec3 pc=texture(uPic,q).rgb; float l=dot(pc,vec3(.299,.587,.114));
+  float sd=seed+float(end)*.5;
+  vec3 p=vec3((q.x-.5)*uAspect,q.y-.5,(l-.5)*uDepth);
+  p+=(vec3(h11(sd),h11(sd+1.7),h11(sd+3.1))-.5)*uJit*.006*vec3(1.,1.,5.)*(1.+.6*sin(uTime*1.7+sd*6.));
+  float cy=cos(uYaw),sy=sin(uYaw),cp=cos(uPitch),sp=sin(uPitch);
+  p=vec3(cy*p.x+sy*p.z,p.y,-sy*p.x+cy*p.z); p=vec3(p.x,cp*p.y-sp*p.z,sp*p.y+cp*p.z);
+  float D=2.4, z=D-p.z; float k=D/max(z,.2)*uZoom;
+  gl_Position=vec4(p.x*k/(uAspect*.5),p.y*k/.5,0.,1.);
+  vec3 col=uCol<.5?min(pc*1.5+.06,vec3(1.)):(uCol<1.5?uC1:mix(uC1,uC2,clamp(l*1.2,0.,1.)));
+  float br=uAlpha*(.55+.9*l)*(1.+uHi*smoothstep(.7,1.,l)*2.)*clamp(k*.9,.4,1.3);
+  if(uPts>.5){ br=uAlpha*6.*(smoothstep(.6,.95,l)*uHi+.05); gl_PointSize=max(1.,uSize*uH/700.*k*(.6+l)); }
+  vCol=vec4(col*br,1.);
+}`;
+const TB_FRAG = `#version 300 es
+precision highp float; in vec4 vCol; out vec4 o; uniform float uPts;
+void main(){ float a=1.; if(uPts>.5){ vec2 q=gl_PointCoord*2.-1.; a=smoothstep(1.,.1,length(q)); } o=vec4(vCol.rgb*a,1.); }`;
 add({
   type: 'threadbody',
   label: 'Thread body',
   cat: 'detect',
   inputs: 1,
-  desc: 'Rebuilds the bright shape (a person, a face, a hand) out of thousands of thin glowing threads that tangle and drift, like a Kinect point cloud in TouchDesigner. Brightness becomes depth, so it can turn in 3D.',
+  desc: 'Rebuilds a person, face or hand out of tens of thousands of fine glowing threads that follow its outlines, like a Kinect point cloud in TouchDesigner. Brightness becomes depth, so it is a real 3D line body that sways and turns. Drag on the output to turn it, pinch to zoom.',
   frags: {
-    main:
-      OV +
-      `
-vec3 ovGlow(vec2 uv){ vec3 s=vec3(0.); for(int i=0;i<12;i++){ float a=float(i)*.5236+.26; for(int r=1;r<=3;r++){ vec2 o=vec2(cos(a),sin(a))*float(r*r)*.0022*vec2(1./uAspect,1.); vec4 t=texture(uOv,uv+o); s+=t.rgb*t.a/float(r); } } return s/14.; }
-void main(){ vec3 c=T0(vUv)*p_pic; vec4 ov=texture(uOv,vUv); c=c*(1.-ov.a*.6)+ov.rgb*p_gain+ovGlow(vUv)*p_gain*1.1; fragColor=vec4(c,1.); }`,
+    main: `uniform sampler2D uL;
+vec3 glow(vec2 uv){ vec3 s=vec3(0.); for(int i=0;i<12;i++){ float a=float(i)*.5236+.26; for(int r=1;r<=3;r++){ vec2 o=vec2(cos(a),sin(a))*float(r*r)*.0024*vec2(1./uAspect,1.); s+=texture(uL,uv+o).rgb/float(r); } } return s/20.; }
+void main(){ vec3 L=texture(uL,vUv).rgb; vec3 pic=uHas.x>.5?T0(vUv)*p_pic:vec3(0.); vec3 c=pic*(1.-min(1.,luma(L)*1.5)*.6)+L*p_gain+glow(vUv)*p_glow*p_gain; fragColor=vec4(p_bg+c,1.); }`,
   },
   params: [
+    G('Body'),
+    S('from', 'Build from', ['Edges and outlines', 'Bright parts', 'The subject (automatic)'], 2),
+    R('thr', 'Brightness / subject cut', 0, 1, 0.22),
+    R('ethr', 'Edge strength needed', 0.01, 0.4, 0.06),
+    R('density', 'Detail (points across)', 50, 300, 150, 1),
+    R('links', 'Threads per point', 1, 6, 3, 1),
     G('Threads'),
-    R('count', 'Points', 100, 4000, 2200, 10),
-    R('links', 'Threads per point', 1, 8, 4, 1),
-    R('reach', 'Thread reach', 0.01, 0.4, 0.055),
-    R('curl', 'Thread curl', 0, 1, 0.5),
-    R('alpha', 'Thread opacity', 0.02, 0.8, 0.3),
-    R('thr', 'Brightness needed', 0, 1, 0.15),
-    S('from', 'Threads follow', ['Edges and outlines', 'Bright parts'], 0),
-    R('ethr', 'Edge strength needed', 0.01, 0.4, 0.07),
-    S('cmode', 'Thread color', ['From picture', 'One color'], 0),
-    G('Motion'),
-    R('turn', '3D turn', 0, 1.2, 0.35),
-    R('turnspeed', 'Turn speed', 0, 2, 0.3),
-    R('depth', 'Depth', 0, 1.5, 0.6),
-    R('jitter', 'Jitter', 0, 2, 0.6),
-    R('rate', 'Update rate', 6, 30, 24, 1, 'fps'),
-    G('Look'),
-    C('color', 'Thread color', '#e8eef8'),
+    R('reach', 'Thread length', 0.005, 0.15, 0.03),
+    R('flow', 'Follow the outlines', 0, 1, 0.75),
+    R('curl', 'Tangle and drift', 0, 2, 0.6),
+    R('jitter', 'Shimmer', 0, 3, 0.8),
+    R('alpha', 'Thread brightness', 0.05, 2, 0.6),
     R('hi', 'Bright highlights', 0, 2, 0.8),
-    R('pic', 'Picture behind', 0, 1, 0.3),
+    B('dots', 'Glowing dots in bright spots', true),
+    R('dsize', 'Dot size', 0.5, 6, 1.8),
+    G('3D'),
+    R('depth', 'Depth', 0, 2, 0.8),
+    R('turn', 'Turn', -90, 90, 18, 1, '°'),
+    R('sway', 'Auto sway', 0, 60, 16, 1, '°'),
+    R('swayspeed', 'Sway speed', 0, 2, 0.35),
+    R('pitch', 'Tilt', -45, 45, 4, 1, '°'),
+    R('zoom', 'Zoom', 0.5, 2.5, 1),
+    R('touch', 'Finger turns it', 0, 2, 1),
+    G('Look'),
+    S('cmode', 'Thread colour', ['From the picture', 'One colour', 'Depth gradient'], 0),
+    C('color', 'Colour', '#e8eef8'),
+    C('c2', 'Second colour', '#4aa3ff'),
+    R('glow', 'Glow', 0, 3, 1),
     R('gain', 'Brightness', 0.3, 3, 1.2),
+    R('pic', 'Picture behind', 0, 1, 0.12),
+    C('bg', 'Background', '#000000'),
+  ],
+  presets: [
+    { n: 'Kinect white', p: { cmode: 1, color: '#dfe7f7', from: 2, pic: 0, glow: 0.9, alpha: 0.32 } },
+    { n: 'Colour threads', p: { cmode: 0, pic: 0.1 } },
+    { n: 'Neon depth', p: { cmode: 2, color: '#35f0ff', c2: '#ff4fd8', glow: 1.4, pic: 0 } },
+    { n: 'Hair tangle', p: { reach: 0.06, flow: 0.2, curl: 1.5, links: 4, alpha: 0.5 } },
+    { n: 'Contour lines', p: { flow: 1, reach: 0.05, links: 2, curl: 0.1, jitter: 0.2, from: 0 } },
   ],
   render(c) {
-    const s = c.state,
+    const e = c.eng,
+      gl = e.gl,
       P = c.P,
-      W = c.out.w,
-      H = c.out.h,
-      ctx = canvasFor(c);
-    if (due(c, P.rate) || s.dirty) {
-      const g = lumaGrid(c, 180);
-      ctx.clearRect(0, 0, W, H);
-      if (g) {
-        const { L, gw, gh } = g,
-          cand = [];
-        if (P.from < 0.5) {
-          for (let y = 1; y < gh - 1; y++)
-            for (let x = 1; x < gw - 1; x++) {
-              const i = y * gw + x,
-                e = Math.abs(L[i + 1] - L[i - 1]) + Math.abs(L[i + gw] - L[i - gw]);
-              if (e > P.ethr && L[i] > P.thr * 0.4) cand.push(i);
-            }
-        } else for (let i = 0; i < L.length; i++) if (L[i] > P.thr) cand.push(i);
-        const n = Math.min(P.count | 0, cand.length * 4),
-          pts = [],
-          seed = Math.floor(c.t * 2);
-        const ang = Math.sin(c.t * P.turnspeed) * P.turn,
-          ca = Math.cos(ang),
-          sa = Math.sin(ang),
-          asp = c.aspect;
-        for (let k = 0; k < n; k++) {
-          const i = cand[Math.floor(hash(k * 3.17 + 1) * cand.length)],
-            gx = i % gw,
-            gy = (i / gw) | 0,
-            l = L[i];
-          const j = P.jitter * 0.004,
-            ph = c.t * 1.3 + k;
-          let x = (gx + hash(k * 7.1)) / gw + Math.sin(ph) * j,
-            y = (gy + hash(k * 5.3)) / gh + Math.cos(ph * 0.8) * j,
-            z = (l - 0.5) * P.depth;
-          const cx = (x - 0.5) * asp,
-            x2 = cx * ca + z * sa;
-          x = x2 / asp + 0.5;
-          pts.push({ x, y, l, k, i });
-        }
-        // bucket points so each one finds neighbours quickly
-        const cell = Math.max(0.02, P.reach),
-          cols = Math.ceil(1 / cell) + 1,
-          grid = new Map();
-        for (const p of pts) {
-          const key = Math.floor(p.x / cell) + Math.floor(p.y / cell) * cols;
-          (grid.get(key) || grid.set(key, []).get(key)).push(p);
-        }
-        ctx.globalCompositeOperation = 'lighter';
-        ctx.lineWidth = Math.max(0.35, H / 2400);
-        const pc = p =>
-          P.cmode < 0.5 && g.RGB
-            ? `rgba(${Math.min(255, g.RGB[p.i * 3] * 1.5) | 0},${Math.min(255, g.RGB[p.i * 3 + 1] * 1.5) | 0},${Math.min(255, g.RGB[p.i * 3 + 2] * 1.5) | 0},${P.alpha})`
-            : rgba(P.color, P.alpha);
-        for (const p of pts) {
-          ctx.strokeStyle = pc(p);
-          ctx.beginPath();
-          const bx = Math.floor(p.x / cell),
-            by = Math.floor(p.y / cell),
-            near = [];
-          for (let dy = -1; dy <= 1; dy++)
-            for (let dx = -1; dx <= 1; dx++) {
-              const b = grid.get(bx + dx + (by + dy) * cols);
-              if (b) for (const q of b) if (q !== p) near.push(q);
-            }
-          if (!near.length) continue;
-          for (let m = 0; m < P.links; m++) {
-            const q = near[Math.floor(hash(p.k * 13.7 + m * 3.1 + seed * 0.01) * near.length)];
-            const d = Math.hypot((p.x - q.x) * asp, p.y - q.y);
-            if (d > P.reach) continue;
-            const mx = (p.x + q.x) / 2 + (hash(p.k + m) - 0.5) * P.curl * P.reach,
-              my = (p.y + q.y) / 2 + (hash(p.k * 2 + m) - 0.5) * P.curl * P.reach;
-            ctx.moveTo(p.x * W, p.y * H);
-            ctx.quadraticCurveTo(mx * W, my * H, q.x * W, q.y * H);
-          }
-          ctx.stroke();
-        }
-        if (P.hi > 0) {
-          ctx.fillStyle = rgba(P.color, Math.min(1, 0.5 * P.hi));
-          const r = Math.max(0.8, H / 900);
-          for (const p of pts)
-            if (p.l > 0.75) {
-              ctx.beginPath();
-              ctx.arc(p.x * W, p.y * H, r * (1 + (p.l - 0.75) * 6 * P.hi), 0, 7);
-              ctx.fill();
-            }
-        }
-        ctx.globalCompositeOperation = 'source-over';
+      rad = Math.PI / 180;
+    const L = c.tmp('lines');
+    gl.bindFramebuffer(gl.FRAMEBUFFER, L.fbo);
+    gl.viewport(0, 0, L.w, L.h);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.clearColor(0, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    const pm = c.ins[0] && e.program('threadbody:draw', { vert: TB_VERT, frag: TB_FRAG });
+    if (pm) {
+      const o = dragOrbit(c, P),
+        nx = Math.round(P.density),
+        ny = Math.max(2, Math.round(nx / c.aspect)),
+        n = nx * ny,
+        links = Math.round(P.links);
+      const yaw = P.turn * rad + Math.sin(c.t * P.swayspeed) * P.sway * rad + o.dy,
+        pitch = P.pitch * rad + o.dp;
+      gl.useProgram(pm.prog);
+      // keep the brightness the same however many threads there are: roughly how many lines cross each pixel
+      const cover = (n * links * P.reach * 0.8 * L.h) / (L.w * L.h * 0.45),
+        bright = (P.alpha * 1.4) / Math.max(1, cover);
+      const U = {
+        uGrid: [nx, ny],
+        uAspect: c.aspect,
+        uTime: c.t,
+        uDepth: P.depth,
+        uThr: P.thr,
+        uEdge: P.ethr,
+        uReach: P.reach,
+        uCurl: P.curl,
+        uFlow: P.flow,
+        uJit: P.jitter,
+        uYaw: yaw,
+        uPitch: pitch,
+        uZoom: P.zoom * o.zm,
+        uMode: P.from,
+        uLinks: links,
+        uAlpha: bright,
+        uCol: P.cmode,
+        uC1: hexRGB(P.color),
+        uC2: hexRGB(P.c2),
+        uSize: P.dsize,
+        uH: L.h,
+        uHi: P.hi,
+      };
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE);
+      e.setUniforms(pm, { ...U, uPts: 0 }, { uPic: c.ins[0].tex });
+      gl.drawArrays(gl.LINES, 0, n * links * 2);
+      if (P.dots) {
+        e.setUniforms(pm, { ...U, uPts: 1 }, { uPic: c.ins[0].tex });
+        gl.drawArrays(gl.POINTS, 0, n);
       }
-      s.tex = c.eng.upload(s.tex, s.cv);
-      s.dirty = false;
+      gl.disable(gl.BLEND);
     }
-    c.run('main', c.out, {}, { uOv: s.tex });
+    c.run('main', c.out, {}, { uL: L.tex });
   },
 });
 

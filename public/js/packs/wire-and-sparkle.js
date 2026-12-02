@@ -304,86 +304,255 @@ void main(){ vec3 c=texture(uPts,vUv).rgb; vec4 ov=texture(uOv,vUv); c=c*(1.-ov.
   },
 });
 
-// ------------------------------------------------------------------ wire box swarm
+// ------------------------------------------------------------------ wire boxes
+// Boxes stay where they are. Inside each one sits the part of the picture under it, and the box and its picture
+// turn together on the X and Y axes, in 3D, in place. Drawn on the GPU: picture cards (or 3D dots), then the
+// wireframe edges and corner points, then a soft glow on the lines.
+const WB_HEAD = `#version 300 es
+precision highp float; precision highp int; precision highp sampler2D;
+uniform sampler2D uPic; uniform sampler2D uBox; uniform float uAspect,uTime,uAX,uAY,uSpeed,uMode,uSync,uPersp,uFill,uZoomIn,uDepth,uDots,uH,uLine;
+vec4 boxOf(int b){ return texelFetch(uBox,ivec2(b,0),0); } // centre x, centre y (0..1 from top-left), size (fraction of height), phase
+mat3 rotOf(vec4 bx){
+  float ph=bx.w*uSync, t=uTime*uSpeed;
+  float ax,ay;
+  if(uMode<.5){ ax=uAX*sin(t+ph*6.2832); ay=uAY*sin(t*.83+ph*6.2832+1.3); }
+  else { ax=uAX*sin(t*.5+ph*6.2832)+t*.0; ay=t*1.3+ph*6.2832; ax+=uAX*.0; }
+  float cx=cos(ax),sx=sin(ax),cy=cos(ay),sy=sin(ay);
+  mat3 X=mat3(1.,0.,0., 0.,cx,sx, 0.,-sx,cx); mat3 Y=mat3(cy,0.,-sy, 0.,1.,0., sy,0.,cy); return Y*X;
+}
+vec4 project(vec4 bx,vec3 p,out float k){ // p in box units (cube from -.5 to .5)
+  float D=uPersp; k=D/max(D-p.z,.2);
+  vec2 sp=vec2(bx.x+p.x*k*bx.z/uAspect, bx.y-p.y*k*bx.z);
+  return vec4(sp.x*2.-1.,1.-sp.y*2.,clamp(-p.z*.2,-.9,.9),1.);
+}
+vec2 picUV(vec4 bx,vec2 l){ return vec2(bx.x+l.x*bx.z*uZoomIn/uAspect,1.-bx.y+l.y*bx.z*uZoomIn); }
+`;
+const WB_CARD_VERT =
+  WB_HEAD +
+  `
+out vec2 vUv2; out float vShade;
+const vec2 Q[6]=vec2[6](vec2(-.5,-.5),vec2(.5,-.5),vec2(.5,.5),vec2(-.5,-.5),vec2(.5,.5),vec2(-.5,.5));
+void main(){ int b=gl_VertexID/6; vec2 l=Q[gl_VertexID%6]*uFill; vec4 bx=boxOf(b); mat3 R=rotOf(bx);
+  vec3 p=R*vec3(l,0.); float k; gl_Position=project(bx,p,k); vUv2=picUV(bx,l);
+  vec3 n=R*vec3(0.,0.,1.); vShade=n.z; }`;
+const WB_CARD_FRAG = `#version 300 es
+precision highp float; uniform sampler2D uPic; uniform float uGain; in vec2 vUv2; in float vShade; out vec4 o;
+void main(){ vec3 c=texture(uPic,clamp(vUv2,0.,1.)).rgb; float f=vShade>0.?.75+.35*vShade:.35+.25*(-vShade); o=vec4(c*f*uGain,1.); }`;
+const WB_DOT_VERT =
+  WB_HEAD +
+  `
+uniform float uN; out vec3 vC;
+void main(){ int per=int(uN*uN); int b=gl_VertexID/per; int i=gl_VertexID-b*per; int n=int(uN);
+  vec2 l=(vec2(float(i%n),float(i/n))+.5)/uN-.5; l*=uFill; vec4 bx=boxOf(b); mat3 R=rotOf(bx);
+  vec2 uv=picUV(bx,l); vec3 c=texture(uPic,clamp(uv,0.,1.)).rgb; float lu=dot(c,vec3(.299,.587,.114));
+  vec3 p=R*vec3(l,(lu-.5)*uDepth); float k; gl_Position=project(bx,p,k);
+  gl_PointSize=max(1.,uDots*uH/900.*k); vC=c*(.5+lu); }`;
+const WB_DOT_FRAG = `#version 300 es
+precision highp float; in vec3 vC; out vec4 o; uniform float uGain; void main(){ vec2 q=gl_PointCoord*2.-1.; float a=smoothstep(1.,.2,length(q)); o=vec4(vC*a*uGain,1.); }`;
+const WB_LINE_VERT =
+  WB_HEAD +
+  `
+uniform float uCorner; out float vA;
+const int E[24]=int[24](0,1,1,3,3,2,2,0, 4,5,5,7,7,6,6,4, 0,4,1,5,2,6,3,7);
+vec3 corner(int i){ return vec3(float(i&1),float((i>>1)&1),float((i>>2)&1))-.5; }
+void main(){ vec4 bx; float k;
+  if(uCorner>.5){ int b=gl_VertexID/8; bx=boxOf(b); vec3 p=rotOf(bx)*corner(gl_VertexID-b*8); gl_Position=project(bx,p,k); gl_PointSize=max(1.,uLine*2.5*uH/900.*k); vA=1.; return; }
+  int b=gl_VertexID/24; bx=boxOf(b); vec3 p=rotOf(bx)*corner(E[gl_VertexID-b*24]); gl_Position=project(bx,p,k); vA=clamp(.55+.45*k,.3,1.2); }`;
+const WB_LINE_FRAG = `#version 300 es
+precision highp float; uniform vec3 uCol; uniform float uAlpha,uCorner; in float vA; out vec4 o;
+void main(){ float a=1.; if(uCorner>.5){ vec2 q=gl_PointCoord*2.-1.; a=smoothstep(1.,.3,length(q)); } o=vec4(uCol*uAlpha*vA*a,1.); }`;
+
 add({
   type: 'wireswarm',
-  label: 'Wire box swarm',
+  label: 'Wire boxes',
   cat: 'detect',
   inputs: 1,
-  desc: 'Lots of small 3D wireframe boxes and solid squares hanging off the bright parts of your picture, in the picture’s colors, tilting together in perspective.',
-  frags: { main: OV },
+  desc: 'Wireframe boxes that stay in place, each holding the part of your picture under it. The box and its picture turn together in 3D on the X and Y axes, like little display cases. Boxes can sit in a neat grid, on the bright or busy parts, or scattered.',
+  frags: {
+    bg: `void main(){ fragColor=vec4(T0(vUv)*p_dim,1.); }`,
+    main: `uniform sampler2D uA; uniform sampler2D uB;
+vec3 glow(vec2 uv){ vec3 s=vec3(0.); for(int i=0;i<12;i++){ float a=float(i)*.5236+.26; for(int r=1;r<=3;r++){ vec2 o=vec2(cos(a),sin(a))*float(r*r)*.002*vec2(1./uAspect,1.); s+=texture(uB,uv+o).rgb/float(r); } } return s/20.; }
+void main(){ vec3 c=texture(uA,vUv).rgb+texture(uB,vUv).rgb+glow(vUv)*p_glow; fragColor=vec4(c,1.); }`,
+  },
   params: [
-    G('Boxes'),
-    R('count', 'Boxes', 4, 200, 90, 1),
-    R('size', 'Box size', 0.005, 0.12, 0.05),
-    R('vary', 'Size variety', 0, 1, 0.7),
-    R('thr', 'Brightness needed', 0, 1, 0.25),
-    R('depth', 'Depth spread', 0, 1, 0.5),
-    R('solid', 'Solid squares', 0, 1, 0.4),
-    R('alpha', 'Line opacity', 0.1, 1, 0.9),
-    S('cmode', 'Color', ['From picture', 'One color'], 0),
-    C('color', 'Line color', '#d8e4ff'),
-    G('Motion'),
-    R('tiltx', 'Tilt X', -60, 60, 20, 1, '°'),
-    R('tilty', 'Tilt Y', -60, 60, -25, 1, '°'),
-    R('sway', 'Sway', 0, 40, 12, 1, '°'),
-    R('spin', 'Each box spins', 0, 2, 0.3),
-    R('drift', 'Drift', 0, 2, 0.5),
-    R('rate', 'Update rate', 6, 30, 24, 1, 'fps'),
-    G('Look'),
-    R('dim', 'Picture brightness', 0, 1.2, 1),
-    R('gain', 'Brightness', 0.3, 3, 1.1),
+    G('Where the boxes go'),
+    S('place', 'Boxes', ['On the bright and busy parts', 'Neat grid', 'Scattered'], 0),
+    R('count', 'How many', 1, 64, 14, 1),
+    R('cols', 'Grid columns', 1, 10, 3, 1),
+    R('size', 'Box size', 0.04, 0.6, 0.12),
+    R('vary', 'Size variety', 0, 1, 0.4),
+    R('thr', 'Brightness needed', 0, 1, 0.2),
+    R('move', 'Move to new spots every (s, 0 = never)', 0, 10, 0),
+    G('Turning'),
+    S('turn', 'Turn style', ['Swing back and forth', 'Keep spinning'], 0),
+    R('ax', 'Turn on X (up and down)', 0, 90, 35, 1, '°'),
+    R('ay', 'Turn on Y (side to side)', 0, 90, 50, 1, '°'),
+    R('speed', 'Turn speed', 0, 3, 0.7),
+    R('sync', 'Each box on its own timing', 0, 1, 0.6),
+    R('persp', 'Perspective', 1.2, 8, 2.6),
+    G('Inside the box'),
+    S('inside', 'Picture inside', ['Flat picture card', '3D dots', 'Both', 'Nothing'], 0),
+    R('fill', 'Picture fills the box', 0.3, 1, 0.92),
+    R('zoomin', 'Picture area', 0.3, 2, 1),
+    R('depth', 'Dot depth', 0, 1.5, 0.6),
+    R('dots', 'Dot size', 0.5, 6, 1.6),
+    R('pgain', 'Picture brightness', 0.3, 2, 1.1),
+    G('Lines'),
+    C('color', 'Line colour', '#e8eef8'),
+    R('alpha', 'Line brightness', 0.1, 1.5, 0.9),
+    R('corner', 'Corner points', 0, 4, 1.4),
+    R('glow', 'Glow', 0, 3, 1),
+    G('Background'),
+    R('dim', 'Picture behind', 0, 1.2, 0.25),
+  ],
+  presets: [
+    { n: 'Display cases', p: { place: 0, count: 10, size: 0.13, inside: 0, dim: 0.2 } },
+    { n: 'Grid of cubes', p: { place: 1, cols: 3, size: 0.3, inside: 0, sync: 0.3, dim: 0.1 } },
+    { n: 'Dot cubes', p: { place: 0, count: 8, inside: 1, depth: 0.9, dim: 0.15 } },
+    { n: 'Spinning swarm', p: { place: 2, count: 28, size: 0.09, turn: 1, speed: 1, inside: 0, vary: 0.7 } },
+    { n: 'One big case', p: { place: 1, cols: 1, size: 0.42, inside: 2, ax: 25, ay: 40, speed: 0.5, dim: 0 } },
   ],
   render(c) {
-    const s = c.state,
+    const e = c.eng,
+      gl = e.gl,
       P = c.P,
-      W = c.out.w,
-      H = c.out.h,
-      ctx = canvasFor(c);
-    if (due(c, P.rate) || s.dirty) {
-      const g = grid(c, 96);
-      ctx.clearRect(0, 0, W, H);
-      if (g) {
-        const cand = [];
-        for (let i = 0; i < g.L.length; i++) if (g.L[i] > P.thr) cand.push(i);
-        const sway = (P.sway * Math.PI) / 180,
-          ax = (P.tiltx * Math.PI) / 180 + Math.sin(c.t * 0.4) * sway,
-          ay = (P.tilty * Math.PI) / 180 + Math.cos(c.t * 0.33) * sway;
-        ctx.lineWidth = Math.max(1, H / 700);
-        for (let k = 0; k < Math.min(P.count, cand.length); k++) {
-          const i = cand[Math.floor(hash(k * 3.7 + 1) * cand.length)],
-            gx = i % g.gw,
-            gy = (i / g.gw) | 0;
-          const cx = ((gx + 0.5) / g.gw) * W + Math.sin(c.t * 0.5 + k) * P.drift * H * 0.006,
-            cy = ((gy + 0.5) / g.gh) * H + Math.cos(c.t * 0.4 + k * 1.3) * P.drift * H * 0.006;
-          const sz = P.size * H * (1 - P.vary + P.vary * 2 * hash(k * 9.1)),
-            zoff = (hash(k * 5.3) - 0.5) * P.depth * 2;
-          const rot = [ax + c.t * P.spin * (hash(k) - 0.5), ay + c.t * P.spin * (hash(k + 4) - 0.5), 0];
-          const col = P.cmode < 0.5 ? g.col(i, P.alpha, 1.4) : rgba(P.color, P.alpha);
-          if (hash(k * 2.9) < P.solid) {
-            ctx.fillStyle = P.cmode < 0.5 ? g.col(i, 0.75, 1.5) : rgba(P.color, 0.75);
-            const q = sz * 0.5 * (1 + zoff * 0.4);
-            ctx.fillRect(cx - q / 2, cy - q / 2, q, q);
-            continue;
+      s = c.state,
+      asp = c.aspect;
+    const scene = c.tmp('scene'),
+      lines = c.tmp('lines');
+    c.run('bg', scene);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, lines.fbo);
+    gl.viewport(0, 0, lines.w, lines.h);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.clearColor(0, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    if (!c.ins[0]) {
+      c.run('main', c.out, {}, { uA: scene.tex, uB: lines.tex });
+      return;
+    }
+    // ---- choose the box spots: they only change when the layout settings change, or every "move" seconds
+    const place = P.place | 0,
+      key = [place, P.count, P.cols, P.size, P.vary, P.thr, asp].join('|');
+    const moveNow = P.move > 0 && (s.placedAt === undefined || c.t - s.placedAt > P.move || c.t < s.placedAt);
+    if (s.key !== key || moveNow || !s.boxes) {
+      s.key = key;
+      s.placedAt = c.t;
+      s.round = (s.round || 0) + 1;
+      const boxes = [],
+        sz = i => P.size * (1 - P.vary * 0.6 + P.vary * 1.2 * hash(i * 9.1 + s.round));
+      if (place === 1) {
+        const cols = Math.round(P.cols),
+          rows = cols === 1 ? 1 : Math.max(1, Math.round(cols / asp));
+        for (let r = 0; r < rows; r++)
+          for (let q = 0; q < cols; q++)
+            boxes.push([(q + 0.5) / cols, (r + 0.5) / rows, Math.min(P.size, 0.55 / Math.max(rows, cols / asp)), hash(r * 7 + q)]);
+      } else if (place === 2) {
+        for (let i = 0; i < P.count; i++)
+          boxes.push([0.08 + 0.84 * hash(i * 3.1 + s.round), 0.08 + 0.84 * hash(i * 5.7 + s.round), sz(i), hash(i)]);
+      } else {
+        const g = grid(c, 64);
+        if (g) {
+          // score cells by brightness and detail, then pick the best ones far enough apart
+          const { L, gw, gh } = g,
+            cand = [];
+          for (let y = 2; y < gh - 2; y++)
+            for (let x = 2; x < gw - 2; x++) {
+              const i = y * gw + x,
+                l = L[i];
+              if (l < P.thr) continue;
+              const d = Math.abs(L[i + 1] - L[i - 1]) + Math.abs(L[i + gw] - L[i - gw]);
+              cand.push([x, y, l * 0.6 + d * 2 + hash(i + s.round) * 0.15]);
+            }
+          cand.sort((a, b) => b[2] - a[2]);
+          for (const [x, y] of cand) {
+            if (boxes.length >= P.count) break;
+            const bx = (x + 0.5) / gw,
+              by = (y + 0.5) / gh,
+              size = sz(boxes.length);
+            if (boxes.some(b => Math.hypot((b[0] - bx) * asp, b[1] - by) < (b[2] + size) * 0.8)) continue;
+            boxes.push([bx, by, size, hash(boxes.length * 1.7)]);
           }
-          const pv = CUBE_V.map(v => {
-            const [x, y, z] = rotv(v, rot);
-            const kk = 3 / (3 - z * 0.5 - zoff);
-            return [cx + x * sz * 0.5 * kk, cy - y * sz * 0.5 * kk];
-          });
-          ctx.strokeStyle = col;
-          ctx.beginPath();
-          for (const [a, b] of CUBE_E) {
-            ctx.moveTo(pv[a][0], pv[a][1]);
-            ctx.lineTo(pv[b][0], pv[b][1]);
-          }
-          ctx.stroke();
         }
       }
-      s.tex = c.eng.upload(s.tex, s.cv);
-      s.dirty = false;
+      s.boxes = boxes;
     }
-    c.run('main', c.out, {}, { uOv: s.tex });
+    const n = s.boxes.length;
+    if (!n) {
+      c.run('main', c.out, {}, { uA: scene.tex, uB: lines.tex });
+      return;
+    }
+    // box data texture: one RGBA float per box
+    const data = new Float32Array(n * 4);
+    s.boxes.forEach((b, i) => data.set(b, i * 4));
+    if (!s.boxTex) s.boxTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, s.boxTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, n, 1, 0, gl.RGBA, gl.FLOAT, data);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    const rad = Math.PI / 180,
+      U = {
+        uAspect: asp,
+        uTime: c.t,
+        uAX: P.ax * rad,
+        uAY: P.ay * rad,
+        uSpeed: P.speed,
+        uMode: P.turn,
+        uSync: P.sync,
+        uPersp: P.persp,
+        uFill: P.fill,
+        uZoomIn: P.zoomin,
+        uDepth: P.depth,
+        uDots: P.dots,
+        uH: scene.h,
+        uLine: P.corner,
+        uGain: P.pgain,
+      };
+    const S = { uPic: c.ins[0].tex, uBox: s.boxTex };
+    const inside = P.inside | 0;
+    // pictures inside the boxes
+    gl.bindFramebuffer(gl.FRAMEBUFFER, scene.fbo);
+    gl.viewport(0, 0, scene.w, scene.h);
+    if (inside === 0 || inside === 2) {
+      const pm = e.program('wireboxes:card', { vert: WB_CARD_VERT, frag: WB_CARD_FRAG });
+      if (pm) {
+        gl.useProgram(pm.prog);
+        e.setUniforms(pm, U, S);
+        gl.disable(gl.BLEND);
+        gl.drawArrays(gl.TRIANGLES, 0, n * 6);
+      }
+    }
+    if (inside === 1 || inside === 2) {
+      const pm = e.program('wireboxes:dots', { vert: WB_DOT_VERT, frag: WB_DOT_FRAG }),
+        N = 34;
+      if (pm) {
+        gl.useProgram(pm.prog);
+        e.setUniforms(pm, { ...U, uN: N }, S);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ONE, gl.ONE);
+        gl.drawArrays(gl.POINTS, 0, n * N * N);
+        gl.disable(gl.BLEND);
+      }
+    }
+    // wire edges and corner points
+    const pl = e.program('wireboxes:lines', { vert: WB_LINE_VERT, frag: WB_LINE_FRAG });
+    if (pl) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, lines.fbo);
+      gl.viewport(0, 0, lines.w, lines.h);
+      gl.useProgram(pl.prog);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE);
+      e.setUniforms(pl, { ...U, uCorner: 0, uCol: hex(P.color), uAlpha: P.alpha }, S);
+      gl.drawArrays(gl.LINES, 0, n * 24);
+      if (P.corner > 0) {
+        e.setUniforms(pl, { ...U, uCorner: 1, uCol: hex(P.color), uAlpha: P.alpha }, S);
+        gl.drawArrays(gl.POINTS, 0, n * 8);
+      }
+      gl.disable(gl.BLEND);
+    }
+    c.run('main', c.out, {}, { uA: scene.tex, uB: lines.tex });
+  },
+  dispose(st, e) {
+    if (st.boxTex) e.gl.deleteTexture(st.boxTex);
   },
 });
 

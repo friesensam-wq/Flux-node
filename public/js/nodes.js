@@ -2,6 +2,7 @@
 import { R, S, C, B, T, G, CATS, HEADER, WRAPS, paramDecls, composeFrag } from './kit.js';
 import { MESH_NODES } from './mesh.js';
 import { OVERLAY_NODES } from './overlay.js';
+import { VISION_NODES } from './vision.js';
 import { SOURCE_NODES } from './sources.js';
 import { MOD_NODES } from './mods.js';
 import { FX2_NODES } from './packs/mosh-and-tape.js';
@@ -934,6 +935,7 @@ for (const d of FX2_NODES) add(d);
 for (const d of SOURCE_NODES) add(d);
 for (const d of MOD_NODES) add(d);
 for (const d of MESH_NODES) add(d);
+for (const d of VISION_NODES) add(d);
 for (const d of OVERLAY_NODES) add(d);
 for (const d of BODY_NODES) add(d);
 for (const d of FX3_NODES) add(d);
