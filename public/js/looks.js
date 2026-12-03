@@ -854,6 +854,71 @@ const defs = [
       { k: 'out', type: 'output', col: 2, row: 0, in: ['w'] },
     ],
   },
+  {
+    name: 'Scan bloom',
+    note: 'The picture rebuilt from tiles of tiny triangles, with a few connected 3D boxes and measurement numbers on the main shape.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 2 } },
+      { k: 'n0', type: 'trimosaic', col: 1, row: 0, in: ['m'] },
+      { k: 'n1', type: 'linkboxes', col: 2, row: 0, in: ['n0'] },
+      { k: 'out', type: 'output', col: 3, row: 0, in: ['n1'] },
+    ],
+  },
+  {
+    name: 'Eyes to dust',
+    note: 'A band across the face blows apart into a cloud of fine dust that streams outwards.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 2 } },
+      { k: 'n0', type: 'dustburst', col: 1, row: 0, in: ['m'] },
+      { k: 'out', type: 'output', col: 2, row: 0, in: ['n0'] },
+    ],
+  },
+  {
+    name: 'Clay slices',
+    note: 'The picture is cut into slabs that slide sideways with shaded 3D edges.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 2 } },
+      { k: 'n0', type: 'sliceshift', col: 1, row: 0, in: ['m'] },
+      { k: 'out', type: 'output', col: 2, row: 0, in: ['n0'] },
+    ],
+  },
+  {
+    name: 'Old video rot',
+    note: 'Blocky decay, colour specks and torn rows of bleeding colour, like a ruined old video.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 2 } },
+      { k: 'n0', type: 'comprot', col: 1, row: 0, in: ['m'] },
+      { k: 'n1', type: 'blockbleed', col: 2, row: 0, in: ['n0'], p: { amount: 0.25 } },
+      { k: 'out', type: 'output', col: 3, row: 0, in: ['n1'] },
+    ],
+  },
+  {
+    name: 'Into the eye',
+    note: 'The picture repeats inside itself in rings that zoom inwards forever.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 2 } },
+      { k: 'n0', type: 'droste', col: 1, row: 0, in: ['m'] },
+      { k: 'out', type: 'output', col: 2, row: 0, in: ['n0'] },
+    ],
+  },
+  {
+    name: 'Wailing echo',
+    note: 'The picture is pulled sideways into rippling mirrored echoes with fine streaks.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 2 } },
+      { k: 'n0', type: 'echostretch', col: 1, row: 0, in: ['m'] },
+      { k: 'out', type: 'output', col: 2, row: 0, in: ['n0'] },
+    ],
+  },
+  {
+    name: 'Scanned away',
+    note: 'One side of the picture breaks into long trailing speed lines.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 2 } },
+      { k: 'n0', type: 'streakdissolve', col: 1, row: 0, in: ['m'] },
+      { k: 'out', type: 'output', col: 2, row: 0, in: ['n0'] },
+    ],
+  },
 ];
 
 export const LOOKS = defs.map(d => ({
