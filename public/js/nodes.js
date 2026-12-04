@@ -5,6 +5,7 @@ import { OVERLAY_NODES } from './overlay.js';
 import { VISION_NODES } from './vision.js';
 import { SOURCE_NODES } from './sources.js';
 import { MOD_NODES } from './mods.js';
+import { CHOP_NODES } from './chops.js';
 import { FX2_NODES } from './packs/mosh-and-tape.js';
 import { BODY_NODES } from './bodyhud.js';
 import { FX3_NODES } from './packs/td-tops.js';
@@ -936,6 +937,7 @@ void main(){ vec3 c=T0(vUv)*p_exposure; if(p_tone>.5){ c=(c*(2.51*c+.03))/(c*(2.
 for (const d of FX2_NODES) add(d);
 for (const d of SOURCE_NODES) add(d);
 for (const d of MOD_NODES) add(d);
+for (const d of CHOP_NODES) add(d);
 for (const d of MESH_NODES) add(d);
 for (const d of VISION_NODES) add(d);
 for (const d of OVERLAY_NODES) add(d);

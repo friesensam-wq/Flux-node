@@ -1,7 +1,7 @@
 // Graph model (nodes, cables, signal bindings) and the per-frame runner that evaluates it on the GPU.
 import { NODE_TYPES, composeFrag, HEADER } from './nodes.js';
 import { fingers, fingerUniforms } from './touch.js';
-import { hexRGB } from './kit.js';
+import { hexRGB, isSigDef } from './kit.js';
 // Shown to any effect node that has nothing plugged in, so it never looks like a black box: a neon figure with colour and detail to chew on.
 const DEMOFRAG =
   HEADER +
@@ -49,7 +49,7 @@ void main(){ vec3 b=texture(uIn0,vUv).rgb; vec3 g=texture(uIn1,vUv).rgb; float l
 export const ASPECTS = { '16:9': 16 / 9, '9:16': 9 / 16, '1:1': 1, '4:3': 4 / 3, '21:9': 21 / 9 };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
-export const isMod = n => NODE_TYPES[n.type]?.cat === 'mod';
+export const isMod = n => isSigDef(NODE_TYPES[n.type]);
 export const defaultsFor = def => {
   const o = {};
   for (const p of def.params || []) if (p.t !== 'group') o[p.k] = p.v;
@@ -117,7 +117,8 @@ export class Graph {
   connect(src, dst, slot) {
     const a = this.nodes.get(src),
       b = this.nodes.get(dst);
-    if (!a || !b || src === dst || isMod(a) || slot >= b.inputs.length) return false;
+    // pictures go into picture nodes, signals into signal nodes (like CHOP wires into CHOPs)
+    if (!a || !b || src === dst || isMod(a) !== isMod(b) || slot >= b.inputs.length) return false;
     if (this.reaches(src, dst)) return false; // would create a loop
     b.inputs[slot] = src;
     return true;
@@ -132,7 +133,8 @@ export class Graph {
     if (!n || !s || !isMod(s) || isMod(n)) return null;
     let m = n.mods.find(m => m.p === param && m.src === src);
     if (!m) {
-      m = { p: param, src, amt };
+      // signals that rest at 0 (sound, hits) push the slider up from where it is; others swing around it
+      m = NODE_TYPES[s.type].oneSided ? { p: param, src, amt, mode: 'add' } : { p: param, src, amt };
       n.mods.push(m);
     }
     return m;
@@ -225,7 +227,13 @@ export class Graph {
       });
       for (const m of n._mods || []) {
         const def = NODE_TYPES[n.type];
-        if (def.params.some(p => p.k === m.p && p.t === 'range') && Number.isFinite(m.amt)) g.bind(n.id, m.p, m.src, clamp(m.amt, -3, 3));
+        if (def.params.some(p => p.k === m.p && p.t === 'range') && Number.isFinite(m.amt)) {
+          const b = g.bind(n.id, m.p, m.src, clamp(m.amt, -3, 3));
+          if (b) {
+            if (m.mode === 'add') b.mode = 'add';
+            else delete b.mode;
+          }
+        }
       }
       delete n._in;
       delete n._mods;
@@ -279,6 +287,7 @@ export class Runner {
     this.states = new Map();
     this.res = new Map();
     this.vals = new Map();
+    this.streams = new Map(); // extra data a signal hands down its wire (e.g. the sound's spectrum)
     this.hist = new Map();
     this.sizeKey = '';
     this.frags = new Map();
@@ -314,6 +323,7 @@ export class Runner {
     this.rts.delete(id);
     this.res.delete(id);
     this.vals.delete(id);
+    this.streams.delete(id);
     this.hist.delete(id);
   }
 
@@ -380,7 +390,7 @@ export class Runner {
     const base = ins[0];
     for (const a of n.fx) {
       const ad = NODE_TYPES[a.type];
-      if (!a.on || !ad || ['mod', 'out'].includes(ad.cat)) continue;
+      if (!a.on || !ad || isSigDef(ad) || ad.cat === 'out') continue;
       let S = st.fx[a.id];
       if (S && (S.out.w !== W || S.out.h !== H)) {
         this.freeAddon(S);
@@ -424,7 +434,8 @@ export class Runner {
       if (!p) continue;
       const mv = this.vals.get(m.src);
       if (mv === undefined) continue;
-      P[m.p] = clamp(P[m.p] + (mv - 0.5) * m.amt * (p.max - p.min), p.min, p.max);
+      const push = m.mode === 'add' ? mv : mv - 0.5;
+      P[m.p] = clamp(P[m.p] + push * m.amt * (p.max - p.min), p.min, p.max);
     }
     return P;
   }
@@ -451,16 +462,35 @@ export class Runner {
     }
     if (!this.paused) this.t += dt;
     const t = this.t,
-      nodes = g.nodes;
-    // signals first
-    for (const n of nodes.values()) {
+      nodes = g.nodes,
+      sdt = this.paused ? 0 : clamp(dt, 0, 0.1);
+    // signals first, in wiring order: a signal that feeds another one is worked out before it
+    const sigs = [],
+      seenSig = new Set();
+    const visitSig = n => {
+      if (seenSig.has(n.id)) return;
+      seenSig.add(n.id);
+      for (const s of n.inputs) {
+        const m = s != null && nodes.get(s);
+        if (m && isMod(m)) visitSig(m);
+      }
+      sigs.push(n);
+    };
+    for (const n of nodes.values()) if (isMod(n)) visitSig(n);
+    for (const n of sigs) {
       const def = NODE_TYPES[n.type];
-      if (def.cat !== 'mod') continue;
       let st = this.states.get(n.id);
       if (!st) this.states.set(n.id, (st = {}));
-      let v = def.evalMod(this.effective(n, def), { t, node: n, state: st, app: this.app });
+      const sins = n.inputs.map(s => (s == null ? undefined : this.vals.get(s))),
+        sstr = n.inputs.map(s => (s == null ? undefined : this.streams.get(s)));
+      st.stream = undefined;
+      let v =
+        n.bypass && def.inputs
+          ? (sins[0] ?? 0)
+          : def.evalMod(this.effective(n, def), { t, dt: sdt, node: n, state: st, app: this.app, ins: sins, streams: sstr });
       v = clamp(Number.isFinite(v) ? v : 0, 0, 1);
       this.vals.set(n.id, v);
+      this.streams.set(n.id, n.bypass && def.inputs ? sstr[0] : st.stream);
       let h = this.hist.get(n.id);
       if (!h) this.hist.set(n.id, (h = []));
       h.push(v);
@@ -522,7 +552,7 @@ export class Runner {
       const n = nodes.get(id),
         def = NODE_TYPES[n.type];
       const ins = inp(n).map(s => (s != null ? this.res.get(s) || null : null));
-      if (!ins[0] && def.inputs >= 1 && !def.optionalInput && !['out', 'mod', 'src'].includes(def.cat) && !n.bypass) {
+      if (!ins[0] && def.inputs >= 1 && !def.optionalInput && !['out', 'src'].includes(def.cat) && !isSigDef(def) && !n.bypass) {
         if (!this.demoRT || this.demoRT.w !== W) {
           this.demoRT = eng.rt(W, H);
           this.demoT = -1;

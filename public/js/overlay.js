@@ -446,21 +446,79 @@ const PLEX = {
   label: 'Plexus lines',
   cat: 'detect',
   inputs: 1,
-  desc: 'Scatters points over bright areas and links neighbours with thin lines, plus a few long chords across the frame.',
+  desc: 'Scatters points over the bright (or dark, or detailed) parts of the picture and links neighbours with thin lines, plus long chords across the frame. Turn on "Lines add up" with two colours for glowing webs.',
   frags: { main: plexFrag },
   params: [
-    R('count', 'Points', 10, 260, 170, 1),
+    R('count', 'Points', 10, 700, 170, 1),
+    S('find', 'Points go on', ['Bright areas', 'Dark areas', 'Edges and detail'], 0),
     R('thr', 'Brightness needed', 0, 1, 0.3),
     R('dist', 'Link distance', 0.03, 0.5, 0.14),
-    R('max', 'Links per point', 1, 6, 3, 1),
-    R('long', 'Long chords', 0, 14, 4, 1),
-    R('alpha', 'Line opacity', 0.05, 1, 0.7),
+    R('max', 'Links per point', 1, 10, 3, 1),
+    R('long', 'Long chords', 0, 40, 4, 1),
+    R('alpha', 'Line opacity', 0.02, 1, 0.7),
+    R('lw', 'Line width', 0.5, 3, 1, 0.1),
     R('dot', 'Dot size', 0, 6, 3, 0.5),
     R('drift', 'Drift', 0, 2, 0.7),
     R('rate', 'Update rate', 4, 30, 24, 1, 'fps'),
     R('dim', 'Dim picture', 0, 1.2, 1),
     R('gain', 'Overlay gain', 0.2, 3, 1.2),
     C('color', 'Line color', '#cfe0ff'),
+    S(
+      'cmode',
+      'Colouring',
+      [
+        'One colour',
+        'Fade left to right',
+        'Fade top to bottom',
+        'Short lines one colour, long lines the other',
+        'Colours from the picture',
+      ],
+      0,
+    ),
+    C('color2', 'Second colour', '#ff2f7a'),
+    C('lcolor', 'Long chord colour', '#cfe0ff'),
+    B('add', 'Lines add up where they cross (glow)'),
+  ],
+  presets: [
+    { n: 'Classic', p: {} },
+    {
+      n: 'Glowing web',
+      p: {
+        count: 380,
+        dist: 0.18,
+        max: 9,
+        long: 34,
+        alpha: 0.16,
+        lw: 0.7,
+        dot: 0,
+        drift: 0.5,
+        dim: 0,
+        gain: 1.6,
+        color: '#ff3b6b',
+        cmode: 3,
+        color2: '#6c5bff',
+        lcolor: '#8b90a0',
+        add: true,
+      },
+    },
+    {
+      n: 'Dark subject',
+      p: {
+        find: 1,
+        thr: 0.45,
+        count: 420,
+        dist: 0.09,
+        max: 6,
+        alpha: 0.35,
+        dot: 0,
+        dim: 0.15,
+        add: true,
+        cmode: 1,
+        color: '#7f6bff',
+        color2: '#ff4f8b',
+      },
+    },
+    { n: 'Edge mesh', p: { find: 2, thr: 0.25, count: 600, dist: 0.07, max: 4, alpha: 0.45, dot: 1, dim: 0.4, cmode: 4, add: true } },
   ],
   render(c) {
     const s = c.state,
@@ -472,60 +530,105 @@ const PLEX = {
       const g = lumaGrid(c, 96);
       const pts = [];
       if (g) {
-        const { L, gw, gh } = g;
+        const { L, gw, gh, buf } = g,
+          find = P.find | 0;
+        const F = find === 0 ? L : new Float32Array(L.length);
+        if (find === 1) for (let i = 0; i < L.length; i++) F[i] = 1 - L[i];
+        if (find === 2)
+          for (let y = 0; y < gh; y++)
+            for (let x = 0; x < gw; x++) {
+              const at = (xx, yy) => L[Math.min(gh - 1, Math.max(0, yy)) * gw + Math.min(gw - 1, Math.max(0, xx))];
+              F[y * gw + x] = Math.min(1, (Math.abs(at(x + 1, y) - at(x - 1, y)) + Math.abs(at(x, y + 1) - at(x, y - 1))) * 2.5);
+            }
         const cand = [];
-        for (let i = 0; i < L.length; i++) if (L[i] > P.thr) cand.push(i);
+        for (let i = 0; i < F.length; i++) if (F[i] > P.thr) cand.push(i);
         const pr = Math.min(1, P.count / Math.max(1, cand.length));
         const seed = Math.floor(c.t * 0.15);
         for (const i of cand)
           if (hash(i * 1.7 + seed * 3.1) < pr) {
-            const id = i;
+            const gx = i % gw,
+              gy = (i / gw) | 0,
+              bi = ((gh - 1 - gy) * gw + gx) * 4;
             pts.push({
-              x: ((i % gw) + 0.5) / gw + Math.sin(c.t * P.drift + id) * 0.004 * P.drift,
-              y: (((i / gw) | 0) + 0.5) / gh + Math.cos(c.t * P.drift * 0.8 + id * 1.3) * 0.004 * P.drift,
-              id,
+              x: (gx + 0.5) / gw + Math.sin(c.t * P.drift + i) * 0.004 * P.drift,
+              y: (gy + 0.5) / gh + Math.cos(c.t * P.drift * 0.8 + i * 1.3) * 0.004 * P.drift,
+              rgb: [buf[bi], buf[bi + 1], buf[bi + 2]],
             });
           }
       }
       ctx.clearRect(0, 0, W, H);
-      ctx.lineWidth = Math.max(1, H / 900);
-      const asp = c.aspect;
+      ctx.globalCompositeOperation = P.add ? 'lighter' : 'source-over';
+      ctx.lineCap = 'round';
+      const asp = c.aspect,
+        lw = Math.max(0.6, (H / 900) * P.lw);
+      // neighbours through a grid of cells one link-distance wide, so hundreds of points stay quick
+      const cs = P.dist,
+        cells = new Map();
+      pts.forEach((p, i) => {
+        p.cx = Math.floor((p.x * asp) / cs);
+        p.cy = Math.floor(p.y / cs);
+        const k = p.cx * 4096 + p.cy;
+        let a = cells.get(k);
+        if (!a) cells.set(k, (a = []));
+        a.push(i);
+      });
+      const ca = hexRGB(P.color).map(v => v * 255),
+        cb = hexRGB(P.color2).map(v => v * 255),
+        cm = P.cmode | 0;
+      const mixc = (k, rgb) => (rgb || ca.map((v, j) => v + (cb[j] - v) * k)).map(v => Math.round(v)).join(',');
+      ctx.lineWidth = lw;
       for (let i = 0; i < pts.length; i++) {
         const a = pts[i],
           near = [];
-        for (let j = 0; j < pts.length; j++) {
-          if (i === j) continue;
-          const d = Math.hypot((a.x - pts[j].x) * asp, a.y - pts[j].y);
-          if (d < P.dist) near.push([d, j]);
-        }
+        for (let dx = -1; dx <= 1; dx++)
+          for (let dy = -1; dy <= 1; dy++)
+            for (const j of cells.get((a.cx + dx) * 4096 + a.cy + dy) || []) {
+              if (j === i) continue;
+              const d = Math.hypot((a.x - pts[j].x) * asp, a.y - pts[j].y);
+              if (d < P.dist) near.push([d, j]);
+            }
+        if (!near.length) continue;
         near.sort((p, q) => p[0] - q[0]);
-        for (const [d, j] of near.slice(0, P.max | 0)) {
-          ctx.strokeStyle = rgba(P.color, P.alpha * (1 - d / P.dist));
+        const links = near.slice(0, P.max | 0);
+        // two strokes per point: its short links brighter, its longer ones fainter
+        for (const far of [0, 1]) {
           ctx.beginPath();
-          ctx.moveTo(a.x * W, a.y * H);
-          ctx.lineTo(pts[j].x * W, pts[j].y * H);
+          let any = false;
+          for (const [d, j] of links) {
+            if (d >= P.dist * 0.5 !== !!far) continue;
+            ctx.moveTo(a.x * W, a.y * H);
+            ctx.lineTo(pts[j].x * W, pts[j].y * H);
+            any = true;
+          }
+          if (!any) continue;
+          const rgb = cm === 1 ? mixc(a.x) : cm === 2 ? mixc(a.y) : cm === 3 ? mixc(far) : cm === 4 ? mixc(0, a.rgb) : mixc(0);
+          ctx.strokeStyle = `rgba(${rgb},${(P.alpha * (far ? 0.45 : 0.9)).toFixed(3)})`;
           ctx.stroke();
         }
       }
-      if (pts.length > 4)
+      if (pts.length > 4 && P.long > 0) {
+        ctx.strokeStyle = rgba(P.lcolor, Math.min(1, P.alpha * 0.6 + 0.06));
+        ctx.lineWidth = Math.max(0.6, lw * 0.85);
+        ctx.beginPath();
         for (let k = 0; k < P.long; k++) {
           const sd = Math.floor(c.t * 0.4) * 13 + k * 7;
           const a = pts[Math.floor(hash(sd) * pts.length)],
             b = pts[Math.floor(hash(sd + 1) * pts.length)];
-          ctx.strokeStyle = rgba(P.color, P.alpha * 0.8);
-          ctx.lineWidth = Math.max(1, H / 600);
-          ctx.beginPath();
           ctx.moveTo(a.x * W, a.y * H);
           ctx.lineTo(b.x * W, b.y * H);
-          ctx.stroke();
         }
-      ctx.fillStyle = rgba(P.color, 0.9);
-      if (P.dot > 0)
+        ctx.stroke();
+      }
+      if (P.dot > 0) {
+        ctx.fillStyle = rgba(P.color, 0.9);
         for (const p of pts) {
+          if (cm === 1 || cm === 2 || cm === 4) ctx.fillStyle = `rgba(${cm === 4 ? mixc(0, p.rgb) : mixc(cm === 1 ? p.x : p.y)},0.9)`;
           ctx.beginPath();
           ctx.arc(p.x * W, p.y * H, (P.dot * H) / 540, 0, 7);
           ctx.fill();
         }
+      }
+      ctx.globalCompositeOperation = 'source-over';
       s.tex = c.eng.upload(s.tex, s.cv);
       s.dirty = false;
     }

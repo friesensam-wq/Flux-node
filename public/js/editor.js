@@ -1,5 +1,6 @@
 // Node graph editor + inspector (DOM/SVG). Node previews are punched holes; the GL canvas behind paints into them.
 import { NODE_TYPES, NODE_LIST, CATS } from './nodes.js';
+import { isSigDef } from './kit.js';
 import { isMod, defaultsFor } from './graph.js';
 import { randomParams } from './looks.js';
 
@@ -18,6 +19,7 @@ const SIGNALS = [
   'chaos',
   'ramp',
   'audio',
+  'sound',
   'pointer',
   'touch',
   'tilt',
@@ -30,6 +32,7 @@ const SIGNAL_TYPE = {
   wander: 'wander',
   steps: 'steps',
   audio: 'audio',
+  sound: 'audioin',
   pointer: 'mouse',
   hand: 'hand',
   knob: 'knob',
@@ -238,6 +241,15 @@ export class Editor {
       el.append(cv);
       this.scopes.set(n.id, cv.getContext('2d'));
       el.append(h('i', { class: 'port out sig', 'data-id': n.id, style: `top:${HDR + MOD_H / 2}px` }));
+      // signal tools take signals in on the left, like CHOPs
+      if (def.inputs) el.classList.add('has-in');
+      (def.inputs ? n.inputs : []).forEach((_, i) => {
+        el.append(
+          h('i', { class: 'port in sig', 'data-slot': i, title: def.inputNames?.[i] || 'signal in', style: `top:${HDR + 22 + i * 30}px` }),
+        );
+        if (def.inputs > 1)
+          el.append(h('span', { class: 'port-name', style: `top:${HDR + 14 + i * 30}px`, text: def.inputNames?.[i] || '' }));
+      });
     } else {
       el.append(h('div', { class: 'preview' }), h('div', { class: 'badges' }));
       def.inputs &&
@@ -310,7 +322,11 @@ export class Editor {
     for (const n of this.graph.nodes.values()) {
       n.inputs.forEach((s, i) => {
         const src = s != null && this.graph.nodes.get(s);
-        if (src) add(this.cablePath(this.outPort(src), this.inPort(n, i)), this.sel === n.id || this.sel === s ? 'hot' : '');
+        if (src)
+          add(
+            this.cablePath(this.outPort(src), this.inPort(n, i)),
+            (isMod(src) ? 'sig ' : '') + (this.sel === n.id || this.sel === s ? 'hot' : ''),
+          );
       });
       const seen = new Set();
       for (const m of n.mods) {
@@ -427,7 +443,8 @@ export class Editor {
         this.graph.disconnect(n.id, slot);
         this.drawCables();
         this.refreshAll();
-        this.drag = { type: 'link', src: this.graph.nodes.get(s), sig: false, moved: true, detached: true };
+        const sn = this.graph.nodes.get(s);
+        this.drag = { type: 'link', src: sn, sig: isMod(sn), moved: true, detached: true };
         this.updateTemp(e);
       }
       return;
@@ -446,8 +463,9 @@ export class Editor {
     if (!t) return null;
     const inP = t.closest('.port.in'),
       nodeEl = t.closest('.node');
-    if (inP && nodeEl) return { port: inP, nodeEl };
-    if (sig || !nodeEl || nodeEl.classList.contains('is-mod')) return null;
+    // a signal cable only lands on signal ports, a picture cable only on picture ports
+    if (inP && nodeEl) return inP.classList.contains('sig') === !!sig ? { port: inP, nodeEl } : null;
+    if (!nodeEl || nodeEl.classList.contains('is-mod') !== !!sig) return null;
     let best = null,
       bd = 1e9;
     for (const p of nodeEl.querySelectorAll('.port.in')) {
@@ -543,9 +561,22 @@ export class Editor {
         inP = dt?.port || t?.closest('.port.in'),
         nodeEl = dt?.nodeEl || t?.closest('.node');
       if (d.sig) {
-        if (nodeEl && !nodeEl.classList.contains('is-mod'))
+        if (inP && nodeEl && nodeEl.classList.contains('is-mod') && inP.classList.contains('sig')) {
+          // signal into a signal tool (Trigger, Lag, Math…), like wiring CHOPs
+          const dst = this.graph.nodes.get(+nodeEl.dataset.id);
+          if (this.graph.connect(d.src.id, dst.id, +inP.dataset.slot)) {
+            this.drawCables();
+            this.refreshAll();
+            this.cb.commit('Connect');
+          } else this.cb.toast?.('That would make a loop. Feed it into a signal further down the chain instead.');
+        } else if (nodeEl && !nodeEl.classList.contains('is-mod'))
           this.openParamMenu(e.clientX, e.clientY, this.graph.nodes.get(+nodeEl.dataset.id), d.src);
-        else this.cb.toast?.('Drop the signal cable on a node to choose which control it drives.');
+        else if (nodeEl) this.cb.toast?.('That signal has no input. Signal tools like Trigger, Lag and Math take a signal in.');
+        else if (d.detached) {
+          this.drawCables();
+          this.refreshAll();
+          this.cb.commit('Disconnect');
+        } else if (d.moved) this.openAddMenu(e.clientX, e.clientY, d.src);
       } else if (inP && nodeEl) {
         const dst = this.graph.nodes.get(+nodeEl.dataset.id);
         if (this.graph.connect(d.src.id, dst.id, +inP.dataset.slot)) {
@@ -565,14 +596,17 @@ export class Editor {
   arm(src) {
     this.armed = src;
     this.pane.classList.add('arming');
+    this.pane.classList.toggle('arming-sig', isMod(src));
     this.pane.querySelectorAll('.port.out').forEach(p => p.classList.toggle('armed', +p.dataset.id === src.id));
     this.cb.toast?.(
-      isMod(src) ? 'Now tap the node this signal should control.' : 'Now tap the node to connect it to. Tap empty space to cancel.',
+      isMod(src)
+        ? 'Now tap the node this signal should control, or a signal tool to feed it into.'
+        : 'Now tap the node to connect it to. Tap empty space to cancel.',
     );
   }
   disarm() {
     this.armed = null;
-    this.pane.classList.remove('arming');
+    this.pane.classList.remove('arming', 'arming-sig');
     this.pane.querySelectorAll('.port.armed').forEach(p => p.classList.remove('armed'));
   }
   finishArmed(x, y) {
@@ -587,7 +621,27 @@ export class Editor {
     }
     const dst = this.graph.nodes.get(+nodeEl.dataset.id);
     if (isMod(src)) {
-      if (!nodeEl.classList.contains('is-mod')) this.openParamMenu(x, y, dst, src);
+      if (!nodeEl.classList.contains('is-mod')) {
+        this.openParamMenu(x, y, dst, src);
+        return;
+      }
+      if (!dst.inputs.length) {
+        this.cb.toast?.('That signal has no input. Signal tools like Trigger, Lag and Math take a signal in.');
+        return;
+      }
+      const sp = t.closest('.port.in.sig'),
+        slot = sp
+          ? +sp.dataset.slot
+          : Math.max(
+              0,
+              dst.inputs.findIndex(s => s == null),
+            );
+      if (this.graph.connect(src.id, dst.id, slot)) {
+        this.drawCables();
+        this.refreshAll();
+        this.cb.commit('Connect');
+        this.cb.toast?.('Connected.', 1200);
+      } else this.cb.toast?.('That would make a loop. Feed it into a signal further down the chain instead.');
       return;
     }
     let inP = t.closest('.port.in');
@@ -642,6 +696,8 @@ export class Editor {
           return this.toWorld(this.paneRect.x + this.paneRect.w / 2, this.paneRect.y + this.paneRect.h / 2);
         })();
     const m = this.menuEl;
+    // dragged out of a signal: the signal tools are what can go next, so show them unfolded
+    if (from && isMod(from)) this.openCats.add('chop');
     m.className = 'menu add';
     m.replaceChildren();
     const q = h('input', {
@@ -653,7 +709,7 @@ export class Editor {
     const list = h('div', { class: 'menu-list' });
     const fits = d =>
       d.type !== 'output' &&
-      (opts.pick ? d.cat !== 'mod' && d.inputs > 0 : !from || (!isMod(from) ? d.cat !== 'mod' && d.inputs > 0 : false));
+      (opts.pick ? !isSigDef(d) && d.inputs > 0 : !from || (isMod(from) ? isSigDef(d) && d.inputs > 0 : !isSigDef(d) && d.inputs > 0));
     const draw = () => {
       list.replaceChildren();
       const t = q.value.trim().toLowerCase();
@@ -761,7 +817,7 @@ export class Editor {
   addNode(type, world, from) {
     const def = NODE_TYPES[type],
       n = this.graph.add(type, { x: Math.round((world.x - NODE_W / 2) / 10) * 10, y: Math.round((world.y - 20) / 10) * 10 });
-    if (from && !isMod(from) && def.inputs) {
+    if (from && def.inputs && isMod(from) === isSigDef(def)) {
       this.graph.connect(from.id, n.id, 0);
       if (def.genBlend) n.params.gmode = 1;
     }
@@ -1202,12 +1258,28 @@ export class Editor {
           },
         });
         rm.innerHTML = ICON.x;
+        // how the signal moves the slider: around where it is set, or only upwards from it (for sounds and hits)
+        const mode = h(
+          'select',
+          {
+            class: 'bind-mode',
+            'aria-label': 'How the signal moves this control',
+            onchange: () => {
+              if (mode.value === 'add') m.mode = 'add';
+              else delete m.mode;
+              this.cb.commit('Signal mode');
+            },
+          },
+          h('option', { value: 'around', text: 'swings' }),
+          h('option', { value: 'add', text: 'pushes up' }),
+        );
+        mode.value = m.mode === 'add' ? 'add' : 'around';
         wrap.append(
           h(
             'div',
             { class: 'bind' },
             h('span', { class: 'bind-name', text: s?.name || NODE_TYPES[s?.type]?.label || 'signal' }),
-            h('span', { class: 'bind-label', text: 'swing' }),
+            mode,
             amt,
             rm,
           ),

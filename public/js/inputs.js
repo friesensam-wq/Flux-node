@@ -113,6 +113,122 @@ export class Inputs {
     return a;
   }
 
+  // One frame of sound for the Audio in signal: a 512-band spectrum (0..255 per band, like a Web Audio analyser) and its
+  // loudness. kind: 'bird' (built-in bird song), 'beat' (built-in beat), 'mic', or 'foot' (the sound of a loaded video).
+  audioFrame(kind, t) {
+    this._af = this._af || {};
+    let a = this._af[kind];
+    if (!a) a = this._af[kind] = { f: new Uint8Array(512), td: new Uint8Array(1024), rms: 0, binHz: 48000 / 1024, t: -1, live: false };
+    if (a.t === t) return a;
+    a.t = t;
+    if (kind === 'mic' || kind === 'foot') {
+      const src = kind === 'mic' ? this.mic : this.footSource();
+      if (!src) {
+        a.f.fill(0);
+        a.rms = 0;
+        a.live = false;
+        return a;
+      }
+      src.an.getByteFrequencyData(a.f);
+      src.an.getByteTimeDomainData(a.td);
+      let r = 0;
+      for (let i = 0; i < a.td.length; i++) {
+        const v = (a.td[i] - 128) / 128;
+        r += v * v;
+      }
+      a.rms = Math.sqrt(r / a.td.length);
+      a.binHz = src.an.context.sampleRate / src.an.fftSize;
+      a.live = true;
+      return a;
+    }
+    // built-in demo sounds, made up from maths so they work without a microphone
+    const hz = a.binHz,
+      g = (f, c, w) => Math.exp(-(((f - c) / w) ** 2)),
+      rnd = n => {
+        const x = Math.sin(n * 91.345 + 3.21) * 43758.5453;
+        return x - Math.floor(x);
+      };
+    let env = 0,
+      fc = 4000;
+    if (kind === 'bird') {
+      // phrases of quick chirps with silences between them, and one loud call at the end of each phrase
+      const ph = t % 7.2;
+      if (ph < 4.7) {
+        const step = 0.17,
+          k = Math.floor(t / step);
+        for (const kk of [k - 1, k]) {
+          if (rnd(kk) > 0.74) continue;
+          const t0 = kk * step + rnd(kk + 0.5) * 0.06,
+            d = t - t0;
+          if (d < 0 || d > 0.09) continue;
+          const e = Math.sin((Math.PI * d) / 0.09) * (0.45 + 0.55 * rnd(kk + 0.3));
+          if (e > env) ((env = e), (fc = 2800 + rnd(kk + 0.7) * 3600 + d * 14000 * (rnd(kk + 0.9) - 0.5)));
+        }
+        if (ph > 4.42 && ph < 4.6) ((env = Math.max(env, Math.sin(((ph - 4.42) / 0.18) * Math.PI))), (fc = 3600 + (ph - 4.42) * 9000));
+      }
+      for (let i = 0; i < 512; i++) {
+        const f = i * hz;
+        a.f[i] = Math.min(255, 22 * g(f, 300, 900) + 10 * rnd(i + t * 60) + 235 * env * (g(f, fc, 650) + 0.35 * g(f, fc * 2, 900)));
+      }
+      a.rms = env * 0.3;
+    } else {
+      const bp = (t * 2) % 1,
+        kick = Math.exp(-bp * 6),
+        hat = Math.exp(-((t * 4 + 0.5) % 1) * 9) * 0.8;
+      for (let i = 0; i < 512; i++) {
+        const f = i * hz;
+        a.f[i] = Math.min(
+          255,
+          240 * kick * g(f, 70, 70) +
+            90 * g(f, 900, 1200) * (0.6 + 0.4 * Math.sin(t * 3.1)) +
+            200 * hat * g(f, 9000, 3500) +
+            8 * rnd(i + t * 50),
+        );
+      }
+      a.rms = Math.max(kick * 0.3, hat * 0.12, 0.05);
+    }
+    a.live = true;
+    return a;
+  }
+  // The sound of the first loaded video: unmute it and listen to it through an analyser (must start from a tap).
+  async startFootSound() {
+    const m = [...this.media.values()].find(x => x.kind === 'video');
+    if (!m) throw new Error('First load a video with sound into a Media node (Media → Load image or video…).');
+    if (!this.actx) this.actx = new (window.AudioContext || window.webkitAudioContext)();
+    const resumed = this.actx.resume();
+    this.footOn = true;
+    this.hookFoot(m);
+    m.el.muted = false;
+    m.el.play().catch(() => {});
+    await resumed;
+    this.onChange();
+  }
+  hookFoot(m) {
+    if (m.fa) return m.fa;
+    const ctx = this.actx,
+      src = ctx.createMediaElementSource(m.el),
+      an = ctx.createAnalyser();
+    an.fftSize = 1024;
+    an.smoothingTimeConstant = 0.45;
+    src.connect(an);
+    an.connect(ctx.destination);
+    m.fa = { src, an };
+    return m.fa;
+  }
+  footSource() {
+    if (!this.footOn || !this.actx) return null;
+    const m = [...this.media.values()].find(x => x.kind === 'video');
+    if (!m) return null;
+    if (!m.fa)
+      try {
+        this.hookFoot(m);
+        m.el.muted = false;
+      } catch {
+        return null;
+      }
+    return m.fa;
+  }
+
   loadFile(nodeId, file) {
     const old = this.media.get(nodeId);
     if (old?.objectUrl) URL.revokeObjectURL(old.objectUrl);

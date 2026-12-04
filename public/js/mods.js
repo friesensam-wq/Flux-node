@@ -81,10 +81,10 @@ export const MOD_NODES = [
   },
   {
     type: 'audio',
-    label: 'Audio',
+    label: 'Audio (all-in-one)',
     cat: 'mod',
     inputs: 0,
-    desc: 'Loudness, bass, mids, highs or beats. Works with a demo beat or your microphone.',
+    desc: 'Loudness, bass, mids, highs or beats in one node. Works with a demo beat or your microphone. For TouchDesigner-style control, chain Audio in → Audio spectrum → Trigger or Lag instead.',
     params: [
       S('src', 'Source', ['Demo beat', 'Microphone'], 0),
       S('band', 'Band', ['Level', 'Bass', 'Mids', 'Highs', 'Beat'], 1),

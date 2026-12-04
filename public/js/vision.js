@@ -7,7 +7,7 @@
 //
 // Drawing is split in two: lines, labels and readouts go on a 2D canvas; box fills (the coloured glitter silhouette,
 // flash blocks, or another picture) are done on the GPU from a small fill map and the feature map.
-import { R, S, C, B, G, hexRGB, rgba } from './kit.js';
+import { R, S, C, B, G, hexRGB, rgba, hueShift } from './kit.js';
 import { REGION_INPUTS, REGION_PARAMS, REGION_GLSL, drawMask, regionUniforms } from './regions.js';
 import { lumaGrid } from './overlay.js';
 
@@ -332,6 +332,7 @@ function labelOf(a, kind, asp) {
   }
   if (kind === 4) return `${(a.x + a.w / 2).toFixed(3)}, ${(a.y + a.h / 2).toFixed(3)}`;
   if (kind === 5) return 'ID ' + String(a.id).padStart(3, '0');
+  if (kind === 6) return (Math.hypot(a.vx * asp, a.vy) * 4).toFixed(2);
   return '';
 }
 
@@ -398,8 +399,14 @@ const VISION = {
     R('line', 'Line weight', 0.5, 4, 1.1, 0.1),
     C('color', 'Line colour', '#ffffff'),
     R('alpha', 'Line opacity', 0.1, 1, 0.85),
-    S('label', 'Labels', ['None', 'Hex ID (0x3F2A)', 'Long number (573056)', 'Name and score', 'Position', 'ID number'], 1),
+    S(
+      'label',
+      'Labels',
+      ['None', 'Hex ID (0x3F2A)', 'Long number (573056)', 'Name and score', 'Position', 'ID number', 'Speed (0.00 when still)'],
+      1,
+    ),
     C('accent', 'Text colour', '#ffffff'),
+    R('hue', 'Colour shift', 0, 1, 0),
     R('txt', 'Text size', 0.006, 0.03, 0.011, 0.001),
     S('links', 'Lines between boxes', ['None', 'Chain in order', 'Web to nearest', 'Long random lines'], 0),
     R('trail', 'Trail length', 0, 60, 0, 1),
@@ -533,9 +540,13 @@ const VISION = {
   ],
   render(c) {
     const s = c.state,
-      P = c.P,
       asp = c.aspect,
       t = c.t;
+    // "Colour shift" turns the box, text and marker colours round the colour wheel (wire a Count into it to change colour on each burst)
+    const P =
+      c.P.hue > 0.001
+        ? { ...c.P, color: hueShift(c.P.color, c.P.hue), accent: hueShift(c.P.accent, c.P.hue), c1: hueShift(c.P.c1, c.P.hue) }
+        : c.P;
     if (!s.tracks) {
       s.tracks = [];
       s.idc = 0;

@@ -2,7 +2,7 @@
 
 A node-based visual effects studio in the browser, built for the iPhone first: a friendlier TouchDesigner.
 Wire nodes together on a map, tweak them with sliders, drive any slider with signals (LFOs, audio, touch, hand tracking,
-phone tilt), and watch the result live. Everything runs on the device with WebGL 2; nothing is uploaded.
+phone tilt), chain signal tools together the way TouchDesigner chains CHOPs, and watch the result live. Everything runs on the device with WebGL 2; nothing is uploaded.
 
 ## Run it
 
@@ -43,6 +43,7 @@ The website lives in `public/`; paths below are inside it.
 | `js/nodes.js` | The core effect nodes, and the registry that collects every pack |
 | `js/packs/*.js` | Effect packs, one file per family (3D, glitch, organic, particles, touch, scans…) |
 | `js/sources.js`, `js/mods.js` | Source nodes (footage, camera, text) and signal nodes |
+| `js/chops.js` | Signal tools that wire into each other like TouchDesigner's CHOPs: Audio in, Audio spectrum, Analyze, Trigger, Lag, Math, Logic, Speed, Count, Hold, Delay. Signals are worked out every frame in wiring order (`Runner.frame` in `graph.js`) |
 | `js/mesh.js`, `js/overlay.js`, `js/bodyhud.js`, `js/regions.js` | 3D mesh, tracking overlays, body tracking, shared tracker masks |
 | `js/inputs.js`, `js/touch.js` | Camera, microphone, motion sensors, hand tracking, finger input |
 | `js/scan.js` | Reads 3D scans (PLY, GLB, OBJ, XYZ) into point clouds |

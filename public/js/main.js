@@ -6,6 +6,7 @@ import { Editor, NODE_W } from './editor.js';
 import { Inputs } from './inputs.js';
 import { LOOKS, surprise } from './looks.js';
 import { NODE_TYPES } from './nodes.js';
+import { isSigDef } from './kit.js';
 
 const $ = s => document.querySelector(s);
 const STORE = 'flux3-graph';
@@ -114,15 +115,19 @@ const editor = new Editor({
           ? inputs.mic
             ? 'Microphone is on'
             : a.label
-          : a.id === 'hand'
-            ? inputs.handOn
-              ? 'Hand tracking is on'
+          : a.id === 'footsound'
+            ? inputs.footOn
+              ? 'Using the video’s sound'
               : a.label
-            : a.id === 'load'
-              ? inputs.media.get(n.id)
-                ? 'Replace file: ' + inputs.media.get(n.id).name.slice(0, 22)
+            : a.id === 'hand'
+              ? inputs.handOn
+                ? 'Hand tracking is on'
                 : a.label
-              : a.label,
+              : a.id === 'load'
+                ? inputs.media.get(n.id)
+                  ? 'Replace file: ' + inputs.media.get(n.id).name.slice(0, 22)
+                  : a.label
+                : a.label,
   },
 });
 inputs.onChange = () => editor.renderInspector();
@@ -269,9 +274,14 @@ async function handleAction(n, id) {
       }
     } else if (id === 'mic') {
       await inputs.startMic();
-      n.params.src = 1;
+      n.params.src = NODE_TYPES[n.type].micSrc ?? 1;
       editor.renderInspector();
       toast('Microphone is on. Audio is analysed locally and never recorded.');
+    } else if (id === 'footsound') {
+      await inputs.startFootSound();
+      n.params.src = 3;
+      editor.renderInspector();
+      toast('Listening to the video’s sound. It plays out loud and is analysed here, never uploaded.');
     } else if (id === 'motion') {
       await inputs.startMotion();
       toast('Motion sensors are on. Tilt or shake your phone.');
@@ -348,7 +358,7 @@ $('#surprise').addEventListener('click', () => {
 $('#remix').addEventListener('click', () => {
   for (const n of graph.nodes.values()) {
     const def = NODE_TYPES[n.type];
-    if (def.cat === 'mod' || n.type === 'output') continue;
+    if (isSigDef(def) || n.type === 'output') continue;
     for (const p of def.params) {
       if (p.t === 'range' && Math.random() < 0.7)
         n.params[p.k] = Math.min(p.max, Math.max(p.min, n.params[p.k] + (Math.random() - 0.5) * (p.max - p.min) * 0.3));

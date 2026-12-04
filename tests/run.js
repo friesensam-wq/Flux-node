@@ -2,9 +2,10 @@
 //  1. every node type compiles and renders without errors,
 //  2. every Look loads without errors,
 //  3. on a phone-sized touch screen, nodes can be selected and dragged (also after a "lost" finger),
-//  4. loaded files are kept on the device across a reload.
+//  4. loaded files are kept on the device across a reload,
+//  5. signal tools chain like CHOPs (Audio in -> Audio spectrum -> Trigger -> Lag) and drive sliders.
 // Usage:  node tests/run.js            (needs Playwright with Chromium; no other setup)
-//         node tests/run.js nodes      (just one part: nodes, looks, touch or files)
+//         node tests/run.js nodes      (just one part: nodes, looks, signals, touch or files)
 const http = require('http'),
   fs = require('fs'),
   path = require('path');
@@ -134,6 +135,54 @@ async function page(b, url, opts = {}) {
       });
       ok(res.bad.length === 0, `${res.n} Looks checked` + (res.bad.length ? `, broken: ${res.bad.join(', ')}` : ''));
       ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
+      await p.ctx.close();
+    }
+    if (!only || only === 'signals') {
+      console.log('Signal chains (like CHOPs)');
+      const p = await page(b, url, { viewport: { width: 900, height: 600 } });
+      const res = await p.evaluate(() => {
+        const f = window.__flux,
+          g = f.graph;
+        for (const id of [...g.nodes.keys()]) g.remove(id);
+        const a = g.add('audioin', { params: { src: 1 } }),
+          sp = g.add('aspectrum', { params: { band: 0 } }),
+          tr = g.add('trigger', { params: { thr: 0.3 } }),
+          lg = g.add('lag', { params: { down: 1 } }),
+          px = g.add('plexus'),
+          o = g.add('output');
+        const wired = [g.connect(a.id, sp.id, 0), g.connect(sp.id, tr.id, 0), g.connect(tr.id, lg.id, 0), g.connect(px.id, o.id, 0)];
+        const mixed = [g.connect(a.id, px.id, 0), g.connect(px.id, tr.id, 0), g.connect(lg.id, a.id, 0)];
+        const loop = g.connect(lg.id, sp.id, 0);
+        const b0 = g.bind(px.id, 'alpha', lg.id, 0.5);
+        let hits = 0,
+          prev = 0,
+          maxLag = 0;
+        // the demo beat kicks twice a second: three seconds should give about six hits through the chain
+        for (let i = 0; i < 90; i++) {
+          f.runner.frame(1 / 30, new Set());
+          const v = f.runner.vals.get(tr.id);
+          if (v > 0.9 && prev <= 0.9) hits++;
+          prev = v;
+          maxLag = Math.max(maxLag, f.runner.vals.get(lg.id));
+        }
+        const back = g.constructor.from(JSON.parse(JSON.stringify(g.toJSON())));
+        return {
+          wired: wired.every(Boolean),
+          mixed: mixed.some(Boolean),
+          loop,
+          hits,
+          maxLag,
+          mode: b0?.mode,
+          kept: back.nodes.get(lg.id).inputs[0] === tr.id && back.nodes.get(px.id).mods[0]?.mode === 'add',
+          errors: f.runner.errors.size,
+        };
+      });
+      ok(res.wired, 'signals wire into signal tools');
+      ok(!res.mixed && !res.loop, 'pictures and signals stay apart, and loops are refused');
+      ok(res.hits >= 4 && res.hits <= 8, `Audio in → Audio spectrum → Trigger fires on the beat (${res.hits} hits in 3 s)`);
+      ok(res.maxLag > 0.5, 'Lag follows the hits');
+      ok(res.mode === 'add' && res.kept, 'sliders driven by sound push up, and wiring survives saving');
+      ok(res.errors === 0 && p.errs.length === 0, 'no errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
       await p.ctx.close();
     }
     if (!only || only === 'touch') {

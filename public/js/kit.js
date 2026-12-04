@@ -15,6 +15,32 @@ export const hexRGB = h => {
   const n = parseInt(h.slice(1), 16);
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 };
+// Turn a colour round the colour wheel by `turns` (0..1); greys and white stay as they are.
+export const hueShift = (hex, turns) => {
+  const [r, g, b] = hexRGB(hex),
+    mx = Math.max(r, g, b),
+    mn = Math.min(r, g, b),
+    d = mx - mn;
+  if (d < 1e-4 || !turns) return hex;
+  let h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  h = (((h / 6 + turns) % 1) + 1) % 1;
+  const l = (mx + mn) / 2,
+    sat = d / (1 - Math.abs(2 * l - 1)),
+    f = n => {
+      const k = (n + h * 12) % 12;
+      return l - sat * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1));
+    };
+  return (
+    '#' +
+    [f(0), f(8), f(4)]
+      .map(v =>
+        Math.round(Math.max(0, Math.min(1, v)) * 255)
+          .toString(16)
+          .padStart(2, '0'),
+      )
+      .join('')
+  );
+};
 
 export const CATS = {
   src: { label: 'Sources', color: '#3fe0c0' },
@@ -25,8 +51,13 @@ export const CATS = {
   sim: { label: 'Organic & fluid', color: '#6be08a' },
   d3: { label: '3D', color: '#c28bff' },
   mod: { label: 'Signals', color: '#ffd24a' },
+  chop: { label: 'Signal tools (CHOPs)', color: '#ffad42' },
   out: { label: 'Output', color: '#f4f6ff' },
 };
+
+// Both kinds of signal node: sources ('mod') and the tools that reshape a signal ('chop', like TouchDesigner's CHOPs).
+export const SIG_CATS = new Set(['mod', 'chop']);
+export const isSigDef = def => SIG_CATS.has(def?.cat);
 
 export const HEADER = `#version 300 es
 precision highp float; precision highp int;

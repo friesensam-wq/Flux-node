@@ -11,7 +11,10 @@ function make(nodes) {
       (n.in || []).forEach((s, i) => {
         if (s) g.connect(ids[s], ids[n.k], i);
       });
-      for (const [param, src, amt] of n.bind || []) g.bind(ids[n.k], param, ids[src], amt);
+      for (const [param, src, amt, mode] of n.bind || []) {
+        const b = g.bind(ids[n.k], param, ids[src], amt);
+        if (b && mode) mode === 'add' ? (b.mode = 'add') : delete b.mode;
+      }
     }
   };
 }
@@ -918,6 +921,60 @@ const defs = [
       { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 2 } },
       { k: 'n0', type: 'streakdissolve', col: 1, row: 0, in: ['m'] },
       { k: 'out', type: 'output', col: 2, row: 0, in: ['n0'] },
+    ],
+  },
+  // Built like a TouchDesigner network: the picture chain on top, a chain of signal tools (CHOPs) underneath driving it
+  {
+    name: 'Birdsong web',
+    note: 'A glowing plexus web that lights up while a bird sings and sinks to black in the silences, with tracking boxes that pop on every chirp. Built from separate signal tools: Audio in → Audio spectrum → Trigger and Lag → the web and the boxes. Load your own bird video and set Audio in to the video’s sound.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 0 } },
+      {
+        k: 'px',
+        type: 'plexus',
+        col: 1,
+        row: 0,
+        in: ['m'],
+        p: { ...pre('plexus', 'Glowing web'), alpha: 0.03 },
+        bind: [['alpha', 'lg', 0.22]],
+      },
+      {
+        k: 'mv',
+        type: 'vision',
+        col: 2,
+        row: 0,
+        in: ['px'],
+        p: {
+          detect: 1,
+          thr: 0.5,
+          layout: 2,
+          maxn: 1,
+          spot: 0.035,
+          style: 0,
+          label: 6,
+          color: '#ff7a2a',
+          accent: '#ff9a52',
+          txt: 0.012,
+          fill: 0,
+          mono: 0,
+          dim: 1.15,
+          grain: 0.08,
+          glow: 0.7,
+          keep: 0.5,
+        },
+        bind: [
+          ['maxn', 'tr', 0.3],
+          ['spot', 'tr', 0.25],
+          ['hue', 'ct', 1],
+        ],
+      },
+      { k: 'bl', type: 'bloom', col: 3, row: 0, in: ['mv'], p: { thr: 0.35, radius: 18, amount: 1.1 } },
+      { k: 'out', type: 'output', col: 4, row: 0, in: ['bl'] },
+      { k: 'ai', type: 'audioin', col: 0, row: 1.25, p: { src: 0 } },
+      { k: 'sp', type: 'aspectrum', col: 1, row: 1.25, in: ['ai'], p: { band: 4 } },
+      { k: 'tr', type: 'trigger', col: 2, row: 1.25, in: ['sp'], p: { thr: 0.3, decay: 0.15, sustain: 0.4, release: 0.45 } },
+      { k: 'lg', type: 'lag', col: 2, row: 2.1, in: ['sp'], p: { up: 0.04, down: 1.4 } },
+      { k: 'ct', type: 'count', col: 3, row: 2.1, in: ['lg'], p: { thr: 0.3, out: 1 } },
     ],
   },
   // Real 3D: one lit 3D shape per pixel (3D instancing)
