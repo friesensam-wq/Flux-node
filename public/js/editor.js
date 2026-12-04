@@ -72,6 +72,7 @@ const TOP_PICKS = [
   'datamosh',
   'pixelsort',
   'scan3d',
+  'inst3d',
   'mesh',
   'plexus',
   'fire',
