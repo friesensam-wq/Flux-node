@@ -977,6 +977,50 @@ const defs = [
       { k: 'ct', type: 'count', col: 3, row: 2.1, in: ['lg'], p: { thr: 0.3, out: 1 } },
     ],
   },
+  // A whole chain looped back into its own start: the classic displace + feedback liquid
+  {
+    name: 'Red liquid',
+    note: 'Slow red and cream ink that swirls and marbles by itself. The loop (Loop start to Loop end) pushes its own picture around with Displace again and again, so tiny nudges build into liquid. Try Displace amount and Noise scale, or plug your own picture into the grey-to-colour node.',
+    nodes: [
+      { k: 'n', type: 'noise', col: 0, row: 1.3, p: { kind: 1, scale: 3.2, speed: 0.1, detail: 3, contrast: 1.3, invert: true } },
+      {
+        k: 'gm',
+        type: 'gradmap',
+        col: 1,
+        row: 1.3,
+        in: ['n'],
+        p: { c1: '#0d0000', c2: '#c9100a', c3: '#ffe8cf', contrast: 1.3 },
+      },
+      { k: 'li', type: 'loopin', col: 2, row: 0, in: ['gm'], p: { ...pre('loopin', 'Liquid'), inject: 0.07 } },
+      {
+        k: 'dp',
+        type: 'displace',
+        col: 3,
+        row: 0,
+        in: ['li'],
+        p: { src: 2, amount: 0.04, scale: 2.4, speed: 0.12 },
+        bind: [['amount', 'lf', 0.03]],
+      },
+      { k: 'bl', type: 'blur', col: 4, row: 0, in: ['dp'], p: { radius: 0.5 } },
+      { k: 'cg', type: 'colorgrade', col: 5, row: 0, in: ['bl'], p: { contrast: 1, sat: 1.02 } },
+      { k: 'lo', type: 'loopout', col: 6, row: 0, in: ['cg'] },
+      { k: 'bm', type: 'bloom', col: 7, row: 0, in: ['lo'], p: { thr: 0.7, radius: 12, amount: 0.3 } },
+      { k: 'out', type: 'output', col: 8, row: 0, in: ['bm'] },
+      { k: 'lf', type: 'lfo', col: 3, row: 1.3, p: { rate: 0.05 } },
+    ],
+  },
+  {
+    name: 'Flow push',
+    note: 'Whatever moves in front of the camera drags the picture along with it. Optical flow works out which way each part is moving, and the loop (Loop start to Loop end) keeps pushing the result around so it smears like paint.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 2 } },
+      { k: 'li', type: 'loopin', col: 1, row: 0, in: ['m'], p: { inject: 0.06, blend: 0, decay: 0.995 } },
+      { k: 'dp', type: 'displace', col: 2, row: 0, in: ['li', 'of'], p: { src: 0, amount: 0.5 } },
+      { k: 'lo', type: 'loopout', col: 3, row: 0, in: ['dp'] },
+      { k: 'out', type: 'output', col: 4, row: 0, in: ['lo'] },
+      { k: 'of', type: 'opticalflow', col: 1, row: 1.3, in: ['m'], p: { gain: 4, mode: 0 } },
+    ],
+  },
   // Real 3D: one lit 3D shape per pixel (3D instancing)
   {
     name: '3D pixel wall',

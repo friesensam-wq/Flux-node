@@ -21,6 +21,9 @@ import { FX12_NODES } from './packs/glitter.js';
 import { FX13_NODES } from './packs/scan3d.js';
 import { PORTRAIT_NODES } from './packs/glitch-portraits.js';
 import { INST3D_NODES } from './packs/instance-3d.js';
+import { LOOP_NODES } from './packs/loops.js';
+import { TOUCH_NODES } from './packs/touch-ops.js';
+import { CHOP_MORE } from './packs/chops-more.js';
 export { R, S, C, B, T, G, CATS, HEADER, WRAPS, paramDecls, composeFrag };
 
 const GLSL_BLUR = hv => `
@@ -938,6 +941,7 @@ for (const d of FX2_NODES) add(d);
 for (const d of SOURCE_NODES) add(d);
 for (const d of MOD_NODES) add(d);
 for (const d of CHOP_NODES) add(d);
+for (const d of CHOP_MORE) add(d);
 for (const d of MESH_NODES) add(d);
 for (const d of VISION_NODES) add(d);
 for (const d of OVERLAY_NODES) add(d);
@@ -955,6 +959,8 @@ for (const d of FX12_NODES) add(d);
 for (const d of FX13_NODES) add(d);
 for (const d of PORTRAIT_NODES) add(d);
 for (const d of INST3D_NODES) add(d);
+for (const d of LOOP_NODES) add(d);
+for (const d of TOUCH_NODES) add(d);
 
 // Every plain generator gets an optional picture port: plug footage in and the generator can blend with it, warp it or mask it.
 for (const d of defs)
@@ -980,6 +986,12 @@ for (const d of defs)
     ['fx', 'glitch', 'detect', 'sim'].includes(d.cat) &&
     d.inputs >= 1 &&
     d.type !== 'maskmix' &&
+    d.type !== 'loopin' &&
+    d.type !== 'loopout' &&
+    d.type !== 'switchpic' &&
+    d.type !== 'layout' &&
+    d.type !== 'cachepic' &&
+    d.type !== 'nullpic' &&
     !d.depth &&
     !d.params.some(p => p.k === 'wet')
   ) {

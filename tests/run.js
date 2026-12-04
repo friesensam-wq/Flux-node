@@ -5,7 +5,7 @@
 //  4. loaded files are kept on the device across a reload,
 //  5. signal tools chain like CHOPs (Audio in -> Audio spectrum -> Trigger -> Lag) and drive sliders.
 // Usage:  node tests/run.js            (needs Playwright with Chromium; no other setup)
-//         node tests/run.js nodes      (just one part: nodes, looks, signals, touch or files)
+//         node tests/run.js nodes      (just one part: nodes, looks, signals, loops, touch or files)
 const http = require('http'),
   fs = require('fs'),
   path = require('path');
@@ -182,6 +182,45 @@ async function page(b, url, opts = {}) {
       ok(res.hits >= 4 && res.hits <= 8, `Audio in → Audio spectrum → Trigger fires on the beat (${res.hits} hits in 3 s)`);
       ok(res.maxLag > 0.5, 'Lag follows the hits');
       ok(res.mode === 'add' && res.kept, 'sliders driven by sound push up, and wiring survives saving');
+      ok(res.errors === 0 && p.errs.length === 0, 'no errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
+      await p.ctx.close();
+    }
+    if (!only || only === 'loops') {
+      console.log('Feedback loops and formulas');
+      const p = await page(b, url, { viewport: { width: 900, height: 600 } });
+      const res = await p.evaluate(() => {
+        const f = window.__flux,
+          g = f.graph;
+        for (const id of [...g.nodes.keys()]) g.remove(id);
+        g.cfg.height = 270;
+        f.LOOKS.find(l => l.name === 'Red liquid').build(g);
+        for (let i = 0; i < 150; i++) f.runner.frame(1 / 30, new Set());
+        const { W, H } = g.size();
+        const d = f.eng.snapshot(f.runner.res.get(g.output().id), W, H).data;
+        let r = 0,
+          gr = 0,
+          n = 0;
+        for (let i = 0; i < d.length; i += 4 * 97) ((r += d[i]), (gr += d[i + 1]), n++);
+        const hadLoop = f.runner.loops.size;
+        const le = [...g.nodes.values()].find(q => q.type === 'loopout');
+        g.remove(le.id);
+        for (let i = 0; i < 5; i++) f.runner.frame(1 / 30, new Set());
+        // formulas: a good one works, a broken one is harmless
+        for (const id of [...g.nodes.keys()]) g.remove(id);
+        const e = g.add('expression', { params: { f: '0.25+0.5*abs(sin(1))' } }),
+          e2 = g.add('expression', { params: { f: 'sin(((' } });
+        f.runner.frame(1 / 30, new Set());
+        return { r: r / n, g: gr / n, hadLoop, ok: f.runner.vals.get(e.id), bad: f.runner.vals.get(e2.id), errors: f.runner.errors.size };
+      });
+      ok(res.hadLoop === 1, 'Loop end hands its picture to Loop start');
+      ok(
+        res.r > res.g * 1.6 && res.r < 240,
+        `Red liquid stays red and does not blow out (red ${res.r.toFixed(0)}, green ${res.g.toFixed(0)})`,
+      );
+      ok(
+        Math.abs(res.ok - (0.25 + 0.5 * Math.sin(1))) < 0.01 && res.bad === 0,
+        'formulas evaluate, and a broken one gives 0 instead of an error',
+      );
       ok(res.errors === 0 && p.errs.length === 0, 'no errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
       await p.ctx.close();
     }

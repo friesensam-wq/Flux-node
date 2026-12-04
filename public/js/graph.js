@@ -288,6 +288,7 @@ export class Runner {
     this.res = new Map();
     this.vals = new Map();
     this.streams = new Map(); // extra data a signal hands down its wire (e.g. the sound's spectrum)
+    this.loops = new Map(); // feedback loops: loop number -> last frame's picture, written by Loop end, read by Loop start
     this.hist = new Map();
     this.sizeKey = '';
     this.frags = new Map();
@@ -309,6 +310,7 @@ export class Runner {
     this.rts.clear();
     this.states.clear();
     this.res.clear();
+    this.loops.clear();
   }
   drop(id) {
     const st = this.states.get(id);
@@ -341,6 +343,7 @@ export class Runner {
       aspect: W / H,
       state: st,
       app: this.app,
+      loops: this.loops,
       run: (name = 'main', target = tgt, extraU = {}, samplers = {}) => {
         const k = def.type + ':' + name;
         let frag = this.frags.get(k);

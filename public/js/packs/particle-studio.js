@@ -38,6 +38,7 @@ vec3 hsv(vec3 c){ vec3 p=abs(fract(c.xxx+vec3(1.,2./3.,1./3.))*6.-3.); return c.
 vec3 rgb2hsv(vec3 c){ vec4 K=vec4(0.,-1./3.,2./3.,-1.); vec4 p=mix(vec4(c.bg,K.wz),vec4(c.gb,K.xy),step(c.b,c.g)); vec4 q=mix(vec4(p.xyw,c.r),vec4(c.r,p.yzx),step(p.x,c.r)); float d=q.x-min(q.w,q.y); return vec3(abs(q.z+(q.w-q.y)/(6.*d+1e-10)),d/(q.x+1e-10),q.x); }
 vec3 rotv(vec3 p){ float cx=cos(uRot.x),sx=sin(uRot.x),cy=cos(uRot.y),sy=sin(uRot.y),cz=cos(uRot.z),sz=sin(uRot.z);
   p=vec3(p.x,p.y*cx-p.z*sx,p.y*sx+p.z*cx); p=vec3(p.x*cy+p.z*sy,p.y,-p.x*sy+p.z*cy); p=vec3(p.x*cz-p.y*sz,p.x*sz+p.y*cz,p.z); return p; }
+float curlPsi(vec2 q,float t){ return sin(q.x*1.3+t*.5)*sin(q.y*1.7-t*.4)+.5*sin((q.x+q.y)*2.1+t*.3)+.25*sin(q.x*3.3-q.y*2.9+t*.7); }
 void main(){
   int id=gl_VertexID; int nx=int(uGrid.x); vec2 ij=vec2(float(id%nx),float(id/nx));
   float h=h1(ij), h2=h1(ij+17.3), h3=h1(ij+41.7), h4=h1(ij+77.1); vSeed=h;
@@ -56,7 +57,17 @@ void main(){
   else if(uMode<5.5&&uMode>4.5){ float f=pow(.5-.5*cos(t*.9),2.); vec3 dir=normalize(vec3(h,h2,h3)-.5+1e-3); p+=dir*f*uAmt*2.2+vec3(0.,-f*f*uAmt*.6,0.); vel=dir; }
   else if(uMode<6.5&&uMode>5.5){ float f=fract(t*.25+h*uTurb); p.y-=f*uAmt*1.4; p.x+=sin(f*6.28+h*9.)*.03*uAmt; vel=vec3(0.,-1.,0.); }
   else if(uMode<7.5&&uMode>6.5){ p*=1.+sin(t*1.5+length(p)*3.)*uAmt*.12; vel=normalize(p+1e-3); }
-  else if(uMode>7.5){ float f=smoothstep(0.,1.,fract(t*.12)); float g=f<.5?f*2.:2.-f*2.; vec3 rnd=(vec3(h,h2,h3)-.5)*vec3(uAspect*2.6,2.6,1.6); p=mix(p,rnd,smoothstep(0.,1.,g)*uAmt); vel=rnd-p; }
+  else if(uMode>7.5&&uMode<8.5){ float f=smoothstep(0.,1.,fract(t*.12)); float g=f<.5?f*2.:2.-f*2.; vec3 rnd=(vec3(h,h2,h3)-.5)*vec3(uAspect*2.6,2.6,1.6); p=mix(p,rnd,smoothstep(0.,1.,g)*uAmt); vel=rnd-p; }
+  else if(uMode>8.5&&uMode<9.5){ vec2 q=p.xy*1.4*(.5+uTurb); vec2 e=vec2(.01,0.); float a0=curlPsi(q,t);
+    vec2 cu=vec2(curlPsi(q+e.yx,t)-a0,-(curlPsi(q+e.xy,t)-a0))/.01; p.xy+=cu*uAmt*.12; vel=vec3(cu,0.); }
+  else if(uMode>9.5&&uMode<10.5){ float r=length(p.xy); float a=uAmt*3.*exp(-r*1.8)*(.6+.4*sin(t*.7)); float c=cos(a),s=sin(a); p.xy=mat2(c,-s,s,c)*p.xy; vel=vec3(-p.y,p.x,0.); }
+  else if(uMode>10.5&&uMode<11.5){ float r=length(p.xy); float w=pow(.5+.5*sin(t*1.4-r*4.),3.); p.xy*=1.+uAmt*.45*w; vel=vec3(normalize(p.xy+1e-3),0.); }
+  else if(uMode>11.5&&uMode<12.5){ float g=sin(t*.6+p.y*1.5+h*2.)*.5+.5; p.x+=uAmt*.5*g*(.4+h2); p.y+=sin(t*1.3+p.x*3.+h*9.)*.03*uAmt; vel=vec3(1.,0.,0.); }
+  else if(uMode>12.5&&uMode<13.5){ float f=fract(t*.2+h); p.y+=f*uAmt*1.5-.2; p.x+=sin(f*6.28*(.5+uTurb)+h*9.)*.06*uAmt*f; vel=vec3(0.,1.,0.); }
+  else if(uMode>13.5&&uMode<14.5){ vec3 q=p*5.*(.5+uTurb); vel=vec3(sin(q.y*2.+t*3.+h*6.),sin(q.z*2.+t*2.7+h2*6.),sin(q.x*2.+t*3.3+h3*6.)); p+=vel*uAmt*.05; }
+  else if(uMode>14.5&&uMode<15.5){ float a=uAmt*t*.8; float c=cos(a),s=sin(a); p.xz=mat2(c,-s,s,c)*p.xz; vel=vec3(-p.z,0.,p.x); }
+  else if(uMode>15.5){ float k=floor(h*4.); vec2 A=vec2(sin(t*.7+k*1.57)*uAspect*.5,cos(t*.9+k*2.1)*.5); vec2 T=A+vec2(cos(h2*6.28),sin(h2*6.28))*h3*.3;
+    p.xy=mix(p.xy,T,clamp(uAmt*.6,0.,1.)*(.5+.5*sin(t*.4+h*6.))); vel=vec3(T-p.xy,0.); }
   vec3 r=rotv(p)*uZoom; float d=uCam-r.z; float k=uCam/max(d,.15);
   vec2 ndc=vec2(r.x/uAspect*k,r.y*k);
   // finger push
@@ -177,7 +188,25 @@ FX11_NODES.push({
     S(
       'motion',
       'Movement',
-      ['Still', 'Float', 'Flow field', 'Wave', 'Swirl', 'Explode and reform', 'Rain down', 'Breathe', 'Scatter and gather'],
+      [
+        'Still',
+        'Float',
+        'Flow field',
+        'Wave',
+        'Swirl',
+        'Explode and reform',
+        'Rain down',
+        'Breathe',
+        'Scatter and gather',
+        'Curl noise (smoke)',
+        'Vortex',
+        'Shockwave rings',
+        'Wind gusts',
+        'Buoyancy (rise)',
+        'Turbulence',
+        'Axial spin',
+        'Swarm (flock)',
+      ],
       1,
     ),
     R('amt', 'Amount', 0, 2, 0.6),
