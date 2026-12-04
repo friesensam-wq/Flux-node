@@ -19,6 +19,7 @@ import { FX11_NODES } from './packs/particle-studio.js';
 import { FX12_NODES } from './packs/glitter.js';
 import { FX13_NODES } from './packs/scan3d.js';
 import { PORTRAIT_NODES } from './packs/glitch-portraits.js';
+import { INST3D_NODES } from './packs/instance-3d.js';
 export { R, S, C, B, T, G, CATS, HEADER, WRAPS, paramDecls, composeFrag };
 
 const GLSL_BLUR = hv => `
@@ -951,6 +952,7 @@ for (const d of FX11_NODES) add(d);
 for (const d of FX12_NODES) add(d);
 for (const d of FX13_NODES) add(d);
 for (const d of PORTRAIT_NODES) add(d);
+for (const d of INST3D_NODES) add(d);
 
 // Every plain generator gets an optional picture port: plug footage in and the generator can blend with it, warp it or mask it.
 for (const d of defs)

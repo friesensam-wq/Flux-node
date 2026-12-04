@@ -36,6 +36,7 @@ The website lives in `public/`; paths below are inside it.
 | `index.html` | The page and all of its CSS (kept inline so the claude.ai preview can show it) |
 | `js/main.js` | App start-up: wires the editor, renderer, inputs, toolbar, phone modes and saving together |
 | `js/engine.js` | Thin WebGL 2 layer: render targets, shader programs, full-screen passes |
+| `js/r3d.js` | Flux's own 3D renderer: camera and light maths, instanced shapes, lit materials with real shadows, and the finishing chain (contact shadows, depth blur, glow, filmic tone mapping, edge smoothing). Used by the 3D instancing node in `js/packs/instance-3d.js` |
 | `js/graph.js` | The graph model (nodes, cables, signal bindings), undo history, and the per-frame runner |
 | `js/editor.js` | The node map: touch and mouse interaction, menus, the settings panel |
 | `js/kit.js` | Helpers for describing nodes (`R` slider, `S` menu, `C` colour, `B` switch, `T` text, `G` group), categories, the shared GLSL prelude, colour helpers |

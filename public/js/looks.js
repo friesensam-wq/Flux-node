@@ -16,6 +16,7 @@ function make(nodes) {
   };
 }
 const chain = nodes => nodes.map(n => NODE_TYPES[n.type].label);
+const pre = (type, name) => ({ ...NODE_TYPES[type].presets.find(q => q.n === name).p });
 
 const defs = [
   {
@@ -917,6 +918,70 @@ const defs = [
       { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 2 } },
       { k: 'n0', type: 'streakdissolve', col: 1, row: 0, in: ['m'] },
       { k: 'out', type: 'output', col: 2, row: 0, in: ['n0'] },
+    ],
+  },
+  // Real 3D: one lit 3D shape per pixel (3D instancing)
+  {
+    name: '3D pixel wall',
+    note: 'The picture rebuilt as a wall of real 3D cubes. Bright parts grow towards you, with shadows on the floor. Drag on the output to turn it.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 2 } },
+      { k: 'n0', type: 'inst3d', col: 1, row: 0, in: ['m'], p: { motion: 1.2 } },
+      { k: 'out', type: 'output', col: 2, row: 0, in: ['n0'] },
+    ],
+  },
+  {
+    name: 'Neon city',
+    note: 'Every pixel becomes a glowing tower on a grid floor, taller where the picture is brighter.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 0 } },
+      { k: 'n0', type: 'inst3d', col: 1, row: 0, in: ['m'], p: pre('inst3d', 'Neon city') },
+      { k: 'out', type: 'output', col: 2, row: 0, in: ['n0'] },
+    ],
+  },
+  {
+    name: 'Chrome bubbles',
+    note: 'Mirror-chrome spheres where the picture is bright, bigger where it is brighter, in a lit studio.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 2 } },
+      { k: 'n0', type: 'inst3d', col: 1, row: 0, in: ['m'], p: pre('inst3d', 'Chrome bubbles') },
+      { k: 'out', type: 'output', col: 2, row: 0, in: ['n0'] },
+    ],
+  },
+  {
+    name: 'Tunnel ride',
+    note: 'Fly down an endless tunnel built from the picture, with fog and glow.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 1 } },
+      { k: 'n0', type: 'inst3d', col: 1, row: 0, in: ['m'], p: pre('inst3d', 'Tunnel ride') },
+      { k: 'out', type: 'output', col: 2, row: 0, in: ['n0'] },
+    ],
+  },
+  {
+    name: 'Planet of you',
+    note: 'The picture wrapped round a spinning planet of blocks that stick out where it is bright.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 2 } },
+      { k: 'n0', type: 'inst3d', col: 1, row: 0, in: ['m'], p: pre('inst3d', 'Planet of you') },
+      { k: 'out', type: 'output', col: 2, row: 0, in: ['n0'] },
+    ],
+  },
+  {
+    name: 'Clay toy',
+    note: 'Soft rounded blocks in a bright studio with real soft shadows, like a toy photographed on a table.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 3 } },
+      { k: 'n0', type: 'inst3d', col: 1, row: 0, in: ['m'], p: pre('inst3d', 'Clay toy') },
+      { k: 'out', type: 'output', col: 2, row: 0, in: ['n0'] },
+    ],
+  },
+  {
+    name: 'Scan in blocks',
+    note: 'A 3D scan rebuilt from little lit blocks. Load your own Polycam scan from the node (GLB or PLY).',
+    nodes: [
+      { k: 'n0', type: 'inst3d', col: 0, row: 0, p: pre('inst3d', 'Scan in blocks') },
+      { k: 'b', type: 'bloom', col: 1, row: 0, in: ['n0'], p: { amount: 0.6 } },
+      { k: 'out', type: 'output', col: 2, row: 0, in: ['b'] },
     ],
   },
 ];
