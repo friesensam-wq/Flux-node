@@ -62,7 +62,7 @@ FX13_NODES.push({
   inputNames: ['picture for colour (optional)'],
   desc: 'Load a 3D scan from Polycam (export as GLB or PLY) and see it as a cloud of glowing particles. Orbit around it or take an automatic tour that flies through it. Drag with a finger to look around, pinch to zoom. Starts with a demo street so you can try it right away.',
   actions: [
-    { id: 'loadscan', label: 'Load a 3D scan (.glb or .ply)…' },
+    { id: 'loadscan', label: 'Load a 3D scan (.glb, .ply or .zip)…' },
     { id: 'demoscan', label: 'Go back to the demo street' },
   ],
   params: [
