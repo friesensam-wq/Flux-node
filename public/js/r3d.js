@@ -1,4 +1,4 @@
-// A small real 3D renderer that lives inside Flux's own WebGL2 engine, so its pictures chain straight into every other node.
+// A small real 3D renderer that lives inside Spectra's own WebGL2 engine, so its pictures chain straight into every other node.
 // It gives a node: camera and light matrices, procedural shapes drawn with instancing (no vertex buffers, everything comes from
 // gl_VertexID / gl_InstanceID), a lit material model with a real shadow map, and a finishing chain: contact shadows (AO),
 // depth blur, glow from bright parts, filmic tone mapping and edge smoothing.

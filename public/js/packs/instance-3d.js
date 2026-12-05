@@ -1,6 +1,6 @@
 // 3D instancing: TouchDesigner-style "one real 3D object per pixel". Every cell of the picture becomes a lit 3D shape
 // (cube, sphere, bar, diamond...) laid out as a wall, a city floor, a planet, a tunnel, a floating cloud or a loaded 3D scan.
-// Drawn by Flux's own 3D renderer (r3d.js): key light with real shadows, fill, rim and sky light, materials, contact shadows,
+// Drawn by Spectra's own 3D renderer (r3d.js): key light with real shadows, fill, rim and sky light, materials, contact shadows,
 // fog, depth blur and glow.
 import { R, S, C, B, G, hexRGB as hx } from '../kit.js';
 import { SCANS, demoScan } from '../scan.js';

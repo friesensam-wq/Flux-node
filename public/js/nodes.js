@@ -24,6 +24,9 @@ import { INST3D_NODES } from './packs/instance-3d.js';
 import { LOOP_NODES } from './packs/loops.js';
 import { TOUCH_NODES } from './packs/touch-ops.js';
 import { CHOP_MORE } from './packs/chops-more.js';
+import { SHADER_NODES } from './packs/shader-code.js';
+import { MIDI_NODES } from './packs/midi-in.js';
+import { BLOCK_NODES } from './packs/blocks.js';
 export { R, S, C, B, T, G, CATS, HEADER, WRAPS, paramDecls, composeFrag };
 
 const GLSL_BLUR = hv => `
@@ -966,6 +969,9 @@ for (const d of PORTRAIT_NODES) add(d);
 for (const d of INST3D_NODES) add(d);
 for (const d of LOOP_NODES) add(d);
 for (const d of TOUCH_NODES) add(d);
+for (const d of SHADER_NODES) add(d);
+for (const d of MIDI_NODES) add(d);
+for (const d of BLOCK_NODES) add(d);
 
 // Every plain generator gets an optional picture port: plug footage in and the generator can blend with it, warp it or mask it.
 for (const d of defs)

@@ -1,15 +1,20 @@
 import { SCANS, parseScan } from './scan.js';
 import { putFile, getFile, delFile, allKeys, newKey } from './store.js';
 import { Engine } from './engine.js';
-import { Graph, Runner, History, ASPECTS } from './graph.js';
+import { Graph, Runner, History, ASPECTS, innerOf } from './graph.js';
 import { Editor, NODE_W } from './editor.js';
 import { Inputs } from './inputs.js';
 import { LOOKS, surprise } from './looks.js';
 import { NODE_TYPES } from './nodes.js';
 import { isSigDef } from './kit.js';
+import { packChain, unpackBlock, saveToLibrary } from './packs/blocks.js';
+import { midi, describe as describeMidi } from './midi.js';
+import { encodeGraph, decodeGraph, hasShare, linkFor } from './share.js';
+import { pickVideoType, extFor, canShareFile } from './delivery.js';
 
 const $ = s => document.querySelector(s);
 const STORE = 'flux3-graph';
+const PREV_STORE = 'flux3-graph-prev'; // the project that was there before a shared one was kept
 const toastEl = $('#toast');
 let toastT;
 function toast(msg, ms = 4200) {
@@ -24,13 +29,19 @@ try {
   eng = new Engine($('#gl'));
 } catch (e) {
   $('#fatal').hidden = false;
-  $('#fatal p').textContent = e.message + ' Flux needs WebGL 2, which current Chrome, Edge, Firefox and Safari provide.';
+  $('#fatal p').textContent = e.message + ' Spectra needs WebGL 2, which current Chrome, Edge, Firefox and Safari provide.';
   throw e;
 }
 
 const inputs = new Inputs(toast);
-const app = { inputs };
+// focus: the Blocks being edited, outermost first (empty on the main graph). Block nodes read it to render
+// the nodes on screen inside them.
+const focus = [];
+const app = { inputs, focusPath: focus, focusVis: null };
 let graph = new Graph();
+// opened from a share link: the shared graph is shown, and the person's own project stays untouched until they keep it
+const startShared = hasShare(location.hash);
+let sharedView = null;
 try {
   const raw = localStorage.getItem(STORE);
   if (raw) graph = Graph.from(JSON.parse(raw));
@@ -49,6 +60,7 @@ history.reset(graph.toJSON());
 
 let saveT;
 function persist() {
+  if (sharedView) return;
   clearTimeout(saveT);
   saveT = setTimeout(() => {
     try {
@@ -68,19 +80,22 @@ function commit() {
   persist();
   updateViewerBar();
 }
-function replaceGraph(next) {
+// keepFocus: after undo or redo, stay inside the Block being edited if it is still there
+function replaceGraph(next, keepFocus = false) {
   graph.nodes = next.nodes;
   graph.nextId = next.nextId;
   graph.viewId = next.viewId;
   graph.cfg = next.cfg;
   ensureOutput();
   syncConfigUI();
+  if (!keepFocus) focus.length = 0;
+  refocus();
   editor.sync();
   updateViewerBar();
 }
 function restore(json) {
   if (!json) return;
-  replaceGraph(Graph.from(json));
+  replaceGraph(Graph.from(json), true);
   persist();
   updateHistoryButtons();
 }
@@ -106,6 +121,16 @@ const editor = new Editor({
     },
     live: () => persist(),
     action: handleAction,
+    pack: n => {
+      const r = packChain(editor.graph, n.id);
+      if (!r.node) return toast(r.msg);
+      editor.sync();
+      editor.select(r.node.id);
+      commit();
+      toast(
+        `Packed ${r.count} node${r.count === 1 ? '' : 's'} into a Block. Open it to change what’s inside; its main settings are already on the Block.`,
+      );
+    },
     actionLabel: (n, a) =>
       a.id === 'camera'
         ? inputs.cameraOn
@@ -123,14 +148,95 @@ const editor = new Editor({
               ? inputs.handOn
                 ? 'Hand tracking is on'
                 : a.label
-              : a.id === 'load'
-                ? inputs.media.get(n.id)
-                  ? 'Replace file: ' + inputs.media.get(n.id).name.slice(0, 22)
+              : a.id === 'midi'
+                ? midi.on
+                  ? midi.devices.length
+                    ? 'MIDI: ' + midi.devices.join(', ').slice(0, 30)
+                    : 'MIDI on, no controller yet'
                   : a.label
-                : a.label,
+                : a.id === 'midilearn'
+                  ? midi.learn
+                    ? 'Listening… move a control'
+                    : a.label
+                  : a.id === 'load'
+                    ? inputs.media.get(n.id)
+                      ? 'Replace file: ' + inputs.media.get(n.id).name.slice(0, 22)
+                      : a.label
+                    : a.label,
   },
 });
 inputs.onChange = () => editor.renderInspector();
+midi.onChange = () => {
+  if (editor.graph.nodes.get(editor.sel)?.type === 'midi') editor.renderInspector();
+};
+
+// ---------- inside Blocks ----------
+// Opening a Block shows its own graph in the node map; a path bar on top leads back out.
+function showScope(fit = true) {
+  const host = focus[focus.length - 1] || null;
+  editor.graph = host ? innerOf(host) : graph;
+  editor.blockHost = host;
+  editor.sel = null;
+  editor.disarm();
+  editor.closeMenu();
+  editor.sync();
+  if (fit) editor.fit();
+  renderCrumbs();
+}
+function enterBlock(n) {
+  focus.push(n);
+  showScope();
+  toast('You’re inside the Block. Press ⊞ beside a setting to show it on the Block. Done takes you back.', 3600);
+}
+function exitTo(depth) {
+  focus.length = Math.max(0, depth);
+  showScope();
+}
+// after undo/redo the graph is rebuilt: find the same Blocks again by id, or step out
+function refocus() {
+  let g = graph;
+  const next = [];
+  for (const n of focus) {
+    const m = g.nodes.get(n.id);
+    if (!m || m.type !== 'block') break;
+    next.push(m);
+    g = innerOf(m);
+  }
+  focus.splice(0, focus.length, ...next);
+  editor.graph = g;
+  editor.blockHost = focus[focus.length - 1] || null;
+  renderCrumbs();
+}
+function renderCrumbs() {
+  const c = $('#crumbs');
+  document.body.classList.toggle('in-block', focus.length > 0);
+  c.hidden = !focus.length;
+  c.replaceChildren();
+  if (!focus.length) return;
+  const crumb = (label, depth, current) => {
+    const b = document.createElement('button');
+    b.className = 'crumb';
+    b.textContent = label;
+    if (current) b.setAttribute('aria-current', 'location');
+    else b.addEventListener('click', () => exitTo(depth));
+    return b;
+  };
+  c.append(crumb('Main graph', 0, false));
+  focus.forEach((n, i) => {
+    const sep = document.createElement('span');
+    sep.className = 'crumb-sep';
+    sep.textContent = '›';
+    sep.setAttribute('aria-hidden', 'true');
+    c.append(sep, crumb(n.name || 'Block', i + 1, i === focus.length - 1));
+  });
+  const done = document.createElement('button');
+  done.className = 'btn primary crumb-done';
+  done.textContent = 'Done';
+  done.addEventListener('click', () => exitTo(focus.length - 1));
+  c.append(done);
+}
+// the runner of what's on screen: the innermost open Block's, or the main one
+const scopeRunner = () => (focus.length ? focus[focus.length - 1]._runner || null : runner);
 
 // ---------- files kept on this device ----------
 // graph.cfg.files maps a node id to a file saved in the browser's storage, so footage and scans survive a reload.
@@ -181,6 +287,13 @@ async function restoreFiles() {
   if (count) {
     editor.renderInspector();
     toast(count === 1 ? 'Your saved file is back.' : `Your ${count} saved files are back.`, 1800);
+  }
+  // files the kept-aside previous project uses stay too
+  try {
+    const prev = JSON.parse(localStorage.getItem(PREV_STORE) || 'null');
+    for (const k of Object.values(prev?.cfg?.files || {})) used.add(k);
+  } catch {
+    /* unreadable: nothing extra to keep */
   }
   try {
     for (const k of await allKeys()) if (!used.has(k)) await delFile(k);
@@ -289,13 +402,45 @@ async function handleAction(n, id) {
       toast('Loading the hand model…');
       await inputs.startHand();
       toast('Hand tracking is on. Show your hand to the camera.');
+    } else if (id === 'midi') {
+      const d = await midi.start();
+      editor.renderInspector();
+      toast(
+        d.length
+          ? `MIDI is on: ${d.join(', ')}. Press Learn, then move a control.`
+          : 'MIDI is on, but no controller is plugged in. Plug one in and it’s picked up straight away.',
+      );
+    } else if (id === 'midilearn') {
+      await midi.start();
+      midi.learn = m => {
+        n.params.kind = m.kind;
+        if (m.kind !== 2) n.params.num = m.num;
+        n.params.chan = m.ch + 1;
+        if (editor.sel === n.id) editor.renderInspector();
+        commit();
+        toast(`Learned: ${describeMidi(m)}.`, 2600);
+      };
+      editor.renderInspector();
+      toast('Move a knob, fader, pad or key on your controller…', 8000);
+    } else if (id === 'blockopen') enterBlock(n);
+    else if (id === 'blocksave') {
+      saveToLibrary(n);
+      toast(`Saved “${n.name || 'Block'}” to My blocks. Add it from the Add node menu in any project.`);
+    } else if (id === 'blockunpack') {
+      const r = unpackBlock(editor.graph, n.id);
+      if (!r || r.msg) return toast(r?.msg || 'That Block could not be unpacked.');
+      editor.sel = null;
+      editor.sync();
+      commit();
+      toast(`Unpacked ${r.count} node${r.count === 1 ? '' : 's'}. Undo packs them again.`);
     }
   } catch (e) {
     if (window.self !== window.top && /camera|microphone|NotAllowed|Permission|getUserMedia|NotFound|Security/i.test(e.name + e.message)) {
       toast('The camera and microphone are blocked inside this preview. Open the full hosted site to use them.');
       return;
     }
-    const denied = /denied|NotAllowed|Permission/i.test(e.name + e.message);
+    if (e.name === 'NotSupported') return toast(e.message, 7000);
+    const denied = /denied|NotAllowed|Permission|SecurityError/i.test(e.name + e.message);
     toast(
       denied
         ? 'Access was blocked. Allow the camera or microphone in your browser’s site settings, then try again.'
@@ -356,7 +501,7 @@ $('#surprise').addEventListener('click', () => {
   toast('A fresh random chain. Press again for another, or tweak anything.');
 });
 $('#remix').addEventListener('click', () => {
-  for (const n of graph.nodes.values()) {
+  for (const n of editor.graph.nodes.values()) {
     const def = NODE_TYPES[n.type];
     if (isSigDef(def) || n.type === 'output') continue;
     for (const p of def.params) {
@@ -423,6 +568,36 @@ function download(blob, name) {
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
 const stamp = () => new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19);
+// A finished recording or picture. On a phone the share sheet saves it to Photos (or sends it anywhere);
+// it needs a tap of its own, so a small "ready" sheet offers it. Computers simply download the file.
+const readyDlg = $('#ready');
+function deliver(blob, name, kind) {
+  const file = new File([blob], name, { type: blob.type });
+  const mb = blob.size / 1048576;
+  if (matchMedia('(pointer:coarse)').matches && canShareFile(file)) {
+    $('#ready-title').textContent = kind === 'video' ? 'Your video is ready' : 'Your picture is ready';
+    $('#ready-sub').textContent =
+      `${name} · ${mb < 1 ? Math.max(1, Math.round(mb * 1024)) + ' KB' : mb.toFixed(1) + ' MB'}. ` +
+      (kind === 'video' ? 'Choose Save Video to put it in Photos.' : 'Choose Save Image to put it in Photos.');
+    $('#ready-share').onclick = async () => {
+      try {
+        await navigator.share({ files: [file] });
+        readyDlg.close();
+      } catch (e) {
+        if (e.name !== 'AbortError') toast('Sharing didn’t work here. Use Download instead.');
+      }
+    };
+    $('#ready-dl').onclick = () => {
+      download(blob, name);
+      readyDlg.close();
+    };
+    readyDlg.showModal();
+    return;
+  }
+  download(blob, name);
+  toast(kind === 'video' ? `Recording saved as ${extFor(blob.type).toUpperCase()}.` : 'Saved the current frame as a PNG.');
+}
+$('#ready-close').addEventListener('click', () => readyDlg.close());
 $('#project').addEventListener('click', e => {
   const r = e.currentTarget.getBoundingClientRect(),
     m = $('#menu');
@@ -440,8 +615,9 @@ $('#project').addEventListener('click', e => {
     });
     m.append(b);
   };
+  item('Share link', 'A link that opens this effect live for anyone', openShareDialog);
   item('Export graph', 'Save this setup as a .json file', () =>
-    download(new Blob([JSON.stringify(graph.toJSON(), null, 1)], { type: 'application/json' }), `flux-graph-${stamp()}.json`),
+    download(new Blob([JSON.stringify(graph.toJSON(), null, 1)], { type: 'application/json' }), `spectra-graph-${stamp()}.json`),
   );
   item('Import graph', 'Load a .json file you exported', () => $('#graph-pick').click());
   item('Clear graph', 'Start from an empty canvas', () => {
@@ -453,6 +629,22 @@ $('#project').addEventListener('click', e => {
     editor.fit();
     commit();
   });
+  if (store.get(PREV_STORE))
+    item('Bring back previous project', 'The one you had before keeping a shared effect', () => {
+      const prev = store.get(PREV_STORE);
+      try {
+        const g = Graph.from(JSON.parse(prev));
+        store.set(PREV_STORE, JSON.stringify(graph.toJSON()));
+        runner.freeAll();
+        replaceGraph(g);
+        editor.fit();
+        commit();
+        restoreFiles();
+        toast('Your previous project is back. The one you just had is kept here too, so you can swap again.');
+      } catch {
+        toast('The previous project could not be read.');
+      }
+    });
   item('Quick guide', 'How the graph works', () => helpDlg.showModal());
   m.style.right = 'auto';
   editor.placeMenu(r.left - 140, r.bottom + 6);
@@ -470,9 +662,124 @@ $('#graph-pick').addEventListener('change', async e => {
     commit();
     toast('Graph imported.');
   } catch {
-    toast('That file isn’t a Flux graph. Export one from the Project menu first.');
+    toast('That file isn’t a Spectra graph. Export one from the Project menu first.');
   }
 });
+
+// ---------- share links ----------
+const shareDlg = $('#share');
+async function openShareDialog() {
+  let frag;
+  try {
+    frag = await encodeGraph(graph.toJSON());
+  } catch {
+    toast('This browser couldn’t make a link. Use Project → Export graph instead.');
+    return;
+  }
+  const url = linkFor(frag);
+  $('#share-url').value = url;
+  const local = [...graph.nodes.values()].some(n => ['media', 'scan3d'].includes(n.type) && graph.cfg.files?.[n.id]);
+  const notes = [];
+  if (local)
+    notes.push('Your own footage and 3D scans stay on this device. People who open the link see the demo picture until they load theirs.');
+  if ([...graph.nodes.values()].some(n => n.type === 'camera')) notes.push('It uses the camera: they’ll be asked before theirs turns on.');
+  if (url.length > 30000)
+    notes.push(
+      `It’s a long link (${Math.round(url.length / 1000)}k characters): some chat apps cut long links, so email or notes work best.`,
+    );
+  $('#share-note').textContent = notes.join(' ');
+  $('#share-native').hidden = !navigator.share;
+  shareDlg.showModal();
+  if (!matchMedia('(pointer:coarse)').matches) $('#share-url').select();
+}
+$('#share-btn').addEventListener('click', openShareDialog);
+$('#share-close').addEventListener('click', () => shareDlg.close());
+shareDlg.addEventListener('click', e => {
+  if (e.target === shareDlg) shareDlg.close();
+});
+$('#share-copy').addEventListener('click', async () => {
+  const u = $('#share-url');
+  try {
+    await navigator.clipboard.writeText(u.value);
+  } catch {
+    u.select();
+    document.execCommand?.('copy');
+  }
+  $('#share-copy').textContent = 'Copied';
+  setTimeout(() => ($('#share-copy').textContent = 'Copy link'), 1600);
+});
+$('#share-native').addEventListener('click', async () => {
+  try {
+    await navigator.share({ title: 'A Spectra effect', text: 'Open this to see it live, then make it yours:', url: $('#share-url').value });
+  } catch {
+    /* closed the share sheet */
+  }
+});
+$('#share-test').addEventListener('click', () => window.open($('#share-url').value, '_blank', 'noopener'));
+
+// Opening a link: show the shared graph, keep the person's own project safe until they decide.
+const sharedBar = $('#shared-bar');
+function clearHash() {
+  window.history.replaceState(null, '', location.pathname + location.search); // (`history` here is the undo stack)
+}
+async function openShared() {
+  if (!hasShare(location.hash)) return;
+  let json;
+  try {
+    json = await decodeGraph(location.hash);
+  } catch (e) {
+    toast(e.message, 7000);
+    clearHash();
+    return;
+  }
+  const g = Graph.from(json);
+  if (g.nodes.size < 2) {
+    toast('That link holds an empty graph.');
+    clearHash();
+    return;
+  }
+  if (!sharedView) sharedView = { prev: graph.toJSON() };
+  runner.freeAll();
+  replaceGraph(g);
+  history.reset(graph.toJSON());
+  updateHistoryButtons();
+  editor.fit();
+  document.body.classList.add('shared');
+  sharedBar.hidden = false;
+  $('#shared-cam').hidden = ![...graph.nodes.values()].some(n => n.type === 'camera');
+  if (narrow()) setMode('output');
+}
+$('#shared-keep').addEventListener('click', () => {
+  if (!sharedView) return;
+  // the old project is kept aside (Project → Bring back previous project)
+  if (sharedView.prev.nodes?.length > 1) store.set(PREV_STORE, JSON.stringify(sharedView.prev));
+  sharedView = null;
+  sharedBar.hidden = true;
+  document.body.classList.remove('shared');
+  clearHash();
+  persist();
+  toast('It’s yours now: change anything. Your previous project is under Project → Bring back previous project.', 5200);
+});
+$('#shared-close').addEventListener('click', () => {
+  if (!sharedView) return;
+  const prev = sharedView.prev;
+  sharedView = null;
+  sharedBar.hidden = true;
+  document.body.classList.remove('shared');
+  clearHash();
+  runner.freeAll();
+  replaceGraph(Graph.from(prev));
+  history.reset(graph.toJSON());
+  updateHistoryButtons();
+  editor.fit();
+  restoreFiles();
+});
+$('#shared-cam').addEventListener('click', () => {
+  const cam = [...graph.nodes.values()].find(n => n.type === 'camera');
+  if (cam && !inputs.cameraOn) handleAction(cam, 'camera');
+  $('#shared-cam').hidden = true;
+});
+addEventListener('hashchange', openShared);
 
 // ---------- viewer ----------
 const hole = $('#hole'),
@@ -515,10 +822,7 @@ $('#save').addEventListener('click', () => {
   cv.width = img.width;
   cv.height = img.height;
   cv.getContext('2d').putImageData(img, 0, 0);
-  cv.toBlob(b => {
-    download(b, `flux-${stamp()}.png`);
-    toast('Saved the current frame as a PNG.');
-  }, 'image/png');
+  cv.toBlob(b => deliver(b, `spectra-${stamp()}.png`, 'picture'), 'image/png');
 });
 // pointer signal
 const ptr = inputs.pointer;
@@ -576,14 +880,12 @@ const tch = inputs.touch;
 let rec = null;
 $('#record').addEventListener('click', () => {
   if (rec) {
-    rec.stop();
+    if (rec.mr.state === 'recording') rec.mr.stop();
     return;
   }
-  const type = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4'].find(t =>
-    window.MediaRecorder?.isTypeSupported?.(t),
-  );
-  if (!type) {
-    toast('This browser can’t record video. Use Save frame, or try Chrome or Edge.');
+  const type = pickVideoType();
+  if (!type || !HTMLCanvasElement.prototype.captureStream) {
+    toast('This browser can’t record video. Use Save frame, or try Safari, Chrome or Edge.');
     return;
   }
   const rt0 = runner.res.get(graph.viewId != null ? graph.viewId : graph.output()?.id);
@@ -604,9 +906,10 @@ $('#record').addEventListener('click', () => {
     clearInterval(rec.timer);
     $('#record').classList.remove('on');
     $('#record span').textContent = 'Record';
-    download(new Blob(chunks, { type }), `flux-${stamp()}.${type.includes('mp4') ? 'mp4' : 'webm'}`);
-    toast('Recording saved.');
     rec = null;
+    const kind = (mr.mimeType || type).split(';')[0];
+    if (!chunks.length) return toast('Nothing was recorded. Record for at least a second.');
+    deliver(new Blob(chunks, { type: kind }), `spectra-${stamp()}.${extFor(kind)}`, 'video');
   };
   rec = {
     mr,
@@ -619,7 +922,7 @@ $('#record').addEventListener('click', () => {
       $('#record span').textContent = 'Stop ' + Math.floor((performance.now() - rec.t0) / 1000) + 's';
     }, 500),
   };
-  mr.start();
+  mr.start(1000); // hand data over every second, so a long take never sits in one huge buffer
   $('#record').classList.add('on');
 });
 
@@ -714,7 +1017,7 @@ const buildMode = {
     });
   },
   slideTo(id) {
-    const n = graph.nodes.get(id);
+    const n = editor.graph.nodes.get(id); // the graph on screen (a Block's inside, when one is open)
     if (!n || !this.on()) return;
     editor.measure();
     const P = editor.paneRect,
@@ -853,7 +1156,8 @@ document.addEventListener('keydown', e => {
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName);
   if (e.key === 'Escape') {
     if (fs) setFs(false);
-    editor.closeMenu();
+    else if (!$('#menu').hidden) editor.closeMenu();
+    else if (focus.length && !typing) exitTo(focus.length - 1);
     return;
   }
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !typing) {
@@ -965,19 +1269,30 @@ function frame(now) {
   inputs.updateHand(now);
   const pv = editor.previews(),
     vis = new Set(pv.map(p => p.id));
-  const busy = now < touchHold && narrow(),
-    viewRT = busy && skip++ % 4 && lastViewRT ? lastViewRT : (lastViewRT = runner.frame(dt, vis));
+  // inside a Block, the main graph only needs to run that Block; it renders the nodes on screen inside it
+  let rootVis = vis;
+  if (focus.length) {
+    app.focusVis = vis;
+    rootVis = new Set([focus[0].id]);
+  }
+  const busy = now < touchHold && narrow();
+  let viewRT = busy && skip++ % 4 && lastViewRT ? lastViewRT : (lastViewRT = runner.frame(dt, rootVis));
+  const sr = scopeRunner();
+  if (focus.length && sr) {
+    const ig = editor.graph;
+    if (ig.viewId != null && sr.res.get(ig.viewId)) viewRT = sr.res.get(ig.viewId);
+  }
   eng.beginScreen();
   const full = { x: 0, y: 0, w: innerWidth, h: innerHeight },
     asp = graph.aspect;
   const r = hole.getBoundingClientRect();
-  for (const p of pv) eng.blit(runner.res.get(p.id) || null, p.box, editor.paneRect, asp);
+  for (const p of pv) eng.blit(sr?.res.get(p.id) || null, p.box, editor.paneRect, asp);
   // the output goes on top, so the floating window never shows a node preview through it
   if (r.width > 4 && r.height > 4) {
     eng.blit(viewRT, { x: r.left, y: r.top, w: r.width, h: r.height }, full, asp);
     if (buildMode.on()) drawPip(r);
   }
-  editor.drawScopes(runner);
+  if (sr) editor.drawScopes(sr);
   if (rec && viewRT) {
     const img = eng.snapshot(viewRT, rec.W, rec.Hh);
     rec.g2.putImageData(img, 0, 0);
@@ -995,7 +1310,34 @@ updateHistoryButtons();
 editor.fit();
 editor.cb.onEmpty(graph.nodes.size <= 1);
 requestAnimationFrame(frame);
-restoreFiles();
+// files are matched to the project's nodes, so wait until we know which project is showing
+if (startShared) openShared();
+else restoreFiles();
+// a GPU reset (driver crash, or a shader that ran far too long) loses every picture: say so and offer a reload
+eng.canvas.addEventListener('webglcontextlost', e => {
+  e.preventDefault();
+  $('#fatal').hidden = false;
+  $('#fatal h2').textContent = 'The graphics chip stopped responding';
+  $('#fatal p').textContent =
+    'This can happen with very heavy settings or shader code that never finishes. Your project is saved: reload to carry on.';
+  $('#fatal-reload').hidden = false;
+});
+$('#fatal-reload').addEventListener('click', () => location.reload());
 requestAnimationFrame(() => requestAnimationFrame(() => editor.fit()));
 window.addEventListener('resize', () => editor.measure());
-window.__flux = { graph, runner, editor, eng, inputs, LOOKS };
+window.__flux = {
+  graph,
+  runner,
+  editor,
+  eng,
+  inputs,
+  LOOKS,
+  midi,
+  focus,
+  enterBlock,
+  exitTo,
+  openShared,
+  get sharedView() {
+    return sharedView;
+  },
+};

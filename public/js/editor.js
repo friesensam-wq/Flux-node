@@ -1,8 +1,10 @@
 // Node graph editor + inspector (DOM/SVG). Node previews are punched holes; the GL canvas behind paints into them.
 import { NODE_TYPES, NODE_LIST, CATS } from './nodes.js';
-import { isSigDef, shown } from './kit.js';
-import { isMod, defaultsFor } from './graph.js';
+import { isSigDef, shown, paramsOf } from './kit.js';
+import { isMod, defaultsFor, innerOf } from './graph.js';
 import { randomParams } from './looks.js';
+import { shaderStatus, TEMPLATES } from './packs/shader-code.js';
+import { isPublished, togglePublish, pubKey, library, removeFromLibrary, blockSummary } from './packs/blocks.js';
 
 export const NODE_W = 196,
   HDR = 32,
@@ -26,6 +28,7 @@ const SIGNALS = [
   'shake',
   'hand',
   'knob',
+  'midi',
 ];
 const SIGNAL_TYPE = {
   lfo: 'lfo',
@@ -45,6 +48,7 @@ const SIGNAL_TYPE = {
   tilt: 'tilt',
   shake: 'shake',
   touch: 'touchsig',
+  midi: 'midi',
 };
 
 const h = (tag, attrs = {}, ...kids) => {
@@ -97,12 +101,18 @@ const saveFavs = f => {
   }
 };
 const svgNS = 'http://www.w3.org/2000/svg';
+// Code editing helpers for the Shader code node
+const indentOf = line => /^[ \t]*/.exec(line)[0];
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const ICON = {
   eye: '<svg viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>',
   bypass: '<svg viewBox="0 0 24 24"><path d="M12 3v9m5.7-6.2a8 8 0 1 1-11.4 0"/></svg>',
   x: '<svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg>',
   wave: '<svg viewBox="0 0 24 24"><path d="M2 12c3-8 5-8 8 0s5 8 8 0 3-4 4-3"/></svg>',
+  pub: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M12 8v8M8 12h8"/></svg>',
+  pubOn: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="m8 12 3 3 5-6"/></svg>',
+  pack: '<svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V4h8v3M3 12h18"/></svg>',
+  expand: '<svg viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></svg>',
   dup: '<svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>',
   dice: '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><circle cx="9" cy="9" r="1.2"/><circle cx="15" cy="15" r="1.2"/><circle cx="15" cy="9" r="1.2"/><circle cx="9" cy="15" r="1.2"/></svg>',
   trash: '<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>',
@@ -278,6 +288,13 @@ export class Editor {
     el.querySelector('.n-eye')?.setAttribute('aria-pressed', String(this.graph.viewId === n.id));
     el.querySelector('.n-byp')?.setAttribute('aria-pressed', String(!!n.bypass));
     el.querySelectorAll('.port.in').forEach((p, i) => p.classList.toggle('on', n.inputs[i] != null));
+    const sh = shaderStatus.get(n);
+    el.classList.toggle('has-err', !!sh && !sh.ok);
+    if (sh && !sh.ok)
+      el.title =
+        `Shader code: ${sh.errors.length} error${sh.errors.length > 1 ? 's' : ''}` +
+        (sh.running ? ' (the last working version keeps running)' : '');
+    else el.removeAttribute('title');
     const nfx = (n.fx || []).filter(a => a.on).length;
     if (nfx) el.dataset.fx = `+${nfx} add-on${nfx > 1 ? 's' : ''}`;
     else delete el.dataset.fx;
@@ -286,7 +303,7 @@ export class Editor {
       b.replaceChildren(
         ...n.mods.map(m => {
           const s = this.graph.nodes.get(m.src),
-            p = def.params.find(q => q.k === m.p);
+            p = paramsOf(def, n).find(q => q.k === m.p);
           return h('span', { class: 'badge', text: `${p?.l || m.p} ← ${s?.name || NODE_TYPES[s?.type]?.label || '?'}` });
         }),
       );
@@ -709,7 +726,12 @@ export class Editor {
     const list = h('div', { class: 'menu-list' });
     const fits = d =>
       d.type !== 'output' &&
-      (opts.pick ? !isSigDef(d) && d.inputs > 0 : !from || (isMod(from) ? isSigDef(d) && d.inputs > 0 : !isSigDef(d) && d.inputs > 0));
+      (!d.inBlock || (this.blockHost && !opts.pick)) &&
+      // footage and scans are kept per project, so they stay on the main graph
+      !(this.blockHost && d.actions?.some(a => a.id === 'load' || a.id === 'loadscan')) &&
+      (opts.pick
+        ? !isSigDef(d) && d.inputs > 0 && !d.noAddon
+        : !from || (isMod(from) ? isSigDef(d) && d.inputs > 0 : !isSigDef(d) && d.inputs > 0));
     const draw = () => {
       list.replaceChildren();
       const t = q.value.trim().toLowerCase();
@@ -770,6 +792,39 @@ export class Editor {
         list.append(head);
         if (open) for (const d of items) list.append(row(d));
       };
+      // blocks saved on this device
+      const mine = opts.pick || (from && isMod(from)) ? [] : library().filter(e => !t || e.name.toLowerCase().includes(t));
+      if (mine.length) {
+        list.append(h('div', { class: 'menu-cat', style: '--cat:' + CATS.fx.color }, h('span', { text: 'My blocks' })));
+        for (const e of mine) {
+          const b = h(
+            'button',
+            {
+              class: 'menu-item',
+              style: `--cat:${CATS.fx.color}`,
+              onclick: () => {
+                this.closeMenu();
+                this.addNode('block', world, from, { name: e.name, block: e.block, params: e.params });
+              },
+            },
+            h('b', { text: e.name }),
+            h('small', { text: blockSummary(e) }),
+          );
+          const del = h('button', {
+            class: 'star',
+            'aria-label': `Remove ${e.name} from My blocks`,
+            title: 'Remove from My blocks',
+            text: '✕',
+            onclick: ev => {
+              ev.stopPropagation();
+              removeFromLibrary(e.name);
+              draw();
+            },
+          });
+          first = first || b;
+          list.append(h('div', { class: 'menu-row' }, b, del));
+        }
+      }
       if (t) {
         // searching: every match, grouped by category
         for (const [cid, cat] of Object.entries(CATS))
@@ -814,9 +869,9 @@ export class Editor {
     this.placeMenu(cx, cy);
     if (!matchMedia('(pointer:coarse)').matches) q.focus();
   }
-  addNode(type, world, from) {
+  addNode(type, world, from, extra = {}) {
     const def = NODE_TYPES[type],
-      n = this.graph.add(type, { x: Math.round((world.x - NODE_W / 2) / 10) * 10, y: Math.round((world.y - 20) / 10) * 10 });
+      n = this.graph.add(type, { x: Math.round((world.x - NODE_W / 2) / 10) * 10, y: Math.round((world.y - 20) / 10) * 10, ...extra });
     if (from && def.inputs && isMod(from) === isSigDef(def)) {
       this.graph.connect(from.id, n.id, 0);
       if (def.genBlend) n.params.gmode = 1;
@@ -825,7 +880,7 @@ export class Editor {
     this.drawCables();
     this.refreshAll();
     this.select(n.id);
-    this.cb.commit('Add ' + def.label);
+    this.cb.commit('Add ' + (extra.name || def.label));
     this.cb.onEmpty?.(false);
   }
   openParamMenu(cx, cy, node, src) {
@@ -833,7 +888,7 @@ export class Editor {
       m = this.menuEl;
     m.className = 'menu params';
     m.replaceChildren();
-    const ps = def.params.filter(p => p.t === 'range');
+    const ps = paramsOf(def, node).filter(p => p.t === 'range');
     const sname = src.name || NODE_TYPES[src.type].label;
     m.append(
       h('div', { class: 'menu-title', text: `Drive which control on ${node.name || def.label}?` }),
@@ -869,7 +924,7 @@ export class Editor {
       def = NODE_TYPES[node.type];
     m.className = 'menu params';
     m.replaceChildren();
-    const p = def.params.find(q => q.k === param);
+    const p = paramsOf(def, node).find(q => q.k === param);
     m.append(h('div', { class: 'menu-title', text: `Animate “${p.l}”` }));
     const mods = [...this.graph.nodes.values()].filter(isMod);
     const list = h('div', { class: 'menu-list' });
@@ -987,6 +1042,7 @@ export class Editor {
             this.select(c.id);
             this.cb.commit('Duplicate');
           }),
+      mod || ['src', 'out'].includes(def.cat) ? null : this.tool(ICON.pack, 'Pack into a Block', () => this.cb.pack?.(n)),
       def.type === 'output' ? null : this.tool(ICON.trash, 'Delete node', () => this.deleteSel()),
       Object.assign(
         this.tool(ICON.x, 'Close settings', () => this.select(null)),
@@ -1024,7 +1080,10 @@ export class Editor {
           }),
         );
     }
-    if (!mod && def.params.some(p => p.t === 'range')) {
+    if (n.type === 'block') box.append(this.blockInfo(n));
+    if (this.blockHost && n.type !== 'output')
+      box.append(h('p', { class: 'insp-hint', text: 'Inside a Block: press ⊞ beside a setting to show it on the Block.' }));
+    if (!mod && def.params.some(p => p.t === 'range') && !def.dynParams) {
       const row = h('div', { class: 'insp-presets' }, h('span', { class: 'insp-pl', text: 'Quick looks' }));
       const apply = p => {
         Object.assign(n.params, defaultsFor(def), p || {});
@@ -1039,10 +1098,19 @@ export class Editor {
     const form = h('div', { class: 'insp-form' });
     // sliders that only matter for some settings (e.g. "Angle" only for the Directional mode) hide until they do
     const ruled = [];
+    // settings the node builds for itself (shader uniforms, a Block's published controls) sit in their own box,
+    // rebuilt when they change, after the setting named by def.dynAfter (or first)
+    let dynBox = null;
+    if (def.dynParams) {
+      dynBox = h('div', { class: 'dyn-form' });
+      this.fillDyn(dynBox, n, def, mod);
+      if (!def.dynAfter) form.append(dynBox);
+    }
     for (const p of def.params) {
-      const row = this.paramRow(n, def, p, mod);
+      const row = p.t === 'code' ? this.codeRow(n, def, p, dynBox) : this.paramRow(n, def, p, mod);
       if (p.when) ruled.push([p, row]);
       form.append(row);
+      if (dynBox && def.dynAfter && def.dynAfter === p.k) form.append(dynBox);
     }
     const vis = () => {
       for (const [p, row] of ruled) row.hidden = !shown(p, n.params);
@@ -1205,8 +1273,14 @@ export class Editor {
   paramRow(n, def, p, mod) {
     const id = `p-${n.id}-${p.k}`;
     const commit = () => this.cb.commit('Edit ' + p.l);
+    // inside a Block, a published setting is set from the Block: keep the two in step
+    const host = this.blockHost,
+      pk = host && this.graph.nodes.get(n.id) === n && isPublished(host, n, p.k) ? pubKey(n.id, p.k) : null;
+    if (pk && host.params[pk] !== undefined) n.params[p.k] = host.params[pk];
+    const pub = this.pubBtn(n, p);
     const set = v => {
       n.params[p.k] = v;
+      if (pk) host.params[pk] = v;
       this.cb.live?.();
     };
     if (p.t === 'range') {
@@ -1242,7 +1316,7 @@ export class Editor {
         },
       });
       wave.innerHTML = ICON.wave;
-      const row = h('div', { class: 'row range' }, h('label', { for: id, text: p.l }), out, wave, input);
+      const row = h('div', { class: 'row range' + (pub ? ' has-pub' : '') }, h('label', { for: id, text: p.l }), out, pub, wave, input);
       const binds = n.mods.filter(m => m.p === p.k);
       if (!binds.length) return row;
       const wrap = h('div', { class: 'row-wrap' }, row);
@@ -1312,7 +1386,7 @@ export class Editor {
         p.opts.map((o, i) => h('option', { value: i, text: o })),
       );
       sel.value = n.params[p.k];
-      return h('div', { class: 'row inline' }, h('label', { for: id, text: p.l }), sel);
+      return h('div', { class: 'row inline' }, h('label', { for: id, text: p.l }), h('span', { class: 'row-ctl' }, pub, sel));
     }
     if (p.t === 'bool') {
       const c = h('input', {
@@ -1324,11 +1398,16 @@ export class Editor {
         },
       });
       c.checked = !!n.params[p.k];
-      return h('div', { class: 'row inline' }, h('label', { for: id, text: p.l }), h('span', { class: 'switch' }, c, h('i')));
+      return h(
+        'div',
+        { class: 'row inline' },
+        h('label', { for: id, text: p.l }),
+        h('span', { class: 'row-ctl' }, pub, h('span', { class: 'switch' }, c, h('i'))),
+      );
     }
     if (p.t === 'color') {
       const c = h('input', { type: 'color', id, value: n.params[p.k], oninput: () => set(c.value), onchange: commit });
-      return h('div', { class: 'row inline' }, h('label', { for: id, text: p.l }), c);
+      return h('div', { class: 'row inline' }, h('label', { for: id, text: p.l }), h('span', { class: 'row-ctl' }, pub, c));
     }
     if (p.t === 'text') {
       const t = h(p.rows > 1 ? 'textarea' : 'input', { id, rows: p.rows, oninput: () => set(t.value), onchange: commit });
@@ -1336,6 +1415,247 @@ export class Editor {
       return h('div', { class: 'row text' }, h('label', { for: id, text: p.l }), t);
     }
     return h('div');
+  }
+
+  // "Show on the Block" switch beside a setting, while editing inside a Block
+  pubBtn(n, p) {
+    const host = this.blockHost;
+    if (!host || this.graph.nodes.get(n.id) !== n || !['range', 'select', 'bool', 'color'].includes(p.t)) return null;
+    const on = isPublished(host, n, p.k);
+    const b = h('button', {
+      class: 'pub-btn' + (on ? ' on' : ''),
+      title: on ? 'Shown on the Block. Press to hide it there.' : 'Show this setting on the Block',
+      'aria-label': (on ? 'Hide ' : 'Show ') + p.l + (on ? ' from the Block' : ' on the Block'),
+      'aria-pressed': String(on),
+      onclick: () => {
+        const r = togglePublish(host, n, p.k);
+        if (r === null) {
+          this.cb.toast?.('A Block shows at most 24 settings.');
+          return;
+        }
+        this.renderInspector();
+        this.cb.commit(r ? 'Publish setting' : 'Hide setting');
+        this.cb.toast?.(r ? `“${p.l}” now shows on the Block.` : `“${p.l}” no longer shows on the Block.`, 1800);
+      },
+    });
+    b.innerHTML = on ? ICON.pubOn : ICON.pub;
+    return b;
+  }
+  // The controls a node builds for itself: a Shader code node's uniforms, a Block's published settings
+  fillDyn(box, n, def, mod) {
+    const ps = def.dynParams(n);
+    box.replaceChildren();
+    box.dataset.sig = ps.map(p => [p.k, p.t, p.l, p.min, p.max, p.step].join(':')).join('|');
+    const block = n.type === 'block';
+    box.append(h('h4', { class: 'dyn-title', text: block ? 'Block controls' : 'Your controls' }));
+    if (!ps.length)
+      box.append(
+        h('p', {
+          class: 'dyn-empty',
+          text: block
+            ? 'Nothing is shown here yet. Open the Block and press ⊞ beside any setting inside to show it here.'
+            : 'Declare a uniform and it appears here as a control, for example:  uniform float amount; // 0, 1, 0.5',
+        }),
+      );
+    for (const p of ps) box.append(this.paramRow(n, def, p, mod));
+  }
+  blockInfo(n) {
+    const inner = innerOf(n),
+      inside = [...inner.nodes.values()].filter(q => q.type !== 'blockin' && q.type !== 'output');
+    const pics = inside.filter(q => !isMod(q)).map(q => q.name || NODE_TYPES[q.type].label);
+    return h(
+      'p',
+      { class: 'block-info' },
+      h('b', { text: `${inside.length} node${inside.length === 1 ? '' : 's'} inside` }),
+      pics.length ? h('span', { text: ': ' + pics.slice(0, 6).join(' › ') + (pics.length > 6 ? ' …' : '') }) : null,
+    );
+  }
+  // The Shader code editor: line numbers, errors on their lines, tab and auto-indent, templates, live compiling
+  codeRow(n, def, p, dynBox) {
+    const id = `p-${n.id}-${p.k}`;
+    const ta = h('textarea', {
+      id,
+      class: 'code-ta',
+      spellcheck: 'false',
+      autocapitalize: 'off',
+      autocomplete: 'off',
+      autocorrect: 'off',
+      wrap: 'off',
+      'aria-label': 'Shader code',
+      'aria-describedby': id + '-st',
+    });
+    ta.value = n.params[p.k] ?? p.v;
+    const gutter = h('div', { class: 'code-gut', 'aria-hidden': 'true' });
+    const status = h('div', {
+      class: 'code-status',
+      id: id + '-st',
+      role: 'status',
+      text: 'Runs when it’s on screen or wired to the output.',
+    });
+    const errs = h('ol', { class: 'code-errs' });
+    const edit = h('div', { class: 'code-edit' }, gutter, ta);
+    let errLines = new Set(),
+      seenVer = -1,
+      tApply,
+      tCommit;
+    const drawGutter = () => {
+      const count = ta.value.split('\n').length;
+      const kids = [];
+      for (let i = 1; i <= count; i++) {
+        const sp = document.createElement('span');
+        sp.textContent = i;
+        if (errLines.has(i)) sp.className = 'err';
+        kids.push(sp);
+      }
+      gutter.replaceChildren(...kids);
+      gutter.scrollTop = ta.scrollTop;
+    };
+    const lineH = () => parseFloat(getComputedStyle(ta).lineHeight) || 18;
+    const goLine = line => {
+      if (!line) return;
+      const v = ta.value;
+      let a = 0;
+      for (let i = 1; i < line && a >= 0; i++) a = v.indexOf('\n', a) + 1;
+      const b = v.indexOf('\n', a);
+      ta.focus();
+      ta.setSelectionRange(a, b < 0 ? v.length : b);
+      ta.scrollTop = Math.max(0, (line - 4) * lineH());
+    };
+    const refreshDyn = () => {
+      if (!dynBox) return;
+      const sig = def
+        .dynParams(n)
+        .map(q => [q.k, q.t, q.l, q.min, q.max, q.step].join(':'))
+        .join('|');
+      if (sig !== dynBox.dataset.sig) this.fillDyn(dynBox, n, def, false);
+    };
+    const apply = () => {
+      clearTimeout(tApply);
+      if (n.params[p.k] === ta.value) return;
+      n.params[p.k] = ta.value;
+      for (const q of def.dynParams(n)) if (n.params[q.k] === undefined) n.params[q.k] = q.v;
+      refreshDyn();
+      this.cb.live?.();
+      clearTimeout(tCommit);
+      tCommit = setTimeout(() => this.cb.commit('Edit shader code'), 1200);
+    };
+    const show = () => {
+      const st = shaderStatus.get(n);
+      if (!st || st.ver === seenVer) return;
+      seenVer = st.ver;
+      errLines = new Set(st.errors.map(e => e.line).filter(Boolean));
+      drawGutter();
+      status.className = 'code-status ' + (st.ok ? 'ok' : 'bad');
+      status.textContent = st.ok
+        ? 'Compiled. Running live.'
+        : `${st.errors.length} error${st.errors.length > 1 ? 's' : ''}` + (st.running ? '. The last working version keeps running.' : '.');
+      errs.replaceChildren(
+        ...st.errors.map(e =>
+          h(
+            'li',
+            {},
+            h(
+              'button',
+              { class: 'code-err', onclick: () => goLine(e.line), disabled: !e.line },
+              e.line ? h('b', { text: `Line ${e.line}` }) : null,
+              h('span', { text: e.msg }),
+            ),
+          ),
+        ),
+      );
+      this.refreshNode(n);
+    };
+    const timer = setInterval(() => {
+      if (!edit.isConnected) {
+        clearInterval(timer);
+        return;
+      }
+      show();
+    }, 150);
+    // typing: insert text so the browser's own undo (Ctrl+Z inside the box) keeps working
+    const insert = txt => {
+      if (!document.execCommand?.('insertText', false, txt)) {
+        ta.setRangeText(txt, ta.selectionStart, ta.selectionEnd, 'end');
+        ta.dispatchEvent(new Event('input'));
+      }
+    };
+    ta.addEventListener('keydown', e => {
+      const { selectionStart: a, selectionEnd: b, value: v } = ta;
+      if (e.key === 'Tab' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        if (a === b && !e.shiftKey) return insert('  ');
+        // indent or outdent every selected line
+        const s0 = v.lastIndexOf('\n', a - 1) + 1,
+          block = v.slice(s0, b);
+        const out = block
+          .split('\n')
+          .map(l => (e.shiftKey ? l.replace(/^ {1,2}|^\t/, '') : '  ' + l))
+          .join('\n');
+        ta.setSelectionRange(s0, b);
+        insert(out);
+        ta.setSelectionRange(s0, s0 + out.length);
+      } else if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+        e.preventDefault();
+        const s0 = v.lastIndexOf('\n', a - 1) + 1,
+          before = v.slice(s0, a);
+        insert('\n' + indentOf(before) + (/\{\s*$/.test(before) ? '  ' : ''));
+      } else if (e.key === '}' && /^[ \t]+$/.test(v.slice(v.lastIndexOf('\n', a - 1) + 1, a)) && a === b) {
+        // a closing brace on an empty line steps back one level
+        e.preventDefault();
+        const s0 = v.lastIndexOf('\n', a - 1) + 1;
+        ta.setSelectionRange(s0, a);
+        insert(v.slice(s0, a).replace(/ {1,2}$|\t$/, '') + '}');
+      } else if ((e.metaKey || e.ctrlKey) && (e.key === 's' || e.key === 'Enter')) {
+        e.preventDefault();
+        apply();
+        this.cb.commit('Edit shader code');
+      } else if (e.key === 'Escape') ta.blur();
+    });
+    ta.addEventListener('input', () => {
+      drawGutter();
+      clearTimeout(tApply);
+      tApply = setTimeout(apply, 280);
+    });
+    ta.addEventListener('change', () => {
+      apply();
+      clearTimeout(tCommit);
+      this.cb.commit('Edit shader code');
+    });
+    ta.addEventListener('scroll', () => (gutter.scrollTop = ta.scrollTop));
+    const wrap = h('div', { class: 'row code' });
+    const big = h('button', {
+      class: 'icon-btn tiny',
+      title: 'Bigger editor',
+      'aria-label': 'Make the code editor bigger',
+      'aria-pressed': 'false',
+      onclick: () => {
+        const on = wrap.classList.toggle('big');
+        big.setAttribute('aria-pressed', String(on));
+      },
+    });
+    big.innerHTML = ICON.expand;
+    const chips = h(
+      'div',
+      { class: 'code-tpl' },
+      h('span', { class: 'insp-pl', text: 'Start from' }),
+      (def.templates || []).map(t =>
+        h('button', {
+          class: 'chip',
+          text: t.n,
+          onclick: () => {
+            ta.value = t.code;
+            drawGutter();
+            apply();
+            clearTimeout(tCommit);
+            this.cb.commit('Shader template');
+          },
+        }),
+      ),
+    );
+    wrap.append(h('div', { class: 'code-head' }, h('label', { for: id, text: p.l }), big), chips, edit, status, errs);
+    drawGutter();
+    queueMicrotask(show);
+    return wrap;
   }
 
   // ---------- per-frame ----------

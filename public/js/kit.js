@@ -5,6 +5,16 @@ export const C = (k, l, v) => ({ t: 'color', k, l, v });
 export const B = (k, l, v = false) => ({ t: 'bool', k, l, v });
 export const T = (k, l, v, rows = 1) => ({ t: 'text', k, l, v, rows });
 export const G = l => ({ t: 'group', l });
+// Code editor setting (the Shader code node). Kept out of the uniforms; long texts are allowed.
+export const CODE = (k, l, v) => ({ t: 'code', k, l, v, max: 20000 });
+// A node's full list of settings. Most nodes have a fixed list (def.params); some build extra settings from
+// what the node holds (def.dynParams): the Shader code node's uniforms, a Block's published controls.
+export const paramsOf = (def, node) => {
+  const base = def?.params || [];
+  if (!def?.dynParams || !node) return base;
+  const dyn = def.dynParams(node);
+  return dyn.length ? base.concat(dyn) : base;
+};
 // Show a slider only when it matters: W(R(...), { mode: [1, 2] }) or W(R(...), P => P.wire > 0)
 export const W = (p, when) => ({ ...p, when });
 // true when a slider's `when` rule matches the node's current settings
@@ -103,7 +113,7 @@ export function paramDecls(def) {
   let s = '';
   for (const p of def.params || []) {
     if (p.t === 'color') s += `uniform vec3 p_${p.k};\n`;
-    else if (p.t !== 'group' && p.t !== 'text') s += `uniform float p_${p.k};\n`;
+    else if (p.t !== 'group' && p.t !== 'text' && p.t !== 'code') s += `uniform float p_${p.k};\n`;
   }
   return s;
 }

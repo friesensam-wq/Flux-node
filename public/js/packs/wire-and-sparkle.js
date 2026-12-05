@@ -32,12 +32,12 @@ function due(c, fps) {
   return false;
 }
 // small copy of the input, row 0 at the top: luma plus rgb
-function grid(c, gw) {
+function grid(c, gw, slot = 0) {
   const s = c.state,
     gh = Math.max(8, Math.round(gw / c.aspect));
-  if (!c.ins[0]) return null;
+  if (!c.ins[slot]) return null;
   s.hold = s.hold || {};
-  const buf = c.eng.readSmall(c.ins[0], gw, gh, s.hold),
+  const buf = c.eng.readSmall(c.ins[slot], gw, gh, s.hold),
     L = new Float32Array(gw * gh),
     RGB = new Uint8ClampedArray(gw * gh * 3);
   for (let y = 0; y < gh; y++) {
@@ -1362,5 +1362,534 @@ void main(){ vec3 base=T0(vUv); float inBox=0.; vec2 asp=vec2(uAspect,1.);
     const u = {};
     for (let i = 0; i < 6; i++) u['uR' + i] = s.regs[i] || [0, 0, 0, 0];
     c.run('comp', c.out, u, { uOv: s.tex, uVx: s.vrt.tex });
+  },
+});
+
+// =================================================================================================
+// The 3D flower-scan set, each part its own node: Depth ghost 3D, Turning bands, Wire lattice 3D, 3D axes and
+// Squares in 3D. They all use the shared camera above (Turn and camera settings), so with the same settings
+// they stay locked together, and with the Wire cube, 3D points and 3D dust too.
+// =================================================================================================
+
+// The shared camera in GLSL: the exact inverse of proj(), so a pixel's ray meets the same 3D points the
+// canvas-drawn nodes put there. World x spans ±aspect and y spans ±1 across the frame at zoom 1.
+const VIEW_GLSL = `
+vec3 rotv3(vec3 p, vec3 r){ float cx=cos(r.x),sx=sin(r.x),cy=cos(r.y),sy=sin(r.y),cz=cos(r.z),sz=sin(r.z);
+  p=vec3(p.x,p.y*cx-p.z*sx,p.y*sx+p.z*cx); p=vec3(p.x*cy+p.z*sy,p.y,-p.x*sy+p.z*cy); return vec3(p.x*cz-p.y*sz,p.x*sz+p.y*cz,p.z); }
+vec3 unrot3(vec3 p, vec3 r){ float cx=cos(r.x),sx=sin(r.x),cy=cos(r.y),sy=sin(r.y),cz=cos(r.z),sz=sin(r.z);
+  p=vec3(p.x*cz+p.y*sz,-p.x*sz+p.y*cz,p.z); p=vec3(p.x*cy-p.z*sy,p.y,p.x*sy+p.z*cy); return vec3(p.x,p.y*cx+p.z*sx,-p.y*sx+p.z*cx); }
+void viewRay(out vec3 ro, out vec3 rd){
+  vec3 r=radians(vec3(p_rx,p_ry+p_spin*uTime,p_rz)); vec2 s=(vUv-.5)*2.;
+  ro=unrot3(vec3(0.,0.,p_cam),r)/p_zoom; rd=normalize(unrot3(vec3(s.x*uAspect,s.y,-p_cam),r)); }
+// turn a ray into a panel's own frame: panel centred at c, turned by a around Y, then tipped by b around X
+void toPanel(inout vec3 ro, inout vec3 rd, vec3 c, float a, float b){
+  ro-=c; float ca=cos(-a),sa=sin(-a),cb=cos(-b),sb=sin(-b);
+  ro=vec3(ro.x*ca+ro.z*sa,ro.y,-ro.x*sa+ro.z*ca); rd=vec3(rd.x*ca+rd.z*sa,rd.y,-rd.x*sa+rd.z*ca);
+  ro=vec3(ro.x,ro.y*cb-ro.z*sb,ro.y*sb+ro.z*cb); rd=vec3(rd.x,rd.y*cb-rd.z*sb,rd.y*sb+rd.z*cb); }
+`;
+// brightness to depth, shared by Depth ghost 3D and Squares in 3D so the squares leave from the ghost's surface
+const depthOf = (l, depth) => (l - 0.35) * depth;
+
+// ------------------------------------------------------------------ depth ghost 3D
+add({
+  type: 'ghost3d',
+  label: 'Depth ghost 3D',
+  cat: 'd3',
+  inputs: 1,
+  desc: 'Rebuilds the picture as a see-through ghost with real depth: it is sliced by brightness into stacked layers, the brightest parts standing furthest forward, and the stack turns in 3D so you see between the layers.',
+  params: [
+    G('Ghost'),
+    R('slices', 'Layers', 3, 24, 12, 1),
+    R('depth', 'Depth', 0, 2.5, 0.9),
+    R('thr', 'Drop dark parts', 0, 0.8, 0.06),
+    S('look', 'Look', ['Ghostly (see-through)', 'Solid'], 0),
+    R('opacity', 'Opacity', 0.1, 1.5, 0.75),
+    R('fog', 'Darken far layers', 0, 1, 0.45),
+    R('fit', 'Size in frame', 0.3, 1.5, 1),
+    R('behind', 'Flat picture behind', 0, 1, 0),
+    ...VIEW_PARAMS(),
+  ],
+  frag: `${VIEW_GLSL}
+void main(){
+  vec3 ro,rd; viewRay(ro,rd);
+  int N=int(p_slices); float fN=max(float(N-1),1.);
+  vec3 acc=T0(vUv)*p_behind*.35;
+  for(int j=0;j<24;j++){ if(j>=N) break;
+    float f=float(j)/fN;                       // 0 = back layer, 1 = front layer
+    float z=(mix(p_thr,.95,f)-.35)*p_depth;    // the same brightness-to-depth rule as Squares in 3D
+    if(abs(rd.z)<1e-4) continue;
+    float t=(z-ro.z)/rd.z; if(t<0.) continue;
+    vec3 h=ro+rd*t; vec2 uv=vec2(h.x/(uAspect*p_fit),h.y/p_fit)*.5+.5;
+    if(uv.x<0.||uv.x>1.||uv.y<0.||uv.y>1.) continue;
+    vec3 c=T0(uv); float l=luma(c);
+    float th=mix(p_thr,.9,f);
+    float m=smoothstep(th,th+.07,l);
+    float shade=1.-p_fog*(1.-f);
+    if(p_look<.5) acc+=c*m*shade*p_opacity*3./float(N);
+    else acc=mix(acc,c*shade,clamp(m*p_opacity,0.,1.));
+  }
+  fragColor=vec4(acc,1.); }`,
+});
+
+// ------------------------------------------------------------------ turning bands
+add({
+  type: 'bands3d',
+  label: 'Turning bands',
+  cat: 'd3',
+  inputs: 1,
+  desc: 'Cuts the picture into horizontal bands that stand as panels in 3D and each turn on their own axis, out of step with each other, trailing faint ghost copies of themselves behind.',
+  params: [
+    G('Bands'),
+    R('bands', 'Bands', 1, 8, 3, 1),
+    R('turn', 'Turn', 0, 90, 32, 1, '°'),
+    R('tip', 'Tip forward', 0, 45, 8, 1, '°'),
+    R('speed', 'Turn speed', 0, 2, 0.35),
+    R('gap', 'Gap between bands', 0, 0.15, 0.02),
+    R('echoes', 'Ghost copies', 0, 5, 2, 1),
+    R('echod', 'Ghost spacing', 0.02, 0.8, 0.22),
+    R('echoa', 'Ghost strength', 0, 1, 0.45),
+    S('look', 'Look', ['Solid', 'Ghostly (see-through)'], 0),
+    R('edge', 'Panel outline', 0, 1, 0.35),
+    ...VIEW_PARAMS(),
+  ],
+  frag: `${VIEW_GLSL}
+void main(){
+  vec3 RO,RD; viewRay(RO,RD);
+  int B=int(p_bands), E=int(p_echoes);
+  vec3 front=vec3(0.), glow=vec3(0.); float best=1e9;
+  for(int i=0;i<8;i++){ if(i>=B) break;
+    float fi=float(i), y0=-1.+2.*fi/float(B), y1=-1.+2.*(fi+1.)/float(B), yc=(y0+y1)*.5, hh=(y1-y0)*.5-p_gap;
+    float sgn=mod(fi,2.)<.5?1.:-1.;
+    float a=radians(p_turn)*sin(uTime*p_speed*(1.+.31*fi)+fi*2.1)*sgn;
+    float b=radians(p_tip)*sin(uTime*p_speed*.7+fi*1.3);
+    vec3 ro=RO, rd=RD; toPanel(ro,rd,vec3(0.,yc,0.),a,b);
+    if(abs(rd.z)<1e-4) continue;
+    for(int k=0;k<6;k++){ if(k>E) break;
+      float z=-float(k)*p_echod;
+      float t=(z-ro.z)/rd.z; if(t<0.) continue;
+      vec3 h=ro+rd*t;
+      if(abs(h.y)>hh||abs(h.x)>uAspect) continue;
+      vec2 uv=vec2(h.x/uAspect*.5+.5,(h.y+yc)*.5+.5);
+      vec3 c=T0(uv);
+      if(k==0){
+        vec2 ed=vec2(uAspect-abs(h.x),hh-abs(h.y));
+        c+=vec3(p_edge)*smoothstep(.008,.0,min(ed.x,ed.y));
+        if(p_look<.5){ if(t<best){ best=t; front=c; } } else glow+=c*.6;
+      } else glow+=c*p_echoa*pow(.62,float(k-1))*.5;
+    }
+  }
+  fragColor=vec4(front+glow,1.); }`,
+});
+
+// ---- the shared measuring frame -------------------------------------------------------------------------------
+// Wire lattice 3D and 3D axes measure the picture the same way, each from its own input: they find the subject in
+// horizontal parts, box each part, and snap the boxes to eighths of the frame (so corners land on 0.25, 0.375, 0.5 ...).
+// With the same Subject settings, the axes start exactly at the lattice's main corner and their ticks fall on its lines.
+const eighth = h => Math.round(h * 8) / 8;
+const fracLabel = v => v.toFixed(3).replace(/0+$/, '').replace(/\.$/, '');
+const MEASURE_PARAMS = () => [
+  G('Subject (keep these the same on Wire lattice 3D and 3D axes)'),
+  R('parts', 'Parts to box', 1, 5, 3, 1),
+  R('thr', 'What counts as the subject', 0, 1, 0.22),
+  R('depth', 'Depth (match Depth ghost 3D)', 0, 2.5, 0.9),
+];
+// boxes in picture fractions (x across, y down from the top) and depth, biggest first
+function measure(g, P) {
+  const { L, gw, gh } = g;
+  let r0 = gh,
+    r1 = -1;
+  for (let y = 0; y < gh; y++)
+    for (let x = 0; x < gw; x++)
+      if (L[y * gw + x] > P.thr) {
+        r0 = Math.min(r0, y);
+        r1 = Math.max(r1, y);
+        break;
+      }
+  if (r1 < 0) return [];
+  const parts = P.parts | 0,
+    out = [];
+  for (let k = 0; k < parts; k++) {
+    const a = Math.floor(r0 + ((r1 + 1 - r0) * k) / parts),
+      b = Math.floor(r0 + ((r1 + 1 - r0) * (k + 1)) / parts);
+    let x0 = gw,
+      x1 = -1,
+      y0 = gh,
+      y1 = -1,
+      lo = 1,
+      hi = 0,
+      n = 0;
+    for (let y = a; y < b; y++)
+      for (let x = 0; x < gw; x++) {
+        const l = L[y * gw + x];
+        if (l <= P.thr) continue;
+        n++;
+        x0 = Math.min(x0, x);
+        x1 = Math.max(x1, x);
+        y0 = Math.min(y0, y);
+        y1 = Math.max(y1, y);
+        lo = Math.min(lo, l);
+        hi = Math.max(hi, l);
+      }
+    if (n < 3) continue;
+    const bx0 = Math.floor((x0 / gw) * 8) / 8,
+      bx1 = Math.max(bx0 + 0.125, Math.ceil(((x1 + 1) / gw) * 8) / 8),
+      by0 = Math.floor((y0 / gh) * 8) / 8,
+      by1 = Math.max(by0 + 0.125, Math.ceil(((y1 + 1) / gh) * 8) / 8);
+    let z0 = depthOf(lo, P.depth),
+      z1 = depthOf(hi, P.depth);
+    if (z1 - z0 < 0.1) z1 = z0 + 0.1;
+    out.push({ x0: bx0, x1: Math.min(1, bx1), y0: by0, y1: Math.min(1, by1), z0, z1 });
+  }
+  return out.sort((p, q) => (q.x1 - q.x0) * (q.y1 - q.y0) - (p.x1 - p.x0) * (p.y1 - p.y0));
+}
+// boxes glide to their new place instead of jumping
+function settle(s, target) {
+  if (!s.boxes || s.boxes.length !== target.length) return (s.boxes = target.map(b => ({ ...b })));
+  s.boxes.forEach((b, i) => {
+    for (const k in b) b[k] += (target[i][k] - b[k]) * 0.25;
+  });
+  return s.boxes;
+}
+function measured(c, P, gw) {
+  const s = c.state;
+  if (due(c, 8)) {
+    // measure the flat picture in the second port when there is one (a 3D render in the first one would be
+    // measured from an angle); otherwise the picture underneath
+    const g = grid(c, gw, c.ins[1] ? 1 : 0);
+    if (g) {
+      s.g = g;
+      settle(s, measure(g, P));
+    }
+  }
+  return s.boxes || [];
+}
+const toWorld = (A, u, v, z) => [(u * 2 - 1) * A, 1 - v * 2, z];
+function line3(ctx, a, b, V, cam) {
+  const p = proj(a, V),
+    q = proj(b, V);
+  if (p[3] > cam * 0.9 || q[3] > cam * 0.9) return;
+  ctx.moveTo(p[0], p[1]);
+  ctx.lineTo(q[0], q[1]);
+}
+function dot3(ctx, p3, V, cam, r) {
+  const p = proj(p3, V);
+  if (p[3] > cam * 0.9) return null;
+  ctx.moveTo(p[0] + r * p[2], p[1]);
+  ctx.arc(p[0], p[1], r * p[2], 0, 7);
+  return p;
+}
+function pictureColor(s, x, y, W, H, a, k) {
+  if (!s.g) return `rgba(255,255,255,${a})`;
+  const gx = Math.max(0, Math.min(s.g.gw - 1, ((x / W) * s.g.gw) | 0)),
+    gy = Math.max(0, Math.min(s.g.gh - 1, ((y / H) * s.g.gh) | 0));
+  return s.g.col(gy * s.g.gw + gx, a, k);
+}
+
+// ------------------------------------------------------------------ wire lattice 3D
+add({
+  type: 'wirelattice',
+  label: 'Wire lattice 3D',
+  cat: 'd3',
+  inputs: 2,
+  optionalInput: true,
+  inputNames: ['picture', 'measure (optional)'],
+  desc: 'Measures your subject in 3D: each part of it gets a wire box snapped to eighths of the frame, its depth taken from the picture. The core of the main boxes gets a bright frame ruled at eighths and labelled 0.375 / 0.5 / 0.625; the thin lattice is that frame echoed back in depth. Pair it with 3D axes using the same Subject settings. Over a 3D render, plug the flat picture into the second port so the measuring is done on it.',
+  frags: { main: OV },
+  params: [
+    G('Frames'),
+    R('bright', 'Bright frames', 0, 5, 1, 1),
+    B('rules', 'Middle rule', true),
+    B('labels', 'Number labels', true),
+    R('echo', 'Echoes behind', 0, 10, 4, 1),
+    R('echod', 'Echo spacing', 0.02, 0.5, 0.12),
+    R('subs', 'Measured sub-boxes', 0, 24, 6, 1),
+    S('cmode', 'Thin line color', ['From picture', 'White'], 0),
+    R('alpha', 'Thin line opacity', 0.05, 1, 0.35),
+    R('lw', 'Line width', 0.4, 3, 0.9, 0.1),
+    R('dot', 'Corner dots', 0, 6, 2.2, 0.5),
+    R('dim', 'Picture brightness', 0, 1.2, 1),
+    R('gain', 'Brightness', 0.3, 3, 1),
+    ...MEASURE_PARAMS(),
+    ...VIEW_PARAMS(),
+  ],
+  render(c) {
+    const s = c.state,
+      P = c.P,
+      W = c.out.w,
+      H = c.out.h,
+      ctx = canvasFor(c),
+      V = viewOf(c, P),
+      A = c.aspect,
+      boxes = measured(c, P, 56),
+      lw = (P.lw * H) / 900,
+      thin = (x, y, k = 1) => (P.cmode < 0.5 ? pictureColor(s, x, y, W, H, P.alpha * k, 1.8) : `rgba(255,255,255,${P.alpha * k})`);
+    ctx.clearRect(0, 0, W, H);
+    ctx.font = `${Math.max(8, Math.round(H / 64))}px ui-monospace,Menlo,monospace`;
+    boxes.forEach((b, i) => {
+      const w = (u, v, z) => toWorld(A, u, v, z),
+        bright = i < (P.bright | 0),
+        mid = proj(w((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, b.z1), V);
+      // the thin lattice: the box itself, and its front frame echoed back in depth
+      ctx.lineWidth = lw;
+      ctx.strokeStyle = thin(mid[0], mid[1]);
+      ctx.beginPath();
+      const v = [
+        w(b.x0, b.y0, b.z0),
+        w(b.x1, b.y0, b.z0),
+        w(b.x1, b.y1, b.z0),
+        w(b.x0, b.y1, b.z0),
+        w(b.x0, b.y0, b.z1),
+        w(b.x1, b.y0, b.z1),
+        w(b.x1, b.y1, b.z1),
+        w(b.x0, b.y1, b.z1),
+      ];
+      for (const [p, q] of CUBE_E) line3(ctx, v[p], v[q], V, P.cam);
+      for (let e = 1; e <= (P.echo | 0); e++) {
+        const z = b.z0 - e * P.echod;
+        line3(ctx, w(b.x0, b.y0, z), w(b.x1, b.y0, z), V, P.cam);
+        line3(ctx, w(b.x1, b.y0, z), w(b.x1, b.y1, z), V, P.cam);
+        line3(ctx, w(b.x1, b.y1, z), w(b.x0, b.y1, z), V, P.cam);
+        line3(ctx, w(b.x0, b.y1, z), w(b.x0, b.y0, z), V, P.cam);
+      }
+      // sub-boxes: smaller measured pieces of this box, on the same eighths, at depths inside it
+      for (let k = 0; k < (P.subs | 0) / Math.max(1, boxes.length); k++) {
+        const r = j => hash(i * 31.7 + k * 7.3 + j * 1.9);
+        const n8 = (lo, hi, f) => lo + Math.floor(f * Math.max(1, Math.round((hi - lo) * 8))) / 8;
+        const sx0 = n8(b.x0, b.x1, r(1)),
+          sy0 = n8(b.y0, b.y1, r(2)),
+          sx1 = Math.min(b.x1, sx0 + 0.125 * (1 + Math.floor(r(3) * 2))),
+          sy1 = Math.min(b.y1, sy0 + 0.125 * (1 + Math.floor(r(4) * 2))),
+          za = b.z0 + (b.z1 - b.z0) * r(5),
+          zb = za + (b.z1 - za) * 0.5;
+        const u = [
+          w(sx0, sy0, za),
+          w(sx1, sy0, za),
+          w(sx1, sy1, za),
+          w(sx0, sy1, za),
+          w(sx0, sy0, zb),
+          w(sx1, sy0, zb),
+          w(sx1, sy1, zb),
+          w(sx0, sy1, zb),
+        ];
+        for (const [p, q] of CUBE_E) line3(ctx, u[p], u[q], V, P.cam);
+      }
+      ctx.stroke();
+      if (P.dot > 0) {
+        ctx.fillStyle = ctx.strokeStyle;
+        ctx.beginPath();
+        for (const p3 of v.slice(0, 4)) dot3(ctx, p3, V, P.cam, (P.dot * H) / 1300);
+        ctx.fill();
+      }
+      if (!bright) return;
+      // the bright frame: a narrow ruled frame on the core of the box, a quarter of the frame wide (like
+      // 0.375 / 0.5 / 0.625), standing on the box's front, with its numbers where the rules meet the top and bottom
+      const cu = eighth((b.x0 + b.x1) / 2),
+        f0 = Math.max(b.x0, cu - 0.125),
+        f1 = Math.min(b.x1, f0 + 0.25),
+        cols = [];
+      for (let u = f0; u <= f1 + 1e-6; u += 0.125) cols.push(eighth(u));
+      ctx.strokeStyle = 'rgba(255,255,255,.92)';
+      ctx.fillStyle = 'rgba(255,255,255,.95)';
+      ctx.lineWidth = lw * 1.5;
+      ctx.beginPath();
+      line3(ctx, w(f0, b.y0, b.z1), w(f1, b.y0, b.z1), V, P.cam);
+      line3(ctx, w(f0, b.y1, b.z1), w(f1, b.y1, b.z1), V, P.cam);
+      for (const u of P.rules ? cols : [f0, f1]) line3(ctx, w(u, b.y0, b.z1), w(u, b.y1, b.z1), V, P.cam);
+      ctx.stroke();
+      ctx.beginPath();
+      const labels = [];
+      for (const u of P.rules ? cols : [f0, f1])
+        for (const y of [b.y0, b.y1]) {
+          const p = dot3(ctx, w(u, y, b.z1), V, P.cam, (Math.max(1, P.dot) * H) / 800);
+          if (p) labels.push([u, p]);
+        }
+      ctx.fill();
+      if (P.labels) for (const [u, p] of labels) ctx.fillText(fracLabel(u), p[0] + 5, p[1] - 5);
+    });
+    s.tex = c.eng.upload(s.tex, s.cv);
+    c.run('main', c.out, {}, { uOv: s.tex });
+  },
+});
+
+// ------------------------------------------------------------------ 3D axes
+add({
+  type: 'axes3d',
+  label: '3D axes',
+  cat: 'd3',
+  inputs: 2,
+  optionalInput: true,
+  inputNames: ['picture', 'measure (optional)'],
+  desc: 'X, Y and Z axis lines with a tick at every eighth of the frame and the numbers beside them. They start at the corner of the main box that Wire lattice 3D measures (same Subject settings), so the ticks fall on the lattice’s lines and everything turns together.',
+  frags: { main: OV },
+  params: [
+    G('Axes'),
+    B('ax', 'X axis', true),
+    B('ay', 'Y axis', true),
+    B('az', 'Z axis', true),
+    S('anchor', 'Axes start at', ['Main box corner', 'Main box centre', 'Picture centre'], 0),
+    B('labels', 'Number labels', true),
+    R('zlen', 'Z axis length', 0.2, 3, 1),
+    R('own', 'Turn on their own', -90, 90, 0, 1, '°/s'),
+    C('color', 'Color', '#ffffff'),
+    R('alpha', 'Opacity', 0.1, 1, 0.75),
+    R('lw', 'Line width', 0.4, 3, 1, 0.1),
+    R('dim', 'Picture brightness', 0, 1.2, 1),
+    R('gain', 'Brightness', 0.3, 3, 1),
+    ...MEASURE_PARAMS(),
+    ...VIEW_PARAMS(),
+  ],
+  render(c) {
+    const s = c.state,
+      P = c.P,
+      W = c.out.w,
+      H = c.out.h,
+      ctx = canvasFor(c),
+      V = viewOf(c, P),
+      A = c.aspect,
+      boxes = measured(c, P, 56),
+      b = boxes[0];
+    // origin in picture fractions and depth
+    let ou = 0.5,
+      ov = 0.5,
+      oz = 0;
+    if (b && P.anchor < 1.5) {
+      ou = P.anchor < 0.5 ? b.x0 : (b.x0 + b.x1) / 2;
+      ov = P.anchor < 0.5 ? b.y1 : (b.y0 + b.y1) / 2;
+      oz = P.anchor < 0.5 ? b.z1 : (b.z0 + b.z1) / 2;
+    }
+    const O = toWorld(A, ou, ov, oz),
+      a = (P.own * c.t * Math.PI) / 180,
+      ca = Math.cos(a),
+      sa = Math.sin(a);
+    // the axes' own turn is around their own origin (the box corner), around Y
+    const W3 = (u, v, z) => {
+      const p = toWorld(A, u, v, z),
+        x = p[0] - O[0],
+        zz = p[2] - O[2];
+      return [O[0] + x * ca + zz * sa, p[1], O[2] - x * sa + zz * ca];
+    };
+    ctx.clearRect(0, 0, W, H);
+    ctx.strokeStyle = ctx.fillStyle = rgba(P.color, P.alpha);
+    ctx.lineWidth = (P.lw * H) / 900;
+    ctx.font = `${Math.max(8, Math.round(H / 72))}px ui-monospace,Menlo,monospace`;
+    const tk = 0.012,
+      labels = [];
+    ctx.beginPath();
+    if (P.ax) {
+      line3(ctx, W3(0, ov, oz), W3(1, ov, oz), V, P.cam);
+      for (let i = 0; i <= 8; i++) {
+        line3(ctx, W3(i / 8, ov - tk, oz), W3(i / 8, ov + tk, oz), V, P.cam);
+        if (i % 4 === 0) labels.push([fracLabel(i / 8), W3(i / 8, ov + tk * 2.5, oz)]);
+      }
+    }
+    if (P.ay) {
+      line3(ctx, W3(ou, 0, oz), W3(ou, 1, oz), V, P.cam);
+      for (let i = 0; i <= 8; i++) {
+        line3(ctx, W3(ou - tk, i / 8, oz), W3(ou + tk, i / 8, oz), V, P.cam);
+        if (i % 4 === 0) labels.push([fracLabel(1 - i / 8), W3(ou + tk * 2, i / 8, oz)]);
+      }
+    }
+    if (P.az) {
+      line3(ctx, W3(ou, ov, oz - P.zlen), W3(ou, ov, oz + P.zlen * 0.4), V, P.cam);
+      for (let i = -4; i <= 1; i++) {
+        const z = oz + (i / 4) * P.zlen * (i < 0 ? 1 : 0.4);
+        line3(ctx, W3(ou - tk, ov, z), W3(ou + tk, ov, z), V, P.cam);
+      }
+    }
+    ctx.stroke();
+    ctx.beginPath();
+    dot3(ctx, O, V, P.cam, (2.6 * H) / 800);
+    ctx.fill();
+    if (P.labels)
+      for (const [t, p3] of labels) {
+        const p = proj(p3, V);
+        if (p[3] < P.cam * 0.9) ctx.fillText(t, p[0] + 3, p[1] - 3);
+      }
+    s.tex = c.eng.upload(s.tex, s.cv);
+    c.run('main', c.out, {}, { uOv: s.tex });
+  },
+});
+
+// ------------------------------------------------------------------ squares in 3D
+add({
+  type: 'squares3d',
+  label: 'Squares in 3D',
+  cat: 'd3',
+  inputs: 1,
+  desc: 'Little squares in the picture’s own colors break off its bright parts and fly away through 3D space, getting smaller as they go, like a 3D scan coming apart. Uses the same depth rule as Depth ghost 3D, so they leave from its surface.',
+  frags: { main: OV },
+  params: [
+    G('Squares'),
+    R('count', 'How many', 20, 1500, 420, 10),
+    R('size', 'Square size', 0.3, 8, 2.6),
+    R('thr', 'Brightness needed', 0, 1, 0.22),
+    R('depth', 'Depth (match Depth ghost)', 0, 2.5, 0.9),
+    S('dir', 'They fly', ['Outwards', 'Falling down', 'Rising up', 'Towards you'], 0),
+    R('spread', 'Distance', 0, 3, 0.9),
+    R('life', 'Life', 0.5, 8, 3, 0.1, 's'),
+    R('outline', 'Outlined ones', 0, 1, 0.2),
+    R('alpha', 'Opacity', 0.1, 1, 0.9),
+    R('boost', 'Color boost', 0.5, 3, 1.6),
+    R('dim', 'Picture brightness', 0, 1.2, 1),
+    R('gain', 'Brightness', 0.3, 3, 1),
+    ...VIEW_PARAMS(),
+  ],
+  render(c) {
+    const s = c.state,
+      P = c.P,
+      W = c.out.w,
+      H = c.out.h,
+      ctx = canvasFor(c),
+      V = viewOf(c, P),
+      A = c.aspect;
+    if (due(c, 10)) s.g = grid(c, 72) || s.g;
+    ctx.clearRect(0, 0, W, H);
+    const g = s.g;
+    if (g) {
+      const dirs = [
+        [0, 0, 0],
+        [0, -1, 0],
+        [0, 1, 0],
+        [0, 0, 1],
+      ][P.dir | 0];
+      for (let k = 0; k < (P.count | 0); k++) {
+        const h0 = hash(k * 1.91),
+          ph = c.t / P.life + h0,
+          cyc = Math.floor(ph),
+          age = ph - cyc;
+        // find a bright spot for this life (a few tries)
+        let o = -1;
+        for (let tr = 0; tr < 6 && o < 0; tr++) {
+          const i = Math.floor(hash(k * 7.13 + cyc * 3.31 + tr * 11.7) * g.L.length);
+          if (g.L[i] > P.thr) o = i;
+        }
+        if (o < 0) continue;
+        const u = ((o % g.gw) + 0.5) / g.gw,
+          v = (((o / g.gw) | 0) + 0.5) / g.gh,
+          x = (u * 2 - 1) * A,
+          y = 1 - v * 2,
+          z = depthOf(g.L[o], P.depth);
+        const rx = hash(k * 3.3 + cyc) - 0.5,
+          ry = hash(k * 5.9 + cyc) - 0.5,
+          rz = hash(k * 8.1 + cyc) - 0.5,
+          d = P.dir < 0.5 ? [x * 0.6 + rx, y * 0.6 + ry, rz + 0.3] : [dirs[0] + rx * 0.6, dirs[1] + ry * 0.6, dirs[2] + rz * 0.6],
+          go = age * P.spread;
+        const p = proj([x + d[0] * go, y + d[1] * go, z + d[2] * go], V);
+        if (p[3] > P.cam * 0.9 || p[0] < -20 || p[1] < -20 || p[0] > W + 20 || p[1] > H + 20) continue;
+        const sz = ((P.size * H) / 700) * p[2] * (0.5 + hash(k * 2.2 + cyc)) * (1 - age * 0.6),
+          a = P.alpha * (1 - age) * Math.min(1, age * 8);
+        const col = g.col(o, a, P.boost);
+        if (hash(k * 4.4 + cyc) < P.outline) {
+          ctx.strokeStyle = col;
+          ctx.lineWidth = Math.max(0.6, H / 1200);
+          ctx.strokeRect(p[0] - sz, p[1] - sz, sz * 2, sz * 2);
+        } else {
+          ctx.fillStyle = col;
+          ctx.fillRect(p[0] - sz, p[1] - sz, sz * 2, sz * 2);
+        }
+      }
+    }
+    s.tex = c.eng.upload(s.tex, s.cv);
+    c.run('main', c.out, {}, { uOv: s.tex });
   },
 });

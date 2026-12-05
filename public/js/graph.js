@@ -1,7 +1,7 @@
 // Graph model (nodes, cables, signal bindings) and the per-frame runner that evaluates it on the GPU.
 import { NODE_TYPES, composeFrag, HEADER } from './nodes.js';
 import { fingers, fingerUniforms } from './touch.js';
-import { hexRGB, isSigDef } from './kit.js';
+import { hexRGB, isSigDef, paramsOf } from './kit.js';
 // Shown to any effect node that has nothing plugged in, so it never looks like a black box: a neon figure with colour and detail to chew on.
 const DEMOFRAG =
   HEADER +
@@ -56,19 +56,52 @@ export const defaultsFor = def => {
   return o;
 };
 
+// One setting's saved value, checked against what the setting allows (anything else falls back to its default).
+export function cleanValue(p, v) {
+  if (p.t === 'range') return Number.isFinite(v) ? clamp(v, p.min, p.max) : p.v;
+  if (p.t === 'bool') return typeof v === 'boolean' ? v : p.v;
+  if (p.t === 'select') return Number.isInteger(v) && v >= 0 && v < p.opts.length ? v : p.v;
+  if (p.t === 'color') return typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v : p.v;
+  if (p.t === 'text' || p.t === 'code') return typeof v === 'string' ? v.slice(0, p.max || 2000) : p.v;
+  return p.v;
+}
 export function cleanParams(def, raw) {
   const params = {};
-  for (const p of def.params || []) {
-    if (p.t === 'group') continue;
-    const v = raw?.[p.k];
-    if (p.t === 'range') params[p.k] = Number.isFinite(v) ? clamp(v, p.min, p.max) : p.v;
-    else if (p.t === 'bool') params[p.k] = typeof v === 'boolean' ? v : p.v;
-    else if (p.t === 'select') params[p.k] = Number.isInteger(v) && v >= 0 && v < p.opts.length ? v : p.v;
-    else if (p.t === 'color') params[p.k] = typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v : p.v;
-    else if (p.t === 'text') params[p.k] = typeof v === 'string' ? v.slice(0, 2000) : p.v;
-  }
+  for (const p of def.params || []) if (p.t !== 'group') params[p.k] = cleanValue(p, raw?.[p.k]);
   return params;
 }
+// Settings a node builds for itself (shader uniforms, a block's published controls): fill in or check their values.
+export function fillDynamic(n, raw) {
+  const def = NODE_TYPES[n.type];
+  if (!def?.dynParams) return;
+  for (const p of def.dynParams(n)) if (p.t !== 'group') n.params[p.k] = cleanValue(p, raw ? raw[p.k] : n.params[p.k]);
+}
+
+// ---------- blocks (nodes packed into one, like TouchDesigner components) ----------
+// A Block node keeps its own little graph: n._inner (a live Graph, never saved directly) and n.block.exposed,
+// the inner settings it shows on the outside ([{ id, k }]). Saved as { exposed, graph } in toJSON.
+const MAX_DEPTH = 4;
+export function defaultInner() {
+  const g = new Graph();
+  const a = g.add('blockin', { x: 0, y: 0 }),
+    o = g.add('output', { x: 420, y: 0 });
+  g.connect(a.id, o.id, 0);
+  return g;
+}
+export function innerOf(n) {
+  if (!n._inner) n._inner = defaultInner();
+  if (!n.block) n.block = { exposed: [] };
+  return n._inner;
+}
+function blockFrom(raw, depth) {
+  const exposed = (Array.isArray(raw?.exposed) ? raw.exposed : [])
+    .filter(e => e && Number.isInteger(e.id) && typeof e.k === 'string' && e.k.length < 40)
+    .slice(0, 24)
+    .map(e => ({ id: e.id, k: e.k }));
+  const inner = depth < MAX_DEPTH && raw?.graph ? Graph.from(raw.graph, depth + 1) : defaultInner();
+  return { block: { exposed: exposed.filter(e => inner.nodes.has(e.id)) }, inner };
+}
+export const blockJSON = n => ({ exposed: (n.block?.exposed || []).map(e => ({ ...e })), graph: innerOf(n).toJSON() });
 export class Graph {
   constructor() {
     this.nodes = new Map();
@@ -77,7 +110,7 @@ export class Graph {
     this.cfg = { aspect: '16:9', height: 540 };
   }
 
-  add(type, { x = 0, y = 0, params = {}, name, id } = {}) {
+  add(type, { x = 0, y = 0, params = {}, name, id, block } = {}) {
     const def = NODE_TYPES[type];
     if (!def) throw new Error('Unknown node type: ' + type);
     id = id ?? this.nextId++;
@@ -94,6 +127,12 @@ export class Graph {
       bypass: false,
       fx: [],
     };
+    if (def.block) {
+      const b = blockFrom(block, 1);
+      node.block = b.block;
+      node._inner = b.inner;
+    }
+    fillDynamic(node);
     this.nodes.set(id, node);
     return node;
   }
@@ -131,6 +170,7 @@ export class Graph {
     const n = this.nodes.get(nodeId),
       s = this.nodes.get(src);
     if (!n || !s || !isMod(s) || isMod(n)) return null;
+    if (!paramsOf(NODE_TYPES[n.type], n).some(p => p.k === param && p.t === 'range')) return null;
     let m = n.mods.find(m => m.p === param && m.src === src);
     if (!m) {
       // signals that rest at 0 (sound, hits) push the slider up from where it is; others swing around it
@@ -151,6 +191,11 @@ export class Graph {
     c.inputs = [...n.inputs];
     c.mods = n.mods.map(m => ({ ...m }));
     c.fx = (n.fx || []).map(a => ({ ...a, params: { ...a.params } }));
+    if (n.block) {
+      const b = blockFrom(blockJSON(n), 1);
+      c.block = b.block;
+      c._inner = b.inner;
+    }
     return c;
   }
   output() {
@@ -180,10 +225,11 @@ export class Graph {
         mods: n.mods,
         bypass: n.bypass,
         fx: n.fx?.length ? n.fx : undefined,
+        block: n.block ? blockJSON(n) : undefined,
       })),
     };
   }
-  static from(json) {
+  static from(json, depth = 0) {
     const g = new Graph();
     if (!json || !Array.isArray(json.nodes)) return g;
     if (json.cfg && ASPECTS[json.cfg.aspect]) g.cfg.aspect = json.cfg.aspect;
@@ -206,6 +252,12 @@ export class Graph {
         name: typeof raw.name === 'string' ? raw.name.slice(0, 40) : '',
       });
       n.bypass = !!raw.bypass;
+      if (def.block) {
+        const b = blockFrom(raw.block, depth);
+        n.block = b.block;
+        n._inner = b.inner;
+      }
+      fillDynamic(n, raw.params || {});
       n.fx = (Array.isArray(raw.fx) ? raw.fx : [])
         .slice(0, 12)
         .filter(a => a && NODE_TYPES[a.type] && Number.isInteger(a.id))
@@ -227,7 +279,7 @@ export class Graph {
       });
       for (const m of n._mods || []) {
         const def = NODE_TYPES[n.type];
-        if (def.params.some(p => p.k === m.p && p.t === 'range') && Number.isFinite(m.amt)) {
+        if (Number.isInteger(m.src) && Number.isFinite(m.amt)) {
           const b = g.bind(n.id, m.p, m.src, clamp(m.amt, -3, 3));
           if (b) {
             if (m.mode === 'add') b.mode = 'add';
@@ -344,6 +396,8 @@ export class Runner {
       state: st,
       app: this.app,
       loops: this.loops,
+      // mark this node as failed without throwing (e.g. a Block whose inside failed)
+      fail: () => this.errors.add(n.id),
       run: (name = 'main', target = tgt, extraU = {}, samplers = {}) => {
         const k = def.type + ':' + name;
         let frag = this.frags.get(k);
@@ -427,14 +481,18 @@ export class Runner {
     for (const k in S.st.tmps || {}) this.eng.free(S.st.tmps[k]);
   }
   effective(node, def) {
-    const P = {};
-    for (const p of def.params || []) {
+    const P = {},
+      ps = paramsOf(def, node);
+    for (const p of ps) {
       if (p.t === 'group') continue;
-      P[p.k] = node.params[p.k];
+      P[p.k] = node.params[p.k] ?? p.v;
     }
+    // a Block's published controls set the settings of the nodes inside it
+    const ov = this.overrides?.get(node.id);
+    if (ov) Object.assign(P, ov);
     for (const m of node.mods) {
-      const p = def.params.find(q => q.k === m.p);
-      if (!p) continue;
+      const p = ps.find(q => q.k === m.p);
+      if (!p || p.t !== 'range') continue;
       const mv = this.vals.get(m.src);
       if (mv === undefined) continue;
       const push = m.mode === 'add' ? mv : mv - 0.5;
@@ -445,7 +503,7 @@ export class Runner {
   paramUniforms(def, P) {
     const u = {};
     for (const p of def.params || []) {
-      if (p.t === 'group' || p.t === 'text') continue;
+      if (p.t === 'group' || p.t === 'text' || p.t === 'code') continue;
       const v = P[p.k];
       u['p_' + p.k] = p.t === 'color' ? hexRGB(v) : p.t === 'bool' ? (v ? 1 : 0) : +v;
     }

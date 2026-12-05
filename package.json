@@ -1,7 +1,7 @@
 {
   "name": "flux",
   "private": true,
-  "description": "Flux: a node-based visual effects studio that runs in the browser, phone first.",
+  "description": "Spectra: a node-based visual effects studio that runs in the browser, phone first.",
   "scripts": {
     "test": "node tests/run.js",
     "format": "prettier --write \"public/js/**/*.js\" tests/run.js",

@@ -1,4 +1,4 @@
-// Cloudflare deploy settings. Flux is a static site: Cloudflare serves the files in public/ as they are.
+// Cloudflare deploy settings. Spectra is a static site: Cloudflare serves the files in public/ as they are.
 // "name" must match the Worker that serves your site (empty-rain-1dd3), so pushes to GitHub update that same address.
 {
   "name": "empty-rain-1dd3",

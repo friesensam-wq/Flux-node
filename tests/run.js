@@ -1,11 +1,15 @@
-// Flux smoke tests. Runs the site in a headless browser and checks that:
+// Spectra smoke tests. Runs the site in a headless browser and checks that:
 //  1. every node type compiles and renders without errors,
 //  2. every Look loads without errors,
 //  3. on a phone-sized touch screen, nodes can be selected and dragged (also after a "lost" finger),
 //  4. loaded files are kept on the device across a reload,
-//  5. signal tools chain like CHOPs (Audio in -> Audio spectrum -> Trigger -> Lag) and drive sliders.
+//  5. signal tools chain like CHOPs (Audio in -> Audio spectrum -> Trigger -> Lag) and drive sliders,
+//  6. Shader code compiles live, reports errors on the right line and turns uniforms into controls,
+//  7. Blocks pack, run, publish controls, save, load and unpack,
+//  8. MIDI in reads controllers and learns, share links open safely, recordings come out as files.
 // Usage:  node tests/run.js            (needs Playwright with Chromium; no other setup)
-//         node tests/run.js nodes      (just one part: nodes, looks, signals, loops, touch or files)
+//         node tests/run.js nodes      (just one part: nodes, looks, signals, loops, shader, blocks, midi,
+//                                       share, record, touch or files)
 const http = require('http'),
   fs = require('fs'),
   path = require('path');
@@ -223,6 +227,445 @@ async function page(b, url, opts = {}) {
       );
       ok(res.errors === 0 && p.errs.length === 0, 'no errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
       await p.ctx.close();
+    }
+    if (!only || only === 'shader') {
+      console.log('Shader code');
+      const p = await page(b, url, { viewport: { width: 1280, height: 800 } });
+      const res = await p.evaluate(async () => {
+        const f = window.__flux,
+          g = f.graph;
+        const { shaderStatus, TEMPLATES, parseUniforms } = await import('./js/packs/shader-code.js');
+        for (const id of [...g.nodes.keys()]) g.remove(id);
+        g.cfg.height = 270;
+        const src = g.add('media'),
+          sh = g.add('glsl'),
+          o = g.add('output');
+        g.connect(src.id, sh.id, 0);
+        g.connect(sh.id, o.id, 0);
+        const run = (k = 2) => {
+          for (let i = 0; i < k; i++) f.runner.frame(1 / 30, new Set());
+        };
+        run();
+        const first = { ...shaderStatus.get(sh) };
+        const uniforms = parseUniforms(sh.params.code).map(q => q.k + ':' + q.t);
+        // a signal can drive a uniform's slider
+        const lfo = g.add('lfo');
+        const bound = !!g.bind(sh.id, 'u_amount', lfo.id, 1);
+        run();
+        const P = f.runner.effective(sh, (await import('./js/nodes.js')).NODE_TYPES.glsl);
+        const driven = P.u_amount !== sh.params.u_amount;
+        // every template compiles
+        const badT = [];
+        for (const t of TEMPLATES) {
+          sh.params.code = t.code;
+          run();
+          if (!shaderStatus.get(sh).ok) badT.push(t.n + ': ' + shaderStatus.get(sh).errors[0]?.msg);
+        }
+        // a pasted Shadertoy shader that declares its own uniforms and #version still works
+        sh.params.code =
+          '#version 300 es\nuniform float iTime;\nuniform vec3 iResolution;\nvoid mainImage(out vec4 c, in vec2 p){ c = vec4(p / iResolution.xy, .5 + .5 * sin(iTime), 1.); }';
+        run();
+        const toy = shaderStatus.get(sh).ok;
+        // a mistake on line 3 is reported on line 3, nothing crashes, and the last good version keeps running
+        sh.params.code = 'uniform float a; // 0, 1, 0.2\nvoid main() {\n  vec3 c = textur(uIn0, vUv).rgb;\n  fragColor = vec4(c, 1.);\n}';
+        run();
+        const bad = shaderStatus.get(sh);
+        const { W, H } = g.size();
+        const px = f.eng.snapshot(f.runner.res.get(o.id), W, H).data;
+        let lit = 0;
+        for (let i = 0; i < px.length; i += 4 * 61) lit += px[i] + px[i + 1] + px[i + 2];
+        // saving and loading keeps the code and the uniform values
+        sh.params.code = TEMPLATES[0].code;
+        sh.params.u_speed = 3.25;
+        const back = g.constructor.from(JSON.parse(JSON.stringify(g.toJSON())));
+        const bsh = [...back.nodes.values()].find(q => q.type === 'glsl');
+        return {
+          first,
+          uniforms,
+          bound,
+          driven,
+          badT,
+          toy,
+          bad: { ok: bad.ok, running: bad.running, line: bad.errors[0]?.line, msg: bad.errors[0]?.msg },
+          lit,
+          kept: bsh.params.code === TEMPLATES[0].code && bsh.params.u_speed === 3.25 && bsh.mods.length === 1,
+          errors: f.runner.errors.size,
+        };
+      });
+      ok(res.first.ok, 'the starting code compiles');
+      ok(
+        res.uniforms.join() === 'u_amount:range,u_speed:range,u_tint:color',
+        'declared uniforms become controls (' + res.uniforms.join(', ') + ')',
+      );
+      ok(res.bound && res.driven, 'a signal drives a uniform');
+      ok(res.badT.length === 0, 'every template compiles' + (res.badT.length ? ': ' + res.badT.join(' | ') : ''));
+      ok(res.toy, 'pasted Shadertoy code runs');
+      ok(!res.bad.ok && res.bad.line === 3 && res.bad.running, `a typo is reported on its own line (line ${res.bad.line}: ${res.bad.msg})`);
+      ok(res.lit > 0, 'the last working version keeps the picture alive');
+      ok(res.kept, 'code, uniform values and signals survive saving');
+      ok(res.errors === 0 && p.errs.length === 0, 'no errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
+      // the editor: typing shows errors in the gutter, a new uniform shows up as a slider
+      const ui = await p.evaluate(async () => {
+        const f = window.__flux,
+          g = f.graph;
+        const sh = [...g.nodes.values()].find(q => q.type === 'glsl');
+        f.editor.sync();
+        f.editor.select(sh.id);
+        await new Promise(r => setTimeout(r, 100));
+        return !!document.querySelector('#inspector .code-ta') && document.querySelectorAll('#inspector .dyn-form .row').length;
+      });
+      await p.fill(
+        '#inspector .code-ta',
+        'uniform float glow; // 0, 3, 1 "Glow amount"\nvoid main() {\n  fragColor = vec4(texture(uIn0, vUv).rgb * glow, 1.) +;\n}',
+      );
+      await p.waitForTimeout(900);
+      const ui2 = await p.evaluate(() => ({
+        status: document.querySelector('#inspector .code-status')?.className,
+        gutterErr: [...document.querySelectorAll('#inspector .code-gut span.err')].map(s => +s.textContent),
+        sliders: [...document.querySelectorAll('#inspector .dyn-form .row label')].map(l => l.textContent),
+        nodeErr: !!document.querySelector('.node.has-err'),
+      }));
+      ok(ui === 3, 'the code editor opens with one control per uniform');
+      ok(/bad/.test(ui2.status) && ui2.gutterErr.includes(3) && ui2.nodeErr, 'typing a mistake marks its line and the node');
+      ok(ui2.sliders.join() === 'Glow amount', 'a new uniform shows up as a slider with its label');
+      await p.ctx.close();
+    }
+    if (!only || only === 'blocks') {
+      console.log('Blocks (packed chains, like components)');
+      const p = await page(b, url, { viewport: { width: 1280, height: 800 } });
+      const res = await p.evaluate(async () => {
+        const f = window.__flux,
+          g = f.graph;
+        const B = await import('./js/packs/blocks.js');
+        const { innerOf } = await import('./js/graph.js');
+        for (const id of [...g.nodes.keys()]) g.remove(id);
+        g.cfg.height = 270;
+        const src = g.add('media', { x: 0 }),
+          k = g.add('kaleido', { x: 250 }),
+          bl = g.add('bloom', { x: 500, params: { amount: 1.7 } }),
+          o = g.add('output', { x: 750 }),
+          lfo = g.add('lfo', { x: 500, y: 250 });
+        g.connect(src.id, k.id, 0);
+        g.connect(k.id, bl.id, 0);
+        g.connect(bl.id, o.id, 0);
+        g.bind(bl.id, 'radius', lfo.id, 0.4);
+        f.runner.paused = true;
+        f.runner.t = 1.5;
+        const { W, H } = g.size();
+        const shot = () => {
+          for (let i = 0; i < 3; i++) f.runner.frame(1 / 30, new Set());
+          const d = f.eng.snapshot(f.runner.res.get(g.output().id), W, H).data;
+          const a = [];
+          for (let i = 0; i < d.length; i += 4 * 53) a.push(d[i] + d[i + 1] + d[i + 2]);
+          return a;
+        };
+        const before = shot();
+        const r = B.packChain(g, bl.id);
+        const blk = r.node;
+        const after = shot();
+        let diff = 0;
+        before.forEach((v, i) => (diff += Math.abs(v - after[i])));
+        diff /= before.length * 3;
+        const inner = innerOf(blk);
+        const insideTypes = [...inner.nodes.values()].map(q => q.type).sort();
+        const outsideTypes = [...g.nodes.values()].map(q => q.type).sort();
+        const exposed = blk.block.exposed.map(e => e.k);
+        // a published control drives the setting inside
+        const key = B.pubKey(bl.id, 'amount');
+        blk.params[key] = 3.5;
+        f.runner.frame(1 / 30, new Set());
+        const ib = [...inner.nodes.values()].find(q => q.type === 'bloom');
+        const seen = blk._runner.effective(ib, (await import('./js/nodes.js')).NODE_TYPES.bloom).amount;
+        // signals from outside can drive a published control
+        const lfo2 = g.add('lfo');
+        const outerBind = !!g.bind(blk.id, key, lfo2.id, 0.5);
+        // saving and loading keeps the inside
+        const back = g.constructor.from(JSON.parse(JSON.stringify(g.toJSON())));
+        const bb = [...back.nodes.values()].find(q => q.type === 'block');
+        const kept =
+          innerOf(bb).nodes.size === inner.nodes.size &&
+          bb.block.exposed.length === exposed.length &&
+          bb.params[key] === 3.5 &&
+          bb.mods.length === 1;
+        // My blocks
+        localStorage.removeItem('flux-blocks');
+        B.saveToLibrary(blk);
+        const lib = B.library();
+        const fromLib = g.add('block', { name: lib[0].name, block: lib[0].block, params: lib[0].params });
+        const libOK = innerOf(fromLib).nodes.size === inner.nodes.size && fromLib.params[key] === 3.5;
+        g.remove(fromLib.id);
+        // nested: pack inside a Block
+        const ik = [...inner.nodes.values()].find(q => q.type === 'kaleido');
+        const nested = B.packChain(inner, ik.id);
+        for (let i = 0; i < 3; i++) f.runner.frame(1 / 30, new Set());
+        const nestedOK = !!nested.node && f.runner.errors.size === 0;
+        // unpack both levels: the chain is back as it was
+        B.unpackBlock(inner, nested.node.id);
+        const un = B.unpackBlock(g, blk.id);
+        const chain = [];
+        for (let n = g.output(); n && n.inputs[0] != null; n = g.nodes.get(n.inputs[0])) chain.push(g.nodes.get(n.inputs[0]).type);
+        const ub = [...g.nodes.values()].find(q => q.type === 'bloom');
+        const unpacked = un.count === 3 && chain.join('>') === 'bloom>kaleido>media' && ub.params.amount === 3.5 && ub.mods.length === 1;
+        f.runner.paused = false;
+        return {
+          count: r.count,
+          diff,
+          insideTypes,
+          outsideTypes,
+          exposed,
+          seen,
+          outerBind,
+          kept,
+          libOK,
+          nestedOK,
+          unpacked,
+          errors: f.runner.errors.size,
+        };
+      });
+      ok(res.count === 3, `packing takes the chain and the signal driving it (${res.count} nodes)`);
+      ok(
+        res.insideTypes.join() === 'blockin,bloom,kaleido,lfo,output' && res.outsideTypes.join() === 'block,media,output',
+        'sources stay outside and plug into the Block',
+      );
+      ok(res.diff < 2, `the picture is the same before and after packing (difference ${res.diff.toFixed(2)})`);
+      ok(res.exposed.join() === 'thr,radius,amount', 'the main settings are published on the Block');
+      ok(Math.abs(res.seen - 3.5) < 1e-6 && res.outerBind, 'published controls drive the inside, and signals can drive them');
+      ok(res.kept, 'Blocks survive saving and loading');
+      ok(res.libOK, 'My blocks saves a Block and adds it again');
+      ok(res.nestedOK, 'Blocks can hold Blocks');
+      ok(res.unpacked, 'unpacking brings the nodes, wiring, values and signals back');
+      ok(res.errors === 0 && p.errs.length === 0, 'no errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
+      // editing inside: the path bar, the inner nodes and their previews, publishing from inside, undo stays inside
+      const ui = await p.evaluate(async () => {
+        const f = window.__flux,
+          g = f.graph;
+        const bl = [...g.nodes.values()].find(q => q.type === 'bloom');
+        f.editor.sync();
+        f.editor.cb.pack(bl);
+        const r = { node: [...g.nodes.values()].find(q => q.type === 'block') };
+        f.enterBlock(r.node);
+        await new Promise(res => setTimeout(res, 600));
+        const inside = document.querySelectorAll('#nodes .node').length;
+        const crumbs = document.querySelector('#crumbs')?.textContent;
+        const preview =
+          !!r.node._runner &&
+          [...f.editor.graph.nodes.keys()].every(id => r.node._runner.res.has(id) || f.editor.graph.nodes.get(id).type === 'lfo');
+        const ik = [...f.editor.graph.nodes.values()].find(q => q.type === 'kaleido');
+        f.editor.select(ik.id);
+        await new Promise(res => setTimeout(res, 50));
+        const pubs = document.querySelectorAll('#inspector .pub-btn').length;
+        document.querySelector('#inspector .pub-btn').click();
+        const published = r.node.block.exposed.some(e => e.id === ik.id);
+        document.querySelector('#undo').click();
+        await new Promise(res => setTimeout(res, 50));
+        const stillInside = f.focus.length === 1 && !!document.querySelector('#crumbs:not([hidden])');
+        const undone = !f.focus[0].block.exposed.some(e => e.id === ik.id);
+        document.querySelector('#crumbs .crumb-done').click();
+        await new Promise(res => setTimeout(res, 50));
+        return {
+          inside,
+          crumbs,
+          preview,
+          pubs,
+          published,
+          stillInside,
+          undone,
+          out: f.focus.length === 0 && document.querySelector('#crumbs').hidden,
+        };
+      });
+      ok(ui.inside === 5 && /Main graph/.test(ui.crumbs), 'opening a Block shows its nodes and the way back');
+      ok(ui.preview, 'nodes inside a Block preview live');
+      ok(ui.pubs > 3 && ui.published, 'any setting inside can be published from its ⊞ button');
+      ok(ui.stillInside && ui.undone, 'undo works inside a Block without leaving it');
+      ok(ui.out, 'Done goes back to the main graph');
+      ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
+      await p.ctx.close();
+    }
+    if (!only || only === 'midi') {
+      console.log('MIDI in');
+      const p = await page(b, url, { viewport: { width: 1280, height: 800 } });
+      const res = await p.evaluate(async () => {
+        const f = window.__flux,
+          g = f.graph,
+          m = f.midi;
+        for (const id of [...g.nodes.keys()]) g.remove(id);
+        const n = g.add('midi', { params: { num: 21, smooth: 0 } });
+        const v = () => (f.runner.frame(1 / 30, new Set()), f.runner.vals.get(n.id));
+        const v0 = v();
+        m.feed([0xb0, 21, 127]); // CC 21 full, channel 1
+        const v1 = v();
+        m.feed([0xb3, 21, 0]); // channel 4 back to 0: "any channel" follows the latest
+        const v2 = v();
+        n.params.chan = 1;
+        const v3 = v(); // channel 1 still holds 127
+        // learn: the next control that moves sets the node up
+        let learned = null;
+        m.learn = x => (learned = x);
+        m.feed([0x80, 60, 0]); // a key let go is ignored
+        m.feed([0x92, 60, 100]); // note 60 on channel 3
+        Object.assign(n.params, { kind: learned.kind, num: learned.num, chan: learned.ch + 1, notemode: 1 });
+        const held = v();
+        m.feed([0x82, 60, 0]);
+        const released = v();
+        n.params.notemode = 2;
+        const t0 = v();
+        m.feed([0x92, 60, 90]);
+        m.feed([0x82, 60, 0]);
+        const t1 = v();
+        m.feed([0x92, 60, 90]);
+        const toggled = t0 !== t1 && v() === t0;
+        Object.assign(n.params, { kind: 2, chan: 0 });
+        m.feed([0xe0, 0x7f, 0x7f]);
+        const bend = v();
+        return { v0, v1, v2, v3, learned, held, released, toggled, bend };
+      });
+      ok(
+        res.v0 === 0 && Math.abs(res.v1 - 1) < 1e-6 && res.v2 === 0 && Math.abs(res.v3 - 1) < 1e-6,
+        'knobs (CC) are read per channel and on any channel',
+      );
+      ok(res.learned?.kind === 1 && res.learned.num === 60 && res.learned.ch === 2, 'Learn picks up the next control that moves');
+      ok(res.held === 1 && res.released === 0 && res.toggled, 'keys can be held or toggled');
+      ok(Math.abs(res.bend - 1) < 1e-6, 'pitch bend is read');
+      ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
+      await p.ctx.close();
+    }
+    if (!only || only === 'share') {
+      console.log('Share links');
+      const p = await page(b, url, { viewport: { width: 1280, height: 800 } });
+      // the person's own project, which a shared link must not overwrite
+      const mine = await p.evaluate(async () => {
+        const f = window.__flux;
+        f.LOOKS[1].build(f.graph);
+        localStorage.setItem('flux3-graph', JSON.stringify(f.graph.toJSON()));
+        return localStorage.getItem('flux3-graph');
+      });
+      const link = await p.evaluate(async () => {
+        const f = window.__flux,
+          g = new f.graph.constructor();
+        const S = await import('./js/share.js');
+        f.LOOKS.find(l => l.name === 'Red liquid').build(g);
+        const sh = g.add('glsl', { x: 0, y: 400 });
+        sh.params.u_speed = 2.5;
+        const frag = await S.encodeGraph(g.toJSON());
+        const back = await S.decodeGraph('#' + frag);
+        const r = g.constructor.from(back);
+        const same = JSON.stringify(r.toJSON().nodes) === JSON.stringify(g.toJSON().nodes);
+        return { frag, same, raw: JSON.stringify(g.toJSON()).length, n: g.nodes.size };
+      });
+      ok(link.same, 'a graph comes back from its link exactly');
+      ok(link.frag.length < link.raw / 3, `links are compact (${link.frag.length} characters for ${link.raw} of graph)`);
+      const q = await page(b, url + '#' + link.frag, { viewport: { width: 1280, height: 800 } });
+      await q.evaluate(m => localStorage.setItem('flux3-graph', m), mine);
+      await q.reload();
+      await q.waitForSelector('.node', { timeout: 60000 });
+      await q.waitForTimeout(1200);
+      const opened = await q.evaluate(() => ({
+        bar: !document.querySelector('#shared-bar').hidden,
+        n: window.__flux.graph.nodes.size,
+        glsl: [...window.__flux.graph.nodes.values()].find(x => x.type === 'glsl')?.params.u_speed,
+      }));
+      await q.waitForTimeout(500);
+      const untouched = (await q.evaluate(() => localStorage.getItem('flux3-graph'))) === mine;
+      ok(opened.bar && opened.n === link.n && opened.glsl === 2.5, 'opening a link shows the shared effect');
+      ok(untouched, 'your own project is not overwritten while you look');
+      await q.click('#shared-close');
+      await q.waitForTimeout(400);
+      const back = await q.evaluate(m => {
+        const j = window.__flux.graph.toJSON(),
+          o = JSON.parse(m);
+        return (
+          j.nodes.map(n => n.type + n.id).join() === o.nodes.map(n => n.type + n.id).join() &&
+          !location.hash &&
+          document.querySelector('#shared-bar').hidden
+        );
+      }, mine);
+      ok(back, '“Back to my project” brings yours back');
+      await q.evaluate(f => (location.hash = f), link.frag);
+      await q.waitForTimeout(1200);
+      await q.click('#shared-keep');
+      await q.waitForTimeout(600);
+      const kept = await q.evaluate(
+        m => ({
+          saved: JSON.parse(localStorage.getItem('flux3-graph')).nodes.length,
+          prev:
+            JSON.parse(localStorage.getItem('flux3-graph-prev'))
+              .nodes.map(n => n.type + n.id)
+              .join() ===
+            JSON.parse(m)
+              .nodes.map(n => n.type + n.id)
+              .join(),
+          bar: document.querySelector('#shared-bar').hidden,
+        }),
+        mine,
+      );
+      ok(kept.saved === link.n && kept.prev && kept.bar, '“Make it mine” keeps it and sets your old project aside');
+      await q.evaluate(() => (location.hash = 'g=AAAA-not-a-real-link'));
+      await q.waitForTimeout(800);
+      const survived = await q.evaluate(() => window.__flux.graph.nodes.size);
+      ok(survived === link.n, 'a damaged link is refused without breaking anything');
+      // the Share dialog makes a working link
+      await q.click('#share-btn');
+      await q.waitForTimeout(400);
+      const dlgLink = await q.evaluate(() => document.querySelector('#share-url').value);
+      ok(/#g=/.test(dlgLink) && (await q.evaluate(() => document.querySelector('#share').open)), 'Share makes a link');
+      const errs = [...p.errs, ...q.errs].filter(e => !/damaged/.test(e));
+      ok(errs.length === 0, 'no console errors' + (errs.length ? ': ' + errs.slice(0, 3).join(' | ') : ''));
+      await p.ctx.close();
+      await q.ctx.close();
+    }
+    if (!only || only === 'record') {
+      console.log('Recording');
+      const p = await page(b, url, { viewport: { width: 1280, height: 800 } });
+      const pick = await p.evaluate(async () => {
+        const { pickVideoType } = await import('./js/delivery.js');
+        return {
+          safari: pickVideoType(t => t === 'video/mp4' || t.startsWith('video/mp4;codecs=avc1')),
+          firefox: pickVideoType(t => t.startsWith('video/webm')),
+          none: pickVideoType(() => false),
+          here: pickVideoType(),
+        };
+      });
+      ok(
+        /^video\/mp4/.test(pick.safari) && /^video\/webm/.test(pick.firefox) && pick.none === null,
+        'MP4 is preferred, WebM is the fallback',
+      );
+      await p.evaluate(() => (window.__flux.graph.cfg.height = 360));
+      await p.click('#record');
+      await p.waitForTimeout(1800);
+      const [dl] = await Promise.all([p.waitForEvent('download', { timeout: 15000 }), p.click('#record')]);
+      const name = dl.suggestedFilename(),
+        file = await dl.path(),
+        size = file ? fs.statSync(file).size : 0;
+      const head = file ? fs.readFileSync(file).subarray(4, 8).toString('latin1') : '';
+      ok(
+        name.endsWith(pick.here.includes('mp4') ? '.mp4' : '.webm') && size > 1000 && (!name.endsWith('.mp4') || head === 'ftyp'),
+        `a recording downloads as a real video file (${name}, ${Math.round(size / 1024)} KB)`,
+      );
+      ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
+      await p.ctx.close();
+      // on a phone, the finished file goes to the share sheet (Save Video / Save Image puts it in Photos)
+      const m = await page(b, url, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+      await m.evaluate(() => {
+        navigator.canShare = d => !!d?.files?.length;
+        navigator.share = async d => (window.__sharedFile = d.files[0].name + ' ' + d.files[0].type);
+      });
+      await m.evaluate(() => document.querySelector('[data-tab=output]').click());
+      await m.waitForTimeout(300);
+      await m.click('#save');
+      await m.waitForFunction(() => document.querySelector('#ready').open, null, { timeout: 15000 }).catch(() => {});
+      const sheet = await m.evaluate(() => ({
+        open: document.querySelector('#ready').open,
+        title: document.querySelector('#ready-title').textContent,
+      }));
+      await m.click('#ready-share');
+      await m.waitForTimeout(300);
+      const shared = await m.evaluate(() => [window.__sharedFile, document.querySelector('#ready').open]);
+      ok(
+        sheet.open && /picture/.test(sheet.title) && /\.png image\/png$/.test(shared[0]) && !shared[1],
+        'on a phone, the file goes to the share sheet to save to Photos',
+      );
+      ok(m.errs.length === 0, 'no console errors' + (m.errs.length ? ': ' + m.errs.slice(0, 3).join(' | ') : ''));
+      await m.ctx.close();
     }
     if (!only || only === 'touch') {
       console.log('Phone touch: select and drag nodes');

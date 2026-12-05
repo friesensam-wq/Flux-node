@@ -46,7 +46,8 @@ export class Engine {
     this.dpr = dpr;
   }
 
-  program(key, frag) {
+  // quiet: compile errors are expected (code a person is typing), so keep them out of the console
+  program(key, frag, quiet = false) {
     let p = this.programs.get(key);
     if (p) return p.ok ? p : null;
     const gl = this.gl;
@@ -57,7 +58,8 @@ export class Engine {
       if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
         const log = gl.getShaderInfoLog(s);
         this.errors[key] = log;
-        console.error('[flux] shader error in', key, '\n' + log);
+        if (!quiet) console.error('[flux] shader error in', key, '\n' + log);
+        gl.deleteShader(s);
         return null;
       }
       return s;
@@ -67,6 +69,8 @@ export class Engine {
     const vs2 = compile(gl.VERTEX_SHADER, vsrc);
     const fs = compile(gl.FRAGMENT_SHADER, fsrc);
     if (!vs2 || !fs) {
+      if (vs2) gl.deleteShader(vs2);
+      if (fs) gl.deleteShader(fs);
       this.programs.set(key, { ok: false });
       return null;
     }
@@ -76,13 +80,31 @@ export class Engine {
     gl.linkProgram(prog);
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
       this.errors[key] = gl.getProgramInfoLog(prog);
-      console.error('[flux] link error', key, this.errors[key]);
+      if (!quiet) console.error('[flux] link error', key, this.errors[key]);
+      gl.deleteProgram(prog);
+      gl.deleteShader(vs2);
+      gl.deleteShader(fs);
       this.programs.set(key, { ok: false });
       return null;
     }
+    gl.deleteShader(vs2);
+    gl.deleteShader(fs);
     p = { ok: true, prog, locs: new Map() };
     this.programs.set(key, p);
     return p;
+  }
+  // Compile without logging; returns { ok, log }. Later pass() calls with the same key reuse the program.
+  tryProgram(key, frag) {
+    const ok = !!this.program(key, frag, true);
+    return { ok, log: ok ? '' : this.errors[key] || 'The shader could not be compiled.' };
+  }
+  // Forget a program nobody uses any more (old versions of code being edited)
+  dropProgram(key) {
+    const p = this.programs.get(key);
+    if (!p) return;
+    if (p.ok) this.gl.deleteProgram(p.prog);
+    this.programs.delete(key);
+    delete this.errors[key];
   }
 
   loc(p, name) {
