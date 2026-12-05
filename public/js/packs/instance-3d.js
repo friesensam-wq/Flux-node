@@ -194,7 +194,7 @@ INST3D_NODES.push({
   inputNames: ['picture (drives the shapes)', 'reflections (optional)'],
   desc: 'TouchDesigner-style instancing: every cell of the picture becomes a real lit 3D shape. Bright parts grow, push out, turn or get bigger. Lay them out as a wall, a city floor, a planet, a tunnel you fly through, a floating cloud, or your own 3D scan. Real shadows, materials like chrome and glass, contact shadows, fog, depth blur and glow. Drag on the output screen to turn the camera, pinch to zoom.',
   actions: [
-    { id: 'loadscan', label: 'Load a 3D scan for "My 3D scan" (.glb or .ply)…' },
+    { id: 'loadscan', label: 'Load a 3D scan for "My 3D scan" (.glb, .ply or .zip)…' },
     { id: 'demoscan', label: 'Go back to the demo scan' },
   ],
   params: [
