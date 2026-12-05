@@ -1085,6 +1085,117 @@ const defs = [
       { k: 'out', type: 'output', col: 2, row: 0, in: ['b'] },
     ],
   },
+  // Particles (POPs): chains of particle nodes, emitter -> system -> forces -> shading -> render
+  {
+    name: 'Particle fountain',
+    note: 'A chainable particle system: a fountain that falls under gravity, bounces on the floor and cools from white to red over its life.',
+    nodes: [
+      {
+        k: 'e',
+        type: 'popemitprim',
+        col: 0,
+        row: 0,
+        p: { shape: 0, py: -0.7, rate: 9000, life: 3.5, speed: 1.6, spread: 0.18, outward: 0, color: '#ffffff' },
+      },
+      { k: 's', type: 'popsystem', col: 1, row: 0, in: ['e'], p: { gravity: -1.4, drag: 0.15 } },
+      { k: 'c', type: 'popcollide', col: 2, row: 0, in: ['s'], p: { shape: 0, cy: -0.75, bounce: 0.45, friction: 0.2 } },
+      { k: 'l', type: 'poplife', col: 3, row: 0, in: ['c'] },
+      { k: 'r', type: 'poppoint', col: 4, row: 0, in: ['l'], p: { size: 3, spin: 8 } },
+      { k: 'out', type: 'output', col: 5, row: 0, in: ['r'] },
+    ],
+  },
+  {
+    name: 'Liquid in a tank',
+    note: 'Particles become a splashing liquid (FLIP fluid) and are coloured by speed. Drag a finger on the output to stir the water.',
+    nodes: [
+      {
+        k: 'e',
+        type: 'popemitprim',
+        col: 0,
+        row: 0,
+        p: { shape: 7, py: 0.2, scale: 0.8, mode: 2, cap: 1, life: 30, lifevar: 0, speed: 0, spread: 0, outward: 0, color: '#3fa8ff' },
+      },
+      { k: 'f', type: 'popflip', col: 1, row: 0, in: ['e'] },
+      { k: 'v', type: 'popvel', col: 2, row: 0, in: ['f'], p: { c0: '#1550ff', c1: '#c8f4ff', max: 1.5 } },
+      { k: 'r', type: 'poppoint', col: 3, row: 0, in: ['v'], p: { size: 3.5, rx: 0, ry: 0, fadein: 0, fadeout: 0 } },
+      { k: 'out', type: 'output', col: 4, row: 0, in: ['r'] },
+    ],
+  },
+  {
+    name: 'Gather into shapes',
+    note: 'A cloud of particles pulled onto a heart, then a torus knot and back (Mesh attractor), drawing light trails as they fly.',
+    nodes: [
+      {
+        k: 'e',
+        type: 'popemitprim',
+        col: 0,
+        row: 0,
+        p: { shape: 5, scale: 2, rate: 6000, life: 6, speed: 0.05, outward: 0, color: '#ff6fb5' },
+      },
+      { k: 'n', type: 'popcurl', col: 1, row: 0, in: ['e'], p: { amount: 0.6 } },
+      { k: 'a', type: 'popattract', col: 2, row: 0, in: ['n'], p: { shape: 6, morph: 1, shape2: 3, mspeed: 0.12, size: 1.1 } },
+      { k: 'c', type: 'popcolor', col: 3, row: 0, in: ['a'], p: { mode: 1, c0: '#ff3a8c', c1: '#ffb0e0', c2: '#8f7bff' } },
+      { k: 'r', type: 'poptrails', col: 4, row: 0, in: ['c'], p: { len: 8, bright: 0.35, size: 2 } },
+      { k: 'out', type: 'output', col: 5, row: 0, in: ['r'] },
+    ],
+  },
+  {
+    name: 'Picture to dust',
+    note: 'The picture breaks into particles that each carry their own piece of it (Picture emitter + Texture) and blow away in the wind.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 2 } },
+      {
+        k: 'e',
+        type: 'popemittop',
+        col: 1,
+        row: 0,
+        in: ['m'],
+        p: { where: 2, rate: 5000, life: 5, speed: 0, spread: 0, outward: 0, depth: 0.2 },
+      },
+      { k: 't', type: 'popturb', col: 2, row: 0, in: ['e'], p: { amount: 0.8 } },
+      { k: 'w', type: 'popwind', col: 3, row: 0, in: ['t'], p: { wx: 0.8, wy: 0.25, grip: 0.4 } },
+      { k: 'r', type: 'poptexture', col: 4, row: 0, in: ['w', 'm'], p: { mode: 1, size: 12, piece: 0.03, rx: 0, ry: 0 } },
+      { k: 'out', type: 'output', col: 5, row: 0, in: ['r'] },
+    ],
+  },
+  {
+    name: 'Strange attractor',
+    note: 'Particles follow the Lorenz attractor (3D field), coloured by the direction they fly, leaving rainbow trails.',
+    nodes: [
+      { k: 'e', type: 'popemitprim', col: 0, row: 0, p: { shape: 5, scale: 1.4, rate: 4000, life: 6, speed: 0, outward: 0 } },
+      { k: 'f', type: 'popfield', col: 1, row: 0, in: ['e'], p: { field: 6, amount: 1, scale: 1 } },
+      { k: 'v', type: 'popvel', col: 2, row: 0, in: ['f'], p: { mode: 1 } },
+      { k: 'r', type: 'poptrails', col: 3, row: 0, in: ['v'], p: { len: 12, bright: 0.3, size: 1.5, spin: 10 } },
+      { k: 'out', type: 'output', col: 4, row: 0, in: ['r'] },
+    ],
+  },
+  {
+    name: 'Particle nebula',
+    note: 'Particles born on a donut drift in curl noise, take drifting colours (Noise) and are seen as glowing smoke (3D texture).',
+    nodes: [
+      { k: 'e', type: 'popemitmesh', col: 0, row: 0, p: { shape: 2, rate: 12000, life: 4, outward: 0.1, speed: 0.02 } },
+      { k: 'n', type: 'popcurl', col: 1, row: 0, in: ['e'], p: { amount: 1.5, scale: 1.2 } },
+      { k: 'c', type: 'popnoise', col: 2, row: 0, in: ['n'], p: { c0: '#3a6bff', c1: '#ff3a8c', scale: 1.5 } },
+      { k: 'r', type: 'pop3dtex', col: 3, row: 0, in: ['c'], p: { spin: 12, rx: 25 } },
+      { k: 'out', type: 'output', col: 4, row: 0, in: ['r'] },
+    ],
+  },
+  {
+    name: 'Constellation web',
+    note: 'A few hundred drifting particles joined by lines whenever they come close (Connect).',
+    nodes: [
+      {
+        k: 'e',
+        type: 'popemitprim',
+        col: 0,
+        row: 0,
+        p: { shape: 7, scale: 1.4, cap: 0, rate: 220, life: 8, speed: 0.06, spread: 1, outward: 0, color: '#9fdcff' },
+      },
+      { k: 'n', type: 'popcurl', col: 1, row: 0, in: ['e'], p: { amount: 0.4, scale: 0.8 } },
+      { k: 'r', type: 'popconnect', col: 2, row: 0, in: ['n'], p: { dist: 0.35, links: 10, bright: 1.2, size: 4, spin: 6 } },
+      { k: 'out', type: 'output', col: 3, row: 0, in: ['r'] },
+    ],
+  },
 ];
 
 export const LOOKS = defs.map(d => ({

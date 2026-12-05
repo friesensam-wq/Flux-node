@@ -65,13 +65,14 @@ vec3 ovGlow(vec2 uv){ vec3 s=vec3(0.); for(int i=0;i<12;i++){ float a=float(i)*.
 void main(){ vec3 c=T0(vUv)*p_dim; vec4 ov=texture(uOv,vUv); c=c*(1.-ov.a*.5)+ov.rgb*p_gain+ovGlow(vUv)*p_gain*.9; fragColor=vec4(c,1.); }`;
 
 // ---- shared 3D camera (same math as the 3D mesh node) ----------------------------------------
-const VIEW_PARAMS = () => [
+// Also used by the particle (POP) render nodes, which pass their own starting values.
+export const VIEW_PARAMS = ({ rx = 18, ry = -24, spin = 14, zoom = 0.85 } = {}) => [
   G('Turn and camera (keep these the same on nodes that should line up)'),
-  R('rx', 'Tilt X', -90, 90, 18, 1, '°'),
-  R('ry', 'Turn Y', -180, 180, -24, 1, '°'),
+  R('rx', 'Tilt X', -90, 90, rx, 1, '°'),
+  R('ry', 'Turn Y', -180, 180, ry, 1, '°'),
   R('rz', 'Roll Z', -180, 180, 0, 1, '°'),
-  R('spin', 'Auto spin', -60, 60, 14, 1, '°/s'),
-  R('zoom', 'Zoom', 0.3, 2.5, 0.85),
+  R('spin', 'Auto spin', -60, 60, spin, 1, '°/s'),
+  R('zoom', 'Zoom', 0.3, 2.5, zoom),
   R('cam', 'Perspective', 1.5, 12, 4.2),
 ];
 const viewOf = (c, P) => ({

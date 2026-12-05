@@ -34,6 +34,27 @@ link that opens live for anyone. Everything runs on the device with WebGL 2; not
     lattice's lines. Both nodes measure the same way (same Subject settings), and over a 3D render they take the flat
     picture in their second port to measure.
   - **Squares in 3D** breaks squares off the bright parts and sends them flying through space.
+- **Particles (POPs).** A chainable GPU particle system laid out like TouchDesigner's POP family, in five menu
+  sections. Particles flow along the wires from node to node like pictures do, and every node shows a preview of them.
+  - **System:** Particle system (gravity, drag, top speed, a box to bounce in or wrap round, time speed and freeze),
+    Multi spawn (joins up to four streams; each emitter keeps looping) and Group (sorts particles into group A or B
+    by a rule, so later nodes can work on one group).
+  - **Emitters:** Picture (TOP), Mask, Primitive, Mesh (shapes or your own 3D scan), Curve (shapes or a path drawn with
+    a finger) and Particle (POP) emitters.
+  - **Forces:** Axial, Buoyancy, Collision, Curl noise, Custom data, Avoid (a point, ball or your finger), Radial,
+    Wind, Flock, Follow surface, Follow curve, Turbulence, Optical flow (real movement in a video pushes them),
+    3D field (including Lorenz, Thomas and Aizawa attractors), Vortex, FLIP fluid (a real liquid solver: particles to
+    grid, pressure, back to particles) and Mesh attractor (gather into a shape or scan, and morph between two).
+  - **Shading:** Density, Life, Noise, Velocity, Colour, Scale, Orientation and Picture UV (TOP UV).
+  - **Render:** Point, Trails, Connect (lines between nearby particles), Mesh (lit 3D shapes with depth), Texture
+    (your own picture on every particle, whole or a piece each), 3D texture (particles poured into a volume and seen
+    as glowing smoke) and Kill area.
+
+  Forces and shading can work on all particles, one group, or more on some (by custom data, age or at random).
+  How it works is described at the top of `js/pops/core.js`: each stream is four float textures (position and age,
+  velocity and lifetime, colour, group/custom data/size), each node is one GPU pass, and each emitter starts the next
+  frame from where the end of its chain left its particles. Looks: Particle fountain, Liquid in a tank, Gather into
+  shapes, Picture to dust, Strange attractor, Particle nebula, Constellation web.
 
 ## Run it
 
@@ -52,12 +73,14 @@ Pushing to GitHub deploys the `public/` folder through Cloudflare (Workers Build
 ## Tests
 
 ```
-npm test             # or: node tests/run.js [nodes|looks|signals|loops|shader|blocks|midi|share|record|touch|files]
+npm test             # or: node tests/run.js [nodes|pops|looks|signals|loops|shader|blocks|midi|share|record|touch|files]
 ```
 
 Runs the site in headless Chromium (needs Playwright) and checks that:
 
 - every node type and every Look renders without errors;
+- particles fall under gravity, collide, die in a kill area, join with Multi spawn, flow as FLIP fluid, and shading
+  doesn't pile up from frame to frame;
 - signal chains, feedback loops and formulas work;
 - Shader code compiles, reports errors on the right line and turns uniforms into controls;
 - Blocks pack without changing the picture, publish controls, save, nest and unpack;
@@ -81,6 +104,7 @@ The website lives in `public/`; paths below are inside it.
 | `js/editor.js` | The node map: touch and mouse interaction, menus, the settings panel |
 | `js/kit.js` | Helpers for describing nodes (`R` slider, `S` menu, `C` colour, `B` switch, `T` text, `CODE` code editor, `G` group), `paramsOf` (a node's full settings, including ones it builds itself), categories, the shared GLSL prelude, colour helpers |
 | `js/nodes.js` | The core effect nodes, and the registry that collects every pack |
+| `js/pops/*.js` | The particle (POP) family: `core.js` (particle streams, passes, the shared renderer), `common.js`, `system-emit.js`, `forces.js`, `shade-render.js` |
 | `js/packs/*.js` | Effect packs, one file per family (3D, glitch, organic, particles, touch, scans…) |
 | `js/sources.js`, `js/mods.js` | Source nodes (footage, camera, text) and signal nodes |
 | `js/chops.js` | Signal tools that wire into each other like TouchDesigner's CHOPs: Audio in, Audio spectrum, Analyze, Trigger, Lag, Math, Logic, Speed, Count, Hold, Delay. Signals are worked out every frame in wiring order (`Runner.frame` in `graph.js`) |

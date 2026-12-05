@@ -8,7 +8,7 @@
 //  7. Blocks pack, run, publish controls, save, load and unpack,
 //  8. MIDI in reads controllers and learns, share links open safely, recordings come out as files.
 // Usage:  node tests/run.js            (needs Playwright with Chromium; no other setup)
-//         node tests/run.js nodes      (just one part: nodes, looks, signals, loops, shader, blocks, midi,
+//         node tests/run.js nodes      (just one part: nodes, pops, looks, signals, loops, shader, blocks, midi,
 //                                       share, record, touch or files)
 const http = require('http'),
   fs = require('fs'),
@@ -114,6 +114,136 @@ async function page(b, url, opts = {}) {
         return { n, bad };
       });
       ok(res.bad.length === 0, `${res.n} node types checked` + (res.bad.length ? `, broken: ${res.bad.join(', ')}` : ''));
+      ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
+      await p.ctx.close();
+    }
+    if (!only || only === 'pops') {
+      console.log('Particles (POPs) chain and simulate');
+      const p = await page(b, url, { viewport: { width: 900, height: 600 } });
+      const r = await p.evaluate(async () => {
+        const f = window.__flux,
+          g = f.graph,
+          gl = f.runner.eng.gl;
+        g.cfg.height = 360;
+        // read a node's particles back: { alive, ys, vs, rows, band(row0, rows) }
+        const read = id => {
+          const s = f.runner.rts.get(id)?.pop;
+          if (!s) return null;
+          const fb = gl.createFramebuffer(),
+            get = tex => {
+              gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+              gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+              const a = new Float32Array(256 * s.rows * 4);
+              gl.readPixels(0, 0, 256, s.rows, gl.RGBA, gl.FLOAT, a);
+              return a;
+            };
+          const P = get(s.P),
+            V = get(s.V),
+            C = get(s.C);
+          gl.deleteFramebuffer(fb);
+          const alive = [];
+          for (let i = 0; i < 256 * s.rows; i++) if (V[i * 4 + 3] > 0 && P[i * 4 + 3] < V[i * 4 + 3]) alive.push(i);
+          const avg = (A, k) => alive.reduce((t, i) => t + A[i * 4 + k], 0) / Math.max(1, alive.length);
+          return {
+            rows: s.rows,
+            n: alive.length,
+            my: avg(P, 1),
+            miny: Math.min(...alive.map(i => P[i * 4 + 1])),
+            maxy: Math.max(...alive.map(i => P[i * 4 + 1])),
+            red: avg(C, 0),
+            band: (r0, rr) => alive.filter(i => i >= r0 * 256 && i < (r0 + rr) * 256).length,
+          };
+        };
+        const build = (chain, frames) => {
+          for (const id of [...g.nodes.keys()]) g.remove(id);
+          f.runner.errors.clear();
+          const ids = [];
+          chain.forEach(([type, params, ins], i) => {
+            const n = g.add(type, { x: i * 250, params: params || {} });
+            ids.push(n.id);
+            (ins || (i ? [i - 1] : [])).forEach((k, slot) => g.connect(ids[k], n.id, slot));
+          });
+          const out = g.add('output', { x: chain.length * 250 });
+          g.connect(ids[ids.length - 1], out.id, 0);
+          for (let i = 0; i < frames; i++) f.runner.frame(1 / 30, new Set());
+          return ids;
+        };
+        const still = { shape: 0, speed: 0, spread: 0, outward: 0, rate: 3000, life: 10 };
+        const res = {};
+        let ids = build(
+          [
+            ['popemitprim', still],
+            ['popsystem', { gravity: -2, drag: 0 }],
+          ],
+          30,
+        );
+        res.gravity = read(ids[1]);
+        ids = build(
+          [
+            ['popemitprim', { ...still, py: 0.5 }],
+            ['popsystem', { gravity: -3, drag: 0 }],
+            ['popcollide', { shape: 0, cy: -0.3 }],
+          ],
+          60,
+        );
+        res.collide = read(ids[2]);
+        ids = build(
+          [
+            ['popemitprim', still],
+            ['popkill', { shape: 2, cy: 0.2, fade: 0 }],
+          ],
+          10,
+        );
+        res.kill = read(ids[1]);
+        ids = build(
+          [
+            ['popemitprim', { ...still, cap: 0 }],
+            ['popemitprim', { ...still, cap: 1, py: 0.5 }],
+            ['popmulti', {}, [0, 1]],
+            ['popsystem', { gravity: -2 }],
+          ],
+          30,
+        );
+        res.multi = read(ids[3]);
+        res.multiFirst = read(ids[0]);
+        ids = build(
+          [
+            ['popemitprim', { shape: 7, py: 0.3, mode: 2, cap: 0, life: 30, speed: 0, spread: 0, outward: 0 }],
+            ['popflip', {}],
+          ],
+          75,
+        );
+        res.flip = read(ids[1]);
+        ids = build(
+          [
+            ['popemitprim', { ...still, color: '#ffffff' }],
+            ['popcolor', { mode: 5, c0: '#808080' }],
+          ],
+          60,
+        );
+        res.tint = read(ids[1]);
+        res.errors = f.runner.errors.size;
+        res.multiBands = res.multi ? [res.multi.band(0, 16), res.multi.band(16, 64)] : [0, 0];
+        for (const k in res) if (res[k]?.band) delete res[k].band;
+        return res;
+      });
+      ok(r.gravity && r.gravity.n > 0 && r.gravity.my < -0.1, `gravity pulls particles down (mean height ${r.gravity?.my.toFixed(2)})`);
+      ok(
+        r.collide && r.collide.n > 0 && r.collide.miny >= -0.31,
+        `collision keeps them on the floor (lowest ${r.collide?.miny.toFixed(3)})`,
+      );
+      ok(r.kill && r.kill.n === 0, 'kill area removes particles');
+      ok(r.multi && r.multi.rows === 80 && r.multiBands[0] > 0 && r.multiBands[1] > 0, `multi spawn joins two systems (${r.multiBands})`);
+      ok(
+        r.multi && r.multiFirst && r.multiFirst.my < -0.05,
+        'emitters keep looping through a multi spawn (gravity downstream reaches them)',
+      );
+      ok(
+        r.flip && r.flip.n > 0 && r.flip.my < 0.2 && r.flip.miny >= -1,
+        `FLIP fluid falls and stays in the tank (mean height ${r.flip?.my.toFixed(2)})`,
+      );
+      ok(r.tint && r.tint.red > 0.3 && r.tint.red < 0.7, `shading does not pile up frame after frame (red ${r.tint?.red.toFixed(2)})`);
+      ok(r.errors === 0, 'no node errors');
       ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
       await p.ctx.close();
     }

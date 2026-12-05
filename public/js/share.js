@@ -77,7 +77,8 @@ export async function decodeGraph(hash) {
     throw new Error('That link is damaged. Ask for it again, or copy the whole link.');
   }
   if (m[1] === 'g') {
-    if (typeof DecompressionStream !== 'function') throw new Error('This browser is too old to open Spectra links. Update it and try again.');
+    if (typeof DecompressionStream !== 'function')
+      throw new Error('This browser is too old to open Spectra links. Update it and try again.');
     try {
       bytes = await through(bytes, new DecompressionStream('deflate-raw'));
     } catch (e) {
