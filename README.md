@@ -68,7 +68,13 @@ The camera, microphone, hand tracking and motion sensors need HTTPS (or `localho
 
 ## Deploy
 
-Pushing to GitHub deploys the `public/` folder through Cloudflare (Workers Builds), using `wrangler.jsonc`.
+Pushing to `main` deploys the `public/` folder through Cloudflare (Workers Builds), using `wrangler.jsonc`.
+
+The live site is the Cloudflare Worker named in `wrangler.jsonc`: **`empty-rain-1dd3`**. Every push updates that
+same address in place, so the link never changes. To open it, or to read the address off:
+
+> Cloudflare dashboard → **Workers & Pages** → **empty-rain-1dd3**. The address is at the top of that page, in the
+> form `https://empty-rain-1dd3.<account-subdomain>.workers.dev`.
 
 ## Tests
 
