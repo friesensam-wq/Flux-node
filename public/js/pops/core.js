@@ -13,6 +13,7 @@
 //   and gives birth to new ones. Forces and shading downstream then change that stream for this frame.
 // - Multi spawn joins streams into one; each emitter still gets its own rows back, so merged systems keep looping.
 import { hexRGB, paramDecls, R, S, C, G, W } from '../kit.js';
+import { stepTurn } from '../packs/wire-and-sparkle.js';
 
 export const PW = 256; // particles per texture row
 export const CAP_LABELS = ['4 thousand', '16 thousand', '65 thousand', '262 thousand'];
@@ -578,12 +579,15 @@ export function preview(c, s) {
 export function attach(c, s) {
   c.out.pop = s;
 }
-// the camera settings of a render node
-export const viewFrom = (c, P) => ({
-  rot: [(P.rx * Math.PI) / 180, ((P.ry + P.spin * c.t) * Math.PI) / 180, (P.rz * Math.PI) / 180],
-  zoom: P.zoom,
-  cam: P.cam,
-});
+// the camera settings of a render node (the turn is the shared stepped one: one axis at a time)
+export const viewFrom = (c, P) => {
+  const [dx, dy] = stepTurn(c.t, P);
+  return {
+    rot: [((P.rx + dx) * Math.PI) / 180, ((P.ry + dy) * Math.PI) / 180, (P.rz * Math.PI) / 180],
+    zoom: P.zoom,
+    cam: P.cam,
+  };
+};
 export const CAM_GLSL_EXPORT = CAM_GLSL;
 
 const NO_FLOAT = `#version 300 es

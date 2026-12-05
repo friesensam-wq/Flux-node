@@ -191,7 +191,7 @@ const topUV = opDef({
 });
 
 // ================================================================================================ Render
-const VIEW = () => VIEW_PARAMS({ rx: 10, ry: -15, spin: 0, zoom: 0.85 });
+const VIEW = () => VIEW_PARAMS({ rx: 0, ry: 0, turn: 0, spin: 10, swing: 20, zoom: 0.85 });
 const BG_PARAMS = () => [
   G('Background'),
   S('bg', 'Behind the particles', ['Black', 'The picture in the second port', 'A colour'], 0),

@@ -3,7 +3,7 @@
 // color wash, sparkle dust and the repel orb.
 // The wire cube, 3D points and 3D dust share the same camera math and default turn, so chained or layered
 // together they stay locked inside each other.
-import { R, S, C, B, G, hexRGB as hex, rgba } from '../kit.js';
+import { R, S, C, B, G, W, hexRGB as hex, rgba } from '../kit.js';
 export const FX10_NODES = [];
 const add = d => FX10_NODES.push(d);
 
@@ -11,17 +11,18 @@ const hash = n => {
   const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
   return x - Math.floor(x);
 };
-function canvasFor(c) {
+function canvasFor(c, key = 'cv', scale = 1) {
   const s = c.state,
-    W = c.out.w,
-    H = c.out.h;
-  if (!s.cv) s.cv = document.createElement('canvas');
-  if (s.cv.width !== W || s.cv.height !== H) {
-    s.cv.width = W;
-    s.cv.height = H;
+    W = Math.max(8, Math.round(c.out.w * scale)),
+    H = Math.max(8, Math.round(c.out.h * scale));
+  if (!s[key]) s[key] = document.createElement('canvas');
+  const cv = s[key];
+  if (cv.width !== W || cv.height !== H) {
+    cv.width = W;
+    cv.height = H;
     s.dirty = true;
   }
-  return s.cv.getContext('2d');
+  return cv.getContext('2d');
 }
 function due(c, fps) {
   const s = c.state;
@@ -66,23 +67,55 @@ void main(){ vec3 c=T0(vUv)*p_dim; vec4 ov=texture(uOv,vUv); c=c*(1.-ov.a*.5)+ov
 
 // ---- shared 3D camera (same math as the 3D mesh node) ----------------------------------------
 // Also used by the particle (POP) render nodes, which pass their own starting values.
-export const VIEW_PARAMS = ({ rx = 18, ry = -24, spin = 14, zoom = 0.85 } = {}) => [
+export const VIEW_PARAMS = ({ rx = 18, ry = -24, spin = 14, zoom = 0.85, turn = 3, swing = 24 } = {}) => [
   G('Turn and camera (keep these the same on nodes that should line up)'),
+  S('turn', 'How it turns', TURN_MODES, turn),
   R('rx', 'Tilt X', -90, 90, rx, 1, '°'),
   R('ry', 'Turn Y', -180, 180, ry, 1, '°'),
   R('rz', 'Roll Z', -180, 180, 0, 1, '°'),
-  R('spin', 'Auto spin', -60, 60, spin, 1, '°/s'),
+  R('spin', 'Turn speed', -60, 60, spin, 1, '°/s'),
+  W(R('swing', 'How far it turns', 2, 90, swing, 1, '°'), { turn: [0, 1, 2] }),
   R('zoom', 'Zoom', 0.3, 2.5, zoom),
   R('cam', 'Perspective', 1.5, 12, 4.2),
 ];
-const viewOf = (c, P) => ({
-  rot: [(P.rx * Math.PI) / 180, ((P.ry + P.spin * c.t) * Math.PI) / 180, (P.rz * Math.PI) / 180],
-  scale: P.zoom,
-  cam: P.cam,
-  asp: c.aspect,
-  W: c.out.w,
-  H: c.out.h,
-});
+export const TURN_MODES = [
+  'One at a time: turn, then tilt',
+  'Turn left and right only',
+  'Tilt up and down only',
+  'Keep spinning round',
+  'Hold still',
+];
+// How much to turn right now, as [tilt°, turn°] added to the Tilt X and Turn Y settings.
+// In the stepped modes the shape turns on ONE axis at a time: it swings round, settles, then tilts, and settles
+// again, so the flat faces stay square to the screen instead of sitting on a constant diagonal.
+export function stepTurn(t, P) {
+  const m = P.turn === undefined ? 3 : P.turn | 0,
+    sp = P.spin ?? 0,
+    S = P.swing ?? 24;
+  if (m === 4) return [0, 0];
+  if (m === 3) return [0, sp * t];
+  const beat = Math.max(0.3, Math.abs(S) / Math.max(1, Math.abs(sp))) / 0.62;
+  const ph = t / beat,
+    k = ((Math.floor(ph) % 4) + 4) % 4;
+  let f = Math.min(1, (((ph % 1) + 1) % 1) / 0.62);
+  f = f * f * (3 - 2 * f); // ease in and out, then hold until the next beat
+  const amt = S * (sp < 0 ? -1 : 1),
+    there = k % 2 === 0 ? f : 1 - f;
+  if (m === 1) return [0, amt * there];
+  if (m === 2) return [amt * there, 0];
+  return k < 2 ? [0, amt * there] : [amt * there, 0]; // two beats turning, then two beats tilting
+}
+const viewOf = (c, P) => {
+  const [dx, dy] = stepTurn(c.t, P);
+  return {
+    rot: [((P.rx + dx) * Math.PI) / 180, ((P.ry + dy) * Math.PI) / 180, (P.rz * Math.PI) / 180],
+    scale: P.zoom,
+    cam: P.cam,
+    asp: c.aspect,
+    W: c.out.w,
+    H: c.out.h,
+  };
+};
 function rotv([x, y, z], r) {
   const cx = Math.cos(r[0]),
     sx = Math.sin(r[0]),
@@ -1186,10 +1219,11 @@ void main(){ vec3 base=T0(vUv); float inBox=0.; vec2 asp=vec2(uAspect,1.);
     R('thr', 'Drop dark blocks', 0, 0.8, 0.06),
     R('vgain', 'Block brightness', 0.3, 3, 1.4),
     G('Turning'),
-    S('axis', 'Turn on', ['Y axis', 'X axis', 'Both'], 0),
-    R('spin', 'Spin speed', -90, 90, 25, 1, '°/s'),
-    R('tilt', 'Tilt', -60, 60, 15, 1, '°'),
-    R('stagger', 'Each box turns differently', 0, 1, 0.6),
+    S('axis', 'Turn on', [...TURN_MODES, 'Keep spinning, tilted'], 0),
+    R('spin', 'Turn speed', -90, 90, 25, 1, '°/s'),
+    W(R('swing', 'How far it turns', 2, 90, 26, 1, '°'), { axis: [0, 1, 2] }),
+    R('tilt', 'Extra tilt', -60, 60, 0, 1, '°'),
+    R('stagger', 'Each box turns differently', 0, 1, 0),
     G('Wire box'),
     R('pad', 'Box padding', 1, 1.6, 1.1),
     R('lat', 'Lattice lines', 0, 8, 3, 1),
@@ -1280,9 +1314,14 @@ void main(){ vec3 base=T0(vUv); float inBox=0.; vec2 asp=vec2(uAspect,1.);
     const pm = e.program('3d:voxelboxes', { vert: VOX_VERT, frag: VOX_FRAG });
     ctx.clearRect(0, 0, W, H);
     const rots = s.regs.map((r, i) => {
-      const a = ((P.spin * c.t + i * 47 * P.stagger) * Math.PI) / 180,
-        tl = ((P.tilt + Math.sin(c.t * 0.5 + i) * 6 * P.stagger) * Math.PI) / 180;
-      return P.axis < 0.5 ? [tl, a, 0] : P.axis < 1.5 ? [a, tl, 0] : [a * 0.7, a, 0];
+      // each box turns the same way, a beat apart at most, so they read as one scene and not as loose confetti
+      const off = i * 0.45 * P.stagger;
+      if (P.axis > 4.5) {
+        const a = ((P.spin * c.t + i * 47 * P.stagger) * Math.PI) / 180;
+        return [((P.tilt + 15) * Math.PI) / 180, a, 0];
+      }
+      const [dx, dy] = stepTurn(c.t - off, { turn: P.axis | 0, spin: P.spin, swing: P.swing });
+      return [((P.tilt + dx) * Math.PI) / 180, (dy * Math.PI) / 180, 0];
     });
     if (pm && c.ins[0]) {
       gl.useProgram(pm.prog);
@@ -1379,8 +1418,21 @@ vec3 rotv3(vec3 p, vec3 r){ float cx=cos(r.x),sx=sin(r.x),cy=cos(r.y),sy=sin(r.y
   p=vec3(p.x,p.y*cx-p.z*sx,p.y*sx+p.z*cx); p=vec3(p.x*cy+p.z*sy,p.y,-p.x*sy+p.z*cy); return vec3(p.x*cz-p.y*sz,p.x*sz+p.y*cz,p.z); }
 vec3 unrot3(vec3 p, vec3 r){ float cx=cos(r.x),sx=sin(r.x),cy=cos(r.y),sy=sin(r.y),cz=cos(r.z),sz=sin(r.z);
   p=vec3(p.x*cz+p.y*sz,-p.x*sz+p.y*cz,p.z); p=vec3(p.x*cy-p.z*sy,p.y,p.x*sy+p.z*cy); return vec3(p.x,p.y*cx+p.z*sx,-p.y*sx+p.z*cx); }
+// the same stepped turn as stepTurn() in JS: one axis at a time, so flat faces stay square to the screen
+vec2 turnNow(){
+  int m=int(p_turn+.5); float sp=p_spin, S=p_swing;
+  if(m==4) return vec2(0.);
+  if(m==3) return vec2(0.,sp*uTime);
+  float beat=max(.3,abs(S)/max(1.,abs(sp)))/.62;
+  float ph=uTime/beat, k=mod(floor(ph),4.);
+  float f=min(1.,fract(ph)/.62); f=f*f*(3.-2.*f);
+  float amt=S*(sp<0.?-1.:1.), there= mod(k,2.)<.5? f : 1.-f;
+  if(m==1) return vec2(0.,amt*there);
+  if(m==2) return vec2(amt*there,0.);
+  return k<2. ? vec2(0.,amt*there) : vec2(amt*there,0.);
+}
 void viewRay(out vec3 ro, out vec3 rd){
-  vec3 r=radians(vec3(p_rx,p_ry+p_spin*uTime,p_rz)); vec2 s=(vUv-.5)*2.;
+  vec2 tn=turnNow(); vec3 r=radians(vec3(p_rx+tn.x,p_ry+tn.y,p_rz)); vec2 s=(vUv-.5)*2.;
   ro=unrot3(vec3(0.,0.,p_cam),r)/p_zoom; rd=normalize(unrot3(vec3(s.x*uAspect,s.y,-p_cam),r)); }
 // turn a ray into a panel's own frame: panel centred at c, turned by a around Y, then tipped by b around X
 void toPanel(inout vec3 ro, inout vec3 rd, vec3 c, float a, float b){
@@ -1442,7 +1494,7 @@ add({
   params: [
     G('Bands'),
     R('bands', 'Bands', 1, 8, 3, 1),
-    R('turn', 'Turn', 0, 90, 32, 1, '°'),
+    R('swivel', 'Turn', 0, 90, 32, 1, '°'),
     R('tip', 'Tip forward', 0, 45, 8, 1, '°'),
     R('speed', 'Turn speed', 0, 2, 0.35),
     R('gap', 'Gap between bands', 0, 0.15, 0.02),
@@ -1461,7 +1513,7 @@ void main(){
   for(int i=0;i<8;i++){ if(i>=B) break;
     float fi=float(i), y0=-1.+2.*fi/float(B), y1=-1.+2.*(fi+1.)/float(B), yc=(y0+y1)*.5, hh=(y1-y0)*.5-p_gap;
     float sgn=mod(fi,2.)<.5?1.:-1.;
-    float a=radians(p_turn)*sin(uTime*p_speed*(1.+.31*fi)+fi*2.1)*sgn;
+    float a=radians(p_swivel)*sin(uTime*p_speed*(1.+.31*fi)+fi*2.1)*sgn;
     float b=radians(p_tip)*sin(uTime*p_speed*.7+fi*1.3);
     vec3 ro=RO, rd=RD; toPanel(ro,rd,vec3(0.,yc,0.),a,b);
     if(abs(rd.z)<1e-4) continue;
@@ -1490,7 +1542,7 @@ const eighth = h => Math.round(h * 8) / 8;
 const fracLabel = v => v.toFixed(3).replace(/0+$/, '').replace(/\.$/, '');
 const MEASURE_PARAMS = () => [
   G('Subject (keep these the same on Wire lattice 3D and 3D axes)'),
-  R('parts', 'Parts to box', 1, 5, 3, 1),
+  R('parts', 'Parts to box', 1, 12, 2, 1),
   R('thr', 'What counts as the subject', 0, 1, 0.22),
   R('depth', 'Depth (match Depth ghost 3D)', 0, 2.5, 0.9),
 ];
@@ -1585,6 +1637,124 @@ function pictureColor(s, x, y, W, H, a, k) {
     gy = Math.max(0, Math.min(s.g.gh - 1, ((y / H) * s.g.gh) | 0));
   return s.g.col(gy * s.g.gw + gx, a, k);
 }
+// the grid cell under a screen point: its colour, lifted and a little desaturated so a line reads as light
+// sitting in the picture rather than as a smear of it, and its brightness (which the measuring turns into depth)
+function pixAt(s, x, y, W, H) {
+  if (!s.g) return { rgb: [230, 236, 248], l: 0.5 };
+  const g = s.g,
+    gx = Math.max(0, Math.min(g.gw - 1, ((x / W) * g.gw) | 0)),
+    gy = Math.max(0, Math.min(g.gh - 1, ((y / H) * g.gh) | 0)),
+    o = gy * g.gw + gx;
+  let r = g.RGB[o * 3],
+    b2 = g.RGB[o * 3 + 1],
+    b3 = g.RGB[o * 3 + 2];
+  // lift only as far as it takes to keep a line visible over a dark cell, and keep the hue: a line that has
+  // the colour of the picture under it sits in the image, where a washed-out grey one sits on top of it
+  const mx = Math.max(r, b2, b3) || 1,
+    k = Math.max(1, 96 / mx);
+  return { rgb: [Math.min(255, r * k) | 0, Math.min(255, b2 * k) | 0, Math.min(255, b3 * k) | 0], l: g.L[o] };
+}
+
+// ---- depth-graded lines ---------------------------------------------------------------------
+// A lattice only reads as real space when distance shows in it: edges at the back faint and hair-thin, edges
+// at the front crisp, and the subject standing among them instead of underneath them. So lines are collected
+// first and drawn afterwards, sorted into depth bands. Each band is stroked once, at its own opacity and
+// width, from the back forwards — which grades the depth and is also far quicker than stroking every edge
+// on its own.
+const Z_BANDS = 7;
+const WHITE = [255, 255, 255];
+// A lattice whose every line is a different colour reads as confetti. Blending each sampled colour part of
+// the way towards one warm off-white keeps the hint of the picture in it — pink over petals, green over
+// leaves — while letting the whole web read as a single material.
+const UNITONE = [206, 166, 164];
+function tone(rgb, P) {
+  const u = P.unify === undefined ? 0 : P.unify;
+  if (u <= 0.001) return rgb;
+  return [(rgb[0] + (UNITONE[0] - rgb[0]) * u) | 0, (rgb[1] + (UNITONE[1] - rgb[1]) * u) | 0, (rgb[2] + (UNITONE[2] - rgb[2]) * u) | 0];
+}
+const newBag = () => ({ s: [], d: [] });
+// Two layers: what passes in front of the subject and what runs behind it. Keeping them apart lets the
+// composite hide the ones behind, so the boxes wrap the subject instead of being painted over it.
+const newLayers = () => ({ front: newBag(), back: newBag(), lo: Infinity, hi: -Infinity });
+function note(L, z) {
+  if (z < L.lo) L.lo = z;
+  if (z > L.hi) L.hi = z;
+}
+const behindTest = (s, p3, V, P) => depthOf(pixAt(s, p3[0], p3[1], V.W, V.H).l, P.depth);
+function addEdge(L, a, b, V, P, s, wmul = 1, fixed = null) {
+  const p = proj(a, V),
+    q = proj(b, V);
+  if (p[3] > P.cam * 0.9 || q[3] > P.cam * 0.9) return;
+  const mid = [(p[0] + q[0]) * 0.5, (p[1] + q[1]) * 0.5],
+    px = pixAt(s, mid[0], mid[1], V.W, V.H),
+    z = (p[3] + q[3]) * 0.5,
+    B = (a[2] + b[2]) * 0.5 >= depthOf(px.l, P.depth) - 0.02 ? L.front : L.back;
+  B.s.push([p[0], p[1], q[0], q[1], z, fixed || tone(px.rgb, P), wmul]);
+  note(L, z);
+}
+function addDot(L, p3, V, P, s, r, fixed = null) {
+  const p = proj(p3, V);
+  if (p[3] > P.cam * 0.9) return null;
+  const px = pixAt(s, p[0], p[1], V.W, V.H),
+    B = p3[2] >= depthOf(px.l, P.depth) - 0.02 ? L.front : L.back;
+  B.d.push([p[0], p[1], r * p[2], p[3], fixed || tone(px.rgb, P)]);
+  note(L, p[3]);
+  return p;
+}
+// o: { alpha, lw, far (how much is left of the opacity at the very back), thin (same for the width) }
+// Both layers are graded over one shared depth range, so the fade carries on smoothly across the subject.
+function flushBag(B, ctx, o, L) {
+  if (!B.s.length && !B.d.length) return;
+  const span = Math.max(1e-4, L.hi - L.lo),
+    groups = new Map();
+  for (const g of B.s) {
+    const band = Math.min(Z_BANDS - 1, (((g[4] - L.lo) / span) * Z_BANDS) | 0),
+      c = g[5],
+      wk = Math.round(g[6] * 4);
+    // one stroke per depth band, colour and width, so a few dozen strokes cover thousands of edges
+    const key = ((band * 9 + wk) << 9) | ((c[0] >> 5) << 6) | ((c[1] >> 5) << 3) | (c[2] >> 5);
+    let a = groups.get(key);
+    if (!a) groups.set(key, (a = { band, c, w: g[6], segs: [] }));
+    a.segs.push(g);
+  }
+  for (const grp of [...groups.values()].sort((x, y) => x.band - y.band)) {
+    const f = (grp.band + 0.5) / Z_BANDS, // 0 at the very back, 1 at the front
+      haze = o.far + (1 - o.far) * f * f; // quadratic, so the back of the lattice really does recede
+    ctx.strokeStyle = `rgba(${grp.c[0]},${grp.c[1]},${grp.c[2]},${(o.alpha * haze).toFixed(3)})`;
+    ctx.lineWidth = Math.max(0.35, o.lw * grp.w * (o.thin + (1 - o.thin) * f));
+    ctx.beginPath();
+    for (const g of grp.segs) {
+      ctx.moveTo(g[0], g[1]);
+      ctx.lineTo(g[2], g[3]);
+    }
+    ctx.stroke();
+  }
+  for (const d of B.d) {
+    const f = (d[3] - L.lo) / span,
+      haze = o.far + (1 - o.far) * f * f;
+    ctx.fillStyle = `rgba(${d[4][0]},${d[4][1]},${d[4][2]},${(o.alpha * haze).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(d[0], d[1], Math.max(0.5, d[2] * (0.6 + 0.4 * f)), 0, 7);
+    ctx.fill();
+  }
+}
+// Puts the two layers back together around the subject: the lines behind it are swallowed where it is
+// bright and show through where it is dark, the subject sits in the middle, the lines in front go over
+// everything. A tight bloom on the front layer only; a wide haze over the whole frame is what makes this
+// kind of effect look cheap.
+const OV2 = `uniform sampler2D uOvB, uOvF;
+vec3 bloom(sampler2D t, vec2 uv){ vec3 s=vec3(0.); for(int i=0;i<10;i++){ float a=float(i)*.6283+.3;
+  for(int r=1;r<=2;r++){ vec2 o=vec2(cos(a),sin(a))*float(r*r)*.0016*vec2(1./uAspect,1.); vec4 q=texture(t,uv+o); s+=q.rgb*q.a/float(r); } } return s/11.; }
+void main(){
+  vec3 pic=T0(vUv); vec3 c=pic*p_dim;
+  vec4 ob=texture(uOvB,vUv), of=texture(uOvF,vUv);
+  float occ=smoothstep(.015,.30,dot(pic,vec3(.299,.587,.114)))*p_occ;
+  c+=ob.rgb*p_gain*(1.-occ);
+  c=c*(1.-of.a*.30)+of.rgb*p_gain;
+  // the bloom is twenty taps a pixel: skip it outright when it is turned off rather than multiply by zero
+  if(p_glow>.002) c+=bloom(uOvF,vUv)*p_gain*p_glow;
+  fragColor=vec4(c,1.);
+}`;
 
 // ------------------------------------------------------------------ wire lattice 3D
 add({
@@ -1595,45 +1765,72 @@ add({
   optionalInput: true,
   inputNames: ['picture', 'measure (optional)'],
   desc: 'Measures your subject in 3D: each part of it gets a wire box snapped to eighths of the frame, its depth taken from the picture. The core of the main boxes gets a bright frame ruled at eighths and labelled 0.375 / 0.5 / 0.625; the thin lattice is that frame echoed back in depth. Pair it with 3D axes using the same Subject settings. Over a 3D render, plug the flat picture into the second port so the measuring is done on it.',
-  frags: { main: OV },
+  frags: { main: OV2 },
   params: [
     G('Frames'),
     R('bright', 'Bright frames', 0, 5, 1, 1),
     B('rules', 'Middle rule', true),
     B('labels', 'Number labels', true),
-    R('echo', 'Echoes behind', 0, 10, 4, 1),
-    R('echod', 'Echo spacing', 0.02, 0.5, 0.12),
-    R('subs', 'Measured sub-boxes', 0, 24, 6, 1),
+    R('lead', 'Leader lines', 0, 0.6, 0.16),
+    R('echo', 'Echoes behind', 0, 12, 3, 1),
+    R('echod', 'Echo spacing', 0.02, 0.5, 0.14),
+    R('taper', 'Echoes shrink as they go back', 0, 0.3, 0.06),
+    G('Lattice'),
+    R('field', 'Lattice boxes', 0, 260, 170, 5),
+    R('spread', 'How far it reaches past the subject', 0, 0.6, 0.16),
+    R('deep', 'How deep it goes', 0.1, 2, 0.7),
+    R('slab', 'Box thickness', 0.03, 0.6, 0.12),
     S('cmode', 'Thin line color', ['From picture', 'White'], 0),
-    R('alpha', 'Thin line opacity', 0.05, 1, 0.35),
-    R('lw', 'Line width', 0.4, 3, 0.9, 0.1),
-    R('dot', 'Corner dots', 0, 6, 2.2, 0.5),
+    R('unify', 'Blend lines to one color', 0, 1, 0.6),
+    G('Depth'),
+    R('alpha', 'Thin line opacity', 0.05, 1, 0.12),
+    R('fog', 'Fade with distance', 0, 1, 0.92),
+    R('occ', 'Subject hides what is behind it', 0, 1, 0.85),
+    R('lw', 'Line width', 0.4, 3, 0.55, 0.1),
+    R('dot', 'Corner dots', 0, 6, 1.5, 0.5),
+    G('Picture'),
     R('dim', 'Picture brightness', 0, 1.2, 1),
     R('gain', 'Brightness', 0.3, 3, 1),
+    R('glow', 'Bloom on the bright frame', 0, 3, 0.5),
     ...MEASURE_PARAMS(),
-    ...VIEW_PARAMS(),
+    ...VIEW_PARAMS({ rx: 0, ry: 0, turn: 0, spin: 10, swing: 20, zoom: 0.8 }),
   ],
   render(c) {
     const s = c.state,
       P = c.P,
       W = c.out.w,
       H = c.out.h,
-      ctx = canvasFor(c),
-      V = viewOf(c, P),
+      // the overlay is capped: hairlines gain nothing above this and the upload is the expensive part
+      sc = Math.min(1, 1280 / Math.max(W, 1)),
+      bctx = canvasFor(c, 'cvB', sc),
+      fctx = canvasFor(c, 'cvF', sc),
+      CW = bctx.canvas.width,
+      CH = bctx.canvas.height,
+      V = { ...viewOf(c, P), W: CW, H: CH },
       A = c.aspect,
       boxes = measured(c, P, 56),
-      lw = (P.lw * H) / 900,
-      thin = (x, y, k = 1) => (P.cmode < 0.5 ? pictureColor(s, x, y, W, H, P.alpha * k, 1.8) : `rgba(255,255,255,${P.alpha * k})`);
-    ctx.clearRect(0, 0, W, H);
-    ctx.font = `${Math.max(8, Math.round(H / 64))}px ui-monospace,Menlo,monospace`;
-    boxes.forEach((b, i) => {
-      const w = (u, v, z) => toWorld(A, u, v, z),
-        bright = i < (P.bright | 0),
-        mid = proj(w((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, b.z1), V);
-      // the thin lattice: the box itself, and its front frame echoed back in depth
-      ctx.lineWidth = lw;
-      ctx.strokeStyle = thin(mid[0], mid[1]);
-      ctx.beginPath();
+      lw = (P.lw * CH) / 900,
+      L = newLayers(),
+      white = P.cmode > 0.5 ? WHITE : null;
+    bctx.clearRect(0, 0, CW, CH);
+    fctx.clearRect(0, 0, CW, CH);
+    const w = (u, v, z) => toWorld(A, u, v, z),
+      edge = (a, b, wm = 1) => addEdge(L, a, b, V, P, s, wm, white);
+    // the whole subject, as one box: the bright frame measures all of it, and the lattice gathers on it
+    let U = null;
+    for (const b of boxes)
+      U = U
+        ? {
+            x0: Math.min(U.x0, b.x0),
+            x1: Math.max(U.x1, b.x1),
+            y0: Math.min(U.y0, b.y0),
+            y1: Math.max(U.y1, b.y1),
+            z0: Math.min(U.z0, b.z0),
+            z1: Math.max(U.z1, b.z1),
+          }
+        : { ...b };
+    // --- the quiet lattice: every box, echoed back in depth, plus smaller measured pieces inside it
+    boxes.forEach(b => {
       const v = [
         w(b.x0, b.y0, b.z0),
         w(b.x1, b.y0, b.z0),
@@ -1644,71 +1841,145 @@ add({
         w(b.x1, b.y1, b.z1),
         w(b.x0, b.y1, b.z1),
       ];
-      for (const [p, q] of CUBE_E) line3(ctx, v[p], v[q], V, P.cam);
+      for (const [p, q] of CUBE_E) edge(v[p], v[q]);
+      // echoes: the front frame repeated backwards, each one joined to the last so the depth is readable
+      const mx = (b.x0 + b.x1) / 2,
+        my = (b.y0 + b.y1) / 2;
+      let prev = null;
       for (let e = 1; e <= (P.echo | 0); e++) {
-        const z = b.z0 - e * P.echod;
-        line3(ctx, w(b.x0, b.y0, z), w(b.x1, b.y0, z), V, P.cam);
-        line3(ctx, w(b.x1, b.y0, z), w(b.x1, b.y1, z), V, P.cam);
-        line3(ctx, w(b.x1, b.y1, z), w(b.x0, b.y1, z), V, P.cam);
-        line3(ctx, w(b.x0, b.y1, z), w(b.x0, b.y0, z), V, P.cam);
+        // each echo is drawn a little smaller as well as further back, so they nest visibly instead of
+        // stacking into a picket fence of near-identical edges
+        const z = b.z0 - e * P.echod,
+          t = 1 - e * P.taper,
+          lx = mx + (b.x0 - mx) * t,
+          rx2 = mx + (b.x1 - mx) * t,
+          by = my + (b.y0 - my) * t,
+          ty = my + (b.y1 - my) * t,
+          r = [w(lx, by, z), w(rx2, by, z), w(rx2, ty, z), w(lx, ty, z)];
+        for (let k = 0; k < 4; k++) edge(r[k], r[(k + 1) % 4], 0.8);
+        if (prev) for (let k = 0; k < 4; k++) edge(prev[k], r[k], 0.5);
+        prev = r;
       }
-      // sub-boxes: smaller measured pieces of this box, on the same eighths, at depths inside it
-      for (let k = 0; k < (P.subs | 0) / Math.max(1, boxes.length); k++) {
-        const r = j => hash(i * 31.7 + k * 7.3 + j * 1.9);
-        const n8 = (lo, hi, f) => lo + Math.floor(f * Math.max(1, Math.round((hi - lo) * 8))) / 8;
-        const sx0 = n8(b.x0, b.x1, r(1)),
-          sy0 = n8(b.y0, b.y1, r(2)),
-          sx1 = Math.min(b.x1, sx0 + 0.125 * (1 + Math.floor(r(3) * 2))),
-          sy1 = Math.min(b.y1, sy0 + 0.125 * (1 + Math.floor(r(4) * 2))),
-          za = b.z0 + (b.z1 - b.z0) * r(5),
-          zb = za + (b.z1 - za) * 0.5;
+      if (P.dot > 0) for (const p3 of v.slice(0, 4)) addDot(L, p3, V, P, s, (P.dot * CH) / 1300, white);
+    });
+    // --- the field: one web of many quiet boxes around the measured parts rather than a tight cage on each
+    // of them. Depth here comes from quantity and from haze, not from a handful of loud shapes, and every
+    // box is shallow so its perspective edges stay short and the whole thing reads square-on.
+    if (U && P.field > 0) {
+      const e8 = P.spread,
+        fx0 = Math.max(-0.1, U.x0 - e8),
+        fx1 = Math.min(1.1, U.x1 + e8),
+        fy0 = Math.max(-0.1, U.y0 - e8),
+        fy1 = Math.min(1.1, U.y1 + e8),
+        zc = (U.z0 + U.z1) / 2,
+        snap8 = u => Math.round(u * 8) / 8,
+        grip = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+      for (let i = 0; i < (P.field | 0); i++) {
+        const r = j => hash(i * 13.37 + j * 2.713 + 0.11);
+        // sizes skewed small, on eighths, so a few wide frames sit among many little ones
+        // wider than tall: on a portrait frame equal fractions give very long vertical edges, and a
+        // picket of them is the first thing that stops reading as space
+        const bw = 0.125 * (1 + Math.floor(r(1) * r(1) * 5)),
+          bh = 0.125 * (1 + Math.floor(r(2) * r(2) * 3)),
+          // placed towards the middle of the subject, so the web gathers on it and thins out at the edges
+          cx = (fx0 + fx1) / 2 + ((r(5) + r(6)) / 2 - 0.5) * (fx1 - fx0) * 0.85,
+          cy = (fy0 + fy1) / 2 + ((r(7) + r(8)) / 2 - 0.5) * (fy1 - fy0) * 0.85,
+          ax = grip(snap8(cx - bw / 2), fx0, fx1 - bw),
+          ay = grip(snap8(cy - bh / 2), fy0, fy1 - bh),
+          // mostly behind the subject, a little in front of it: that is what lets the subject sit inside
+          // the web instead of being caged by it
+          q0 = zc + (r(9) * 1.12 - 1) * P.deep,
+          q1 = q0 + P.slab * (0.4 + r(10));
         const u = [
-          w(sx0, sy0, za),
-          w(sx1, sy0, za),
-          w(sx1, sy1, za),
-          w(sx0, sy1, za),
-          w(sx0, sy0, zb),
-          w(sx1, sy0, zb),
-          w(sx1, sy1, zb),
-          w(sx0, sy1, zb),
+          w(ax, ay, q0),
+          w(ax + bw, ay, q0),
+          w(ax + bw, ay + bh, q0),
+          w(ax, ay + bh, q0),
+          w(ax, ay, q1),
+          w(ax + bw, ay, q1),
+          w(ax + bw, ay + bh, q1),
+          w(ax, ay + bh, q1),
         ];
-        for (const [p, q] of CUBE_E) line3(ctx, u[p], u[q], V, P.cam);
+        for (const [p, q] of CUBE_E) edge(u[p], u[q], 0.55);
+        // a rule across the front face of about half of them: that is what turns a pile of outlines into
+        // the fine mesh the reference has, for one extra line instead of a whole extra box
+        if (r(11) < 0.3 && bw > 0.13) {
+          const ux = ax + 0.125 * (1 + Math.floor(r(12) * (bw / 0.125 - 1)));
+          edge(w(ux, ay, q0), w(ux, ay + bh, q0), 0.45);
+        }
+        if (r(13) < 0.55 && bh > 0.13) {
+          const uy = ay + 0.125 * (1 + Math.floor(r(14) * (bh / 0.125 - 1)));
+          edge(w(ax, uy, q0), w(ax + bw, uy, q0), 0.45);
+        }
       }
-      ctx.stroke();
-      if (P.dot > 0) {
-        ctx.fillStyle = ctx.strokeStyle;
-        ctx.beginPath();
-        for (const p3 of v.slice(0, 4)) dot3(ctx, p3, V, P.cam, (P.dot * H) / 1300);
-        ctx.fill();
-      }
-      if (!bright) return;
-      // the bright frame: a narrow ruled frame on the core of the box, a quarter of the frame wide (like
-      // 0.375 / 0.5 / 0.625), standing on the box's front, with its numbers where the rules meet the top and bottom
+    }
+    const far = 1 - P.fog * 0.92;
+    flushBag(L.back, bctx, { alpha: P.alpha, lw, far, thin: 0.4 }, L);
+    flushBag(L.front, fctx, { alpha: P.alpha, lw, far, thin: 0.4 }, L);
+    // --- the one bright frame, drawn last and on top: the only white, the only labels
+    fctx.font = `${Math.max(9, Math.round(CH / 58))}px ui-monospace,Menlo,monospace`;
+    fctx.lineWidth = Math.max(1, lw * 1.6);
+    fctx.strokeStyle = 'rgba(255,255,255,.95)';
+    fctx.fillStyle = 'rgba(255,255,255,.96)';
+    const half = fctx.lineWidth % 2 > 0.5 ? 0.5 : 0, // land on whole pixels so the hero frame stays sharp
+      snap = p => [Math.round(p[0]) + half, Math.round(p[1]) + half];
+    // the frame measures the whole subject first, then its separate parts, so the brightest thing on
+    // screen is the one that says the most
+    [U, ...boxes].slice(0, P.bright | 0).forEach(b => {
+      if (!b) return;
       const cu = eighth((b.x0 + b.x1) / 2),
         f0 = Math.max(b.x0, cu - 0.125),
         f1 = Math.min(b.x1, f0 + 0.25),
         cols = [];
       for (let u = f0; u <= f1 + 1e-6; u += 0.125) cols.push(eighth(u));
-      ctx.strokeStyle = 'rgba(255,255,255,.92)';
-      ctx.fillStyle = 'rgba(255,255,255,.95)';
-      ctx.lineWidth = lw * 1.5;
-      ctx.beginPath();
-      line3(ctx, w(f0, b.y0, b.z1), w(f1, b.y0, b.z1), V, P.cam);
-      line3(ctx, w(f0, b.y1, b.z1), w(f1, b.y1, b.z1), V, P.cam);
-      for (const u of P.rules ? cols : [f0, f1]) line3(ctx, w(u, b.y0, b.z1), w(u, b.y1, b.z1), V, P.cam);
-      ctx.stroke();
-      ctx.beginPath();
-      const labels = [];
-      for (const u of P.rules ? cols : [f0, f1])
-        for (const y of [b.y0, b.y1]) {
-          const p = dot3(ctx, w(u, y, b.z1), V, P.cam, (Math.max(1, P.dot) * H) / 800);
-          if (p) labels.push([u, p]);
+      // three ruled rows down the frame, as in the reference: top, middle and bottom
+      const rows = [b.y0, eighth((b.y0 + b.y1) / 2), b.y1].filter((y, i, a) => a.indexOf(y) === i);
+      const seg = (a, bb) => {
+        const p = proj(a, V),
+          q = proj(bb, V);
+        if (p[3] > P.cam * 0.9 || q[3] > P.cam * 0.9) return;
+        const sp = snap(p),
+          sq = snap(q);
+        fctx.moveTo(sp[0], sp[1]);
+        fctx.lineTo(sq[0], sq[1]);
+      };
+      fctx.beginPath();
+      for (const y of rows) seg(w(f0, y, b.z1), w(f1, y, b.z1));
+      for (const u of P.rules ? cols : [f0, f1]) seg(w(u, b.y0, b.z1), w(u, b.y1, b.z1));
+      fctx.stroke();
+      const labels = [],
+        marks = P.rules ? cols : [f0, f1];
+      fctx.beginPath();
+      rows.forEach((y, ri) => {
+        // the rows carry one mark, then two, then all of them, the way a drawing is dimensioned: it reads
+        // as a measurement being taken rather than as a grid stamped over the picture
+        for (const u of marks.slice(0, ri === rows.length - 1 ? marks.length : ri + 1)) {
+          const p = proj(w(u, y, b.z1), V);
+          if (p[3] > P.cam * 0.9) continue;
+          const r = (Math.max(1, P.dot) * CH) / 800;
+          fctx.moveTo(p[0] + r, p[1]);
+          fctx.arc(p[0], p[1], r, 0, 7);
+          labels.push([u, p]);
         }
-      ctx.fill();
-      if (P.labels) for (const [u, p] of labels) ctx.fillText(fracLabel(u), p[0] + 5, p[1] - 5);
+      });
+      fctx.fill();
+      // leader lines: two long thin diagonals struck out from opposite corners, the one thing in the
+      // frame that is allowed to be diagonal, and what makes it read as a measurement and not a border
+      if (P.lead > 0) {
+        fctx.save();
+        fctx.lineWidth = Math.max(0.6, lw);
+        fctx.strokeStyle = 'rgba(255,255,255,.55)';
+        fctx.beginPath();
+        seg(w(f0, b.y0, b.z1), w(f1 + P.lead, b.y0 + P.lead * 1.6, b.z1));
+        seg(w(f1, b.y1, b.z1), w(f1 + P.lead * 0.7, b.y1 + P.lead * 1.3, b.z1));
+        fctx.stroke();
+        fctx.restore();
+      }
+      if (P.labels) for (const [u, p] of labels) fctx.fillText(fracLabel(u), p[0] + 5, p[1] - 5);
     });
-    s.tex = c.eng.upload(s.tex, s.cv);
-    c.run('main', c.out, {}, { uOv: s.tex });
+    s.texB = c.eng.upload(s.texB, bctx.canvas);
+    s.texF = c.eng.upload(s.texF, fctx.canvas);
+    c.run('main', c.out, {}, { uOvB: s.texB, uOvF: s.texF });
   },
 });
 
@@ -1720,8 +1991,8 @@ add({
   inputs: 2,
   optionalInput: true,
   inputNames: ['picture', 'measure (optional)'],
-  desc: 'X, Y and Z axis lines with a tick at every eighth of the frame and the numbers beside them. They start at the corner of the main box that Wire lattice 3D measures (same Subject settings), so the ticks fall on the lattice’s lines and everything turns together.',
-  frags: { main: OV },
+  desc: 'X, Y and Z axis lines with a tick at every eighth of the frame and the numbers beside them. They start at the corner of the main box that Wire lattice 3D measures (same Subject settings), so the ticks fall on the lattice’s lines and everything turns together. The parts that run behind your subject are hidden by it, so the axes sit in the scene rather than on top of it.',
+  frags: { main: OV2 },
   params: [
     G('Axes'),
     B('ax', 'X axis', true),
@@ -1732,20 +2003,29 @@ add({
     R('zlen', 'Z axis length', 0.2, 3, 1),
     R('own', 'Turn on their own', -90, 90, 0, 1, '°/s'),
     C('color', 'Color', '#ffffff'),
-    R('alpha', 'Opacity', 0.1, 1, 0.75),
-    R('lw', 'Line width', 0.4, 3, 1, 0.1),
+    G('Depth'),
+    R('alpha', 'Opacity', 0.1, 1, 0.4),
+    R('fog', 'Fade with distance', 0, 1, 0.7),
+    R('occ', 'Subject hides what is behind it', 0, 1, 0.85),
+    R('lw', 'Line width', 0.4, 3, 0.8, 0.1),
+    G('Picture'),
     R('dim', 'Picture brightness', 0, 1.2, 1),
     R('gain', 'Brightness', 0.3, 3, 1),
+    R('glow', 'Bloom on the axes', 0, 3, 0.3),
     ...MEASURE_PARAMS(),
-    ...VIEW_PARAMS(),
+    ...VIEW_PARAMS({ rx: 0, ry: 0, turn: 0, spin: 10, swing: 20, zoom: 0.8 }),
   ],
   render(c) {
     const s = c.state,
       P = c.P,
       W = c.out.w,
       H = c.out.h,
-      ctx = canvasFor(c),
-      V = viewOf(c, P),
+      sc = Math.min(1, 1280 / Math.max(W, 1)),
+      bctx = canvasFor(c, 'cvB', sc),
+      fctx = canvasFor(c, 'cvF', sc),
+      CW = bctx.canvas.width,
+      CH = bctx.canvas.height,
+      V = { ...viewOf(c, P), W: CW, H: CH },
       A = c.aspect,
       boxes = measured(c, P, 56),
       b = boxes[0];
@@ -1761,7 +2041,9 @@ add({
     const O = toWorld(A, ou, ov, oz),
       a = (P.own * c.t * Math.PI) / 180,
       ca = Math.cos(a),
-      sa = Math.sin(a);
+      sa = Math.sin(a),
+      L = newLayers(),
+      col = hex(P.color).map(v => Math.round(v * 255));
     // the axes' own turn is around their own origin (the box corner), around Y
     const W3 = (u, v, z) => {
       const p = toWorld(A, u, v, z),
@@ -1769,45 +2051,48 @@ add({
         zz = p[2] - O[2];
       return [O[0] + x * ca + zz * sa, p[1], O[2] - x * sa + zz * ca];
     };
-    ctx.clearRect(0, 0, W, H);
-    ctx.strokeStyle = ctx.fillStyle = rgba(P.color, P.alpha);
-    ctx.lineWidth = (P.lw * H) / 900;
-    ctx.font = `${Math.max(8, Math.round(H / 72))}px ui-monospace,Menlo,monospace`;
+    const edge = (p, q, wm = 1) => addEdge(L, p, q, V, P, s, wm, col);
+    bctx.clearRect(0, 0, CW, CH);
+    fctx.clearRect(0, 0, CW, CH);
     const tk = 0.012,
       labels = [];
-    ctx.beginPath();
     if (P.ax) {
-      line3(ctx, W3(0, ov, oz), W3(1, ov, oz), V, P.cam);
+      edge(W3(0, ov, oz), W3(1, ov, oz));
       for (let i = 0; i <= 8; i++) {
-        line3(ctx, W3(i / 8, ov - tk, oz), W3(i / 8, ov + tk, oz), V, P.cam);
+        edge(W3(i / 8, ov - tk, oz), W3(i / 8, ov + tk, oz), 0.8);
         if (i % 4 === 0) labels.push([fracLabel(i / 8), W3(i / 8, ov + tk * 2.5, oz)]);
       }
     }
     if (P.ay) {
-      line3(ctx, W3(ou, 0, oz), W3(ou, 1, oz), V, P.cam);
+      edge(W3(ou, 0, oz), W3(ou, 1, oz));
       for (let i = 0; i <= 8; i++) {
-        line3(ctx, W3(ou - tk, i / 8, oz), W3(ou + tk, i / 8, oz), V, P.cam);
+        edge(W3(ou - tk, i / 8, oz), W3(ou + tk, i / 8, oz), 0.8);
         if (i % 4 === 0) labels.push([fracLabel(1 - i / 8), W3(ou + tk * 2, i / 8, oz)]);
       }
     }
     if (P.az) {
-      line3(ctx, W3(ou, ov, oz - P.zlen), W3(ou, ov, oz + P.zlen * 0.4), V, P.cam);
+      edge(W3(ou, ov, oz - P.zlen), W3(ou, ov, oz + P.zlen * 0.4));
       for (let i = -4; i <= 1; i++) {
         const z = oz + (i / 4) * P.zlen * (i < 0 ? 1 : 0.4);
-        line3(ctx, W3(ou - tk, ov, z), W3(ou + tk, ov, z), V, P.cam);
+        edge(W3(ou - tk, ov, z), W3(ou + tk, ov, z), 0.8);
       }
     }
-    ctx.stroke();
-    ctx.beginPath();
-    dot3(ctx, O, V, P.cam, (2.6 * H) / 800);
-    ctx.fill();
-    if (P.labels)
+    addDot(L, O, V, P, s, (2.6 * CH) / 800, col);
+    const far = 1 - P.fog * 0.92,
+      opt = { alpha: P.alpha, lw: (P.lw * CH) / 900, far, thin: 0.5 };
+    flushBag(L.back, bctx, opt, L);
+    flushBag(L.front, fctx, opt, L);
+    if (P.labels) {
+      fctx.font = `${Math.max(9, Math.round(CH / 70))}px ui-monospace,Menlo,monospace`;
+      fctx.fillStyle = rgba(P.color, Math.min(1, P.alpha + 0.25));
       for (const [t, p3] of labels) {
         const p = proj(p3, V);
-        if (p[3] < P.cam * 0.9) ctx.fillText(t, p[0] + 3, p[1] - 3);
+        if (p[3] < P.cam * 0.9) fctx.fillText(t, p[0] + 3, p[1] - 3);
       }
-    s.tex = c.eng.upload(s.tex, s.cv);
-    c.run('main', c.out, {}, { uOv: s.tex });
+    }
+    s.texB = c.eng.upload(s.texB, bctx.canvas);
+    s.texF = c.eng.upload(s.texF, fctx.canvas);
+    c.run('main', c.out, {}, { uOvB: s.texB, uOvF: s.texF });
   },
 });
 

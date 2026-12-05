@@ -18,6 +18,9 @@ function make(nodes) {
     }
   };
 }
+// One camera for every 3D node in a scene: they only read as one space if they turn together, and the
+// stepped turn (swing, settle, tilt, settle) only reads if nothing is turning on its own at the same time.
+const CAM3D = { rx: 0, ry: 0, rz: 0, turn: 0, spin: 10, swing: 20, zoom: 0.78, cam: 3.6 };
 const chain = nodes => nodes.map(n => NODE_TYPES[n.type].label);
 const pre = (type, name) => ({ ...NODE_TYPES[type].presets.find(q => q.n === name).p });
 
@@ -1194,6 +1197,29 @@ const defs = [
       { k: 'n', type: 'popcurl', col: 1, row: 0, in: ['e'], p: { amount: 0.4, scale: 0.8 } },
       { k: 'r', type: 'popconnect', col: 2, row: 0, in: ['n'], p: { dist: 0.35, links: 10, bright: 1.2, size: 4, spin: 6 } },
       { k: 'out', type: 'output', col: 3, row: 0, in: ['r'] },
+    ],
+  },
+  {
+    name: 'Measured in 3D',
+    note: 'Your subject as a depth ghost inside a wire lattice that measures it, with axes and labels. Everything shares one camera that turns one way at a time — swing, settle, tilt, settle — so the whole scene stays square to you.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 0, zoom: 0.95 } },
+      { k: 'cw', type: 'colorwash', col: 1, row: 0, in: ['m'], p: { mode: 2, amount: 0.55, black: 0.45 } },
+      { k: 'gh', type: 'ghost3d', col: 2, row: 0, in: ['cw'], p: { ...CAM3D, slices: 22, depth: 1, opacity: 1, fog: 0.25 } },
+      { k: 'bd', type: 'bands3d', col: 2, row: 1.3, in: ['cw'], p: { ...CAM3D, bands: 2, echoes: 2, echoa: 0.25, edge: 0.04, swivel: 26 } },
+      { k: 'c1', type: 'composite', col: 3, row: 0.4, in: ['gh', 'bd'], p: { mode: 2, amount: 0.2 } },
+      {
+        k: 'sq',
+        type: 'squares3d',
+        col: 2,
+        row: 2.6,
+        in: ['cw'],
+        p: { ...CAM3D, dim: 0, depth: 1, count: 320, size: 1.7, alpha: 0.45, boost: 0.9, thr: 0.3, spread: 0.5 },
+      },
+      { k: 'c2', type: 'composite', col: 4, row: 1, in: ['c1', 'sq'], p: { mode: 1, amount: 1 } },
+      { k: 'wl', type: 'wirelattice', col: 5, row: 0, in: ['c2', 'cw'], p: { ...CAM3D, depth: 1, thr: 0.34 } },
+      { k: 'ax', type: 'axes3d', col: 6, row: 0, in: ['wl', 'cw'], p: { ...CAM3D, depth: 1, thr: 0.34 } },
+      { k: 'out', type: 'output', col: 7, row: 0, in: ['ax'], p: { vig: 0.3 } },
     ],
   },
 ];
