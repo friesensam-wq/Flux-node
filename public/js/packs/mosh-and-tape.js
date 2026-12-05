@@ -1,5 +1,5 @@
 // Second effect pack: datamosh, pixel sort, VHS, noise, thermal, crystallize, mask mix, tone tricks.
-import { R, S, C, B, G } from '../kit.js';
+import { R, S, C, B, G, W } from '../kit.js';
 
 export const FX2_NODES = [];
 const add = d => FX2_NODES.push(d);
@@ -91,7 +91,7 @@ add({
     R('angle', 'Direction', -180, 180, 90, 1, '°'),
     R('length', 'Streak length', 4, 500, 140, 1, 'px'),
     R('lo', 'Sort above', 0, 1, 0.2),
-    R('hi', 'Sort below', 0, 1, 0.8),
+    R('hi', 'Sort below', 0, 1, 1),
     S('by', 'Keep', ['Brightest', 'Darkest', 'Hue order'], 0),
     R('jitter', 'Length jitter', 0, 1, 0.45),
     R('rate', 'Jitter speed', 0, 24, 6, 1, 'fps'),
@@ -173,8 +173,8 @@ add({
     S('kind', 'Noise', ['Static', 'Film grain', 'Blocks', 'Clouds', 'Horizontal lines'], 0),
     S('apply', 'Apply as', ['Add on top', 'Mix over', 'Multiply', 'Dissolve to color', 'Warp the picture'], 0),
     R('amount', 'Amount', 0, 1, 0.35),
-    R('size', 'Grain size', 1, 40, 2, 1, 'px'),
-    R('scale', 'Cloud scale', 0.5, 14, 4),
+    W(R('size', 'Grain size', 1, 40, 2, 1, 'px'), { kind: [0, 1, 2, 4] }),
+    W(R('scale', 'Cloud scale', 0.5, 14, 4), { kind: [3] }),
     R('rate', 'Update rate', 1, 60, 24, 1, 'fps'),
     S('tone', 'Noise color', ['Grey', 'Tinted', 'RGB'], 0),
     C('tint', 'Tint / dissolve color', '#ffffff'),
@@ -298,12 +298,12 @@ add({
   desc: 'Invert, solarize, hard threshold, duotone or swap color channels.',
   params: [
     S('mode', 'Trick', ['Invert', 'Solarize', 'Threshold', 'Duotone', 'Swap channels', 'Sharpen'], 2),
-    R('level', 'Level', 0, 1, 0.5),
-    R('soft', 'Softness', 0, 0.5, 0.02),
-    C('c1', 'Dark color', '#05070a'),
-    C('c2', 'Light color', '#e8ffe9'),
-    R('amount', 'Amount', 0, 3, 1),
-    S('swap', 'Channel order', ['GBR', 'BRG', 'RBG', 'GRB', 'BGR'], 0),
+    W(R('level', 'Level', 0, 1, 0.5), { mode: [1, 2, 3] }),
+    W(R('soft', 'Softness', 0, 0.5, 0.02), { mode: [1, 2] }),
+    W(C('c1', 'Dark color', '#05070a'), { mode: [2, 3] }),
+    W(C('c2', 'Light color', '#e8ffe9'), { mode: [2, 3] }),
+    W(R('amount', 'Amount', 0, 3, 1), { mode: [3, 5] }),
+    W(S('swap', 'Channel order', ['GBR', 'BRG', 'RBG', 'GRB', 'BGR'], 0), { mode: [4] }),
   ],
   frag: `
 void main(){

@@ -1,6 +1,6 @@
 // Third effect pack, in the spirit of TouchDesigner's TOPs: shapes, patterns, plasma, starfield, metaballs, scope lines,
 // matrix rain, polar warp, time echo, chroma key, oil paint, cross-hatch, convolve, hex pixels, infinite zoom, reaction-diffusion.
-import { R, S, C, B, G } from '../kit.js';
+import { R, S, C, B, G, W } from '../kit.js';
 
 export const FX3_NODES = [];
 const add = d => FX3_NODES.push(d);
@@ -18,8 +18,8 @@ add({
     R('soft', 'Edge softness', 0, 0.4, 0.004, 0.002),
     R('stroke', 'Outline only', 0, 0.3, 0, 0.005),
     R('count', 'Repeat', 1, 14, 1, 1),
-    R('rotate', 'Rotate', -180, 180, 0, 1, '°'),
-    R('spin', 'Spin speed', -180, 180, 0, 1, '°/s'),
+    W(R('rotate', 'Rotate', -180, 180, 0, 1, '°'), { shape: [1, 2, 3, 4, 5, 6] }),
+    W(R('spin', 'Spin speed', -180, 180, 0, 1, '°/s'), { shape: [1, 2, 3, 4, 5, 6] }),
     R('pulse', 'Pulse', 0, 1, 0),
     R('x', 'Shift X', -1, 1, 0),
     R('y', 'Shift Y', -0.6, 0.6, 0),
@@ -327,7 +327,7 @@ add({
     R('repeat', 'Repeat around', 1, 12, 1, 1),
     R('scale', 'Radius scale', 0.3, 3, 1),
     R('spin', 'Spin', -2, 2, 0),
-    R('depth', 'Tunnel depth speed', -2, 2, 0.3),
+    W(R('depth', 'Tunnel depth speed', -2, 2, 0.3), { mode: [2] }),
     R('mirror', 'Mirror seam', 0, 1, 1, 1),
   ],
   frag: `

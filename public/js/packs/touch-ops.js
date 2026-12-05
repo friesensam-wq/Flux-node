@@ -1,6 +1,6 @@
 // More picture operators in the spirit of TouchDesigner's TOP list: blend modes, channel mixing, crop, flip, level,
 // mirror, emboss, threshold, remap, corner pin, optical flow, switch, layout and friends.
-import { R, S, C, B, G } from '../kit.js';
+import { R, S, C, B, G, W } from '../kit.js';
 
 export const TOUCH_NODES = [];
 const add = d => TOUCH_NODES.push(d);
@@ -141,7 +141,7 @@ add({
   params: [
     S('shape', 'Style', ['Fade', 'Wipe sideways', 'Wipe upwards', 'Circle', 'Dissolve'], 0),
     R('amount', 'Progress', 0, 1, 0.5),
-    R('soft', 'Edge softness', 0, 1, 0.15),
+    W(R('soft', 'Edge softness', 0, 1, 0.15), { shape: [1, 2, 3, 4] }),
   ],
   frag: `
 void main(){
@@ -224,7 +224,7 @@ add({
     S('mode', 'Method', ['Clamp', 'Wrap round', 'Bounce back', 'Steps'], 0),
     R('min', 'Lowest', 0, 1, 0.1),
     R('max', 'Highest', 0, 1.5, 0.8),
-    R('steps', 'Steps', 2, 24, 6, 1),
+    W(R('steps', 'Steps', 2, 24, 6, 1), { mode: [3] }),
   ],
   frag: `
 void main(){
@@ -349,8 +349,8 @@ add({
     R('thr', 'Level', 0, 1, 0.5),
     R('soft', 'Softness', 0, 0.5, 0.02),
     S('mode', 'Result', ['Two colours', 'Keep the bright parts', 'Keep the dark parts'], 0),
-    C('on', 'Bright side colour', '#ffffff'),
-    C('off', 'Dark side colour', '#000000'),
+    W(C('on', 'Bright side colour', '#ffffff'), { mode: [0] }),
+    W(C('off', 'Dark side colour', '#000000'), { mode: [0] }),
     B('inv', 'Swap sides'),
   ],
   frag: `

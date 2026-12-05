@@ -1,7 +1,7 @@
 // Particle Studio: turns any picture, video or camera feed into GPU particles.
 // One particle per sample of the picture; everything (shape, color, 3D, motion) is worked out on the GPU
 // every frame, so it stays fast at hundreds of thousands of particles and has no simulation to drift.
-import { R, S, C, B, G, hexRGB } from '../kit.js';
+import { R, S, C, B, G, hexRGB, W } from '../kit.js';
 export const FX11_NODES = [];
 
 const SHAPES = [
@@ -169,19 +169,19 @@ FX11_NODES.push({
     R('size', 'Size', 0.3, 40, 4, 0.1),
     R('sizel', 'Bigger where brighter', 0, 1, 0.5),
     R('vary', 'Size variety', 0, 1, 0.35),
-    R('thick', 'Line / ring thickness', 0.05, 2, 0.6),
+    W(R('thick', 'Line / ring thickness', 0.05, 2, 0.6), { shape: [2, 3, 5, 7, 10, 11, 14] }),
     G('Look'),
     R('glow', 'Glow', 0, 3, 1),
-    R('core', 'Glow dot core', 0.2, 1.5, 0.6),
+    W(R('core', 'Glow dot core', 0.2, 1.5, 0.6), { shape: [0] }),
     R('opa', 'Opacity', 0, 1, 0.9),
     R('opal', 'More see-through where darker', 0, 1, 0.3),
     R('twinkle', 'Twinkle', 0, 1, 0),
     S('blend', 'Blend', ['Glow (adds light)', 'Solid (hides what is behind)'], 0),
     G('Color'),
     S('cmode', 'Colors', ['From the picture', 'One color', 'Two-color gradient', 'Rainbow', 'Picture, hue shifted'], 0),
-    C('c1', 'Color 1', '#5fd3ff'),
-    C('c2', 'Color 2', '#ff4fd8'),
-    R('hue', 'Hue shift', 0, 1, 0.5),
+    W(C('c1', 'Color 1', '#5fd3ff'), { cmode: [1, 2] }),
+    W(C('c2', 'Color 2', '#ff4fd8'), { cmode: [2] }),
+    W(R('hue', 'Hue shift', 0, 1, 0.5), { cmode: [4] }),
     R('sat', 'Saturation', 0, 2, 1.2),
     R('gain', 'Brightness', 0.2, 4, 1.6),
     G('Motion'),

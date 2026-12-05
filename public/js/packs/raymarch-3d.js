@@ -1,6 +1,6 @@
 // Fourth effect pack: real 3D, ray-marched on the GPU. Every node takes your footage and wraps, lights or flies through it.
 // 3D object, fly-over terrain, textured tunnel, 3D fractals, 2.5D depth parallax, bump lighting and light shafts.
-import { R, S, C, B, G, hexRGB as hx } from '../kit.js';
+import { R, S, C, B, G, hexRGB as hx, W } from '../kit.js';
 
 export const FX4_NODES = [];
 const add = d => FX4_NODES.push(d);
@@ -264,9 +264,9 @@ add({
   params: [
     S('kind', 'Fractal', ['Mandelbulb', 'Menger sponge', 'Mandelbox'], 0),
     R('iter', 'Detail steps', 2, 10, 6, 1),
-    R('power', 'Bulb power', 2, 12, 8, 0.1),
+    W(R('power', 'Bulb power', 2, 12, 8, 0.1), { kind: [0] }),
     R('morph', 'Morph', 0, 4, 1.2),
-    R('fold', 'Box fold', -2.5, 3, 2, 0.01),
+    W(R('fold', 'Box fold', -2.5, 3, 2, 0.01), { kind: [2] }),
     R('sx', 'Spin', -90, 90, 14, 1, '°/s'),
     R('tilt', 'Tilt', -90, 90, 25, 1, '°'),
     R('cam', 'Camera distance', 1.5, 9, 3.2),
@@ -494,7 +494,7 @@ add({
   inputs: 1,
   optionalInput: true,
   inputNames: ['picture (reflections / texture)'],
-  desc: 'A whole animated 3D scene: a hero object orbited by a ring of others, blended, carved or hollowed, folded into kaleidoscope slices, over a mirror floor with colored lights. Chrome, glass, neon, clay or iridescent.',
+  desc: 'A whole animated 3D scene: a hero object orbited by a ring of others, blended, carved or hollowed, folded into kaleidoscope slices, over a mirror floor with colored lights. Chrome, glass, neon, clay or iridescent. Plug in a picture and set Background to put it behind the shapes.',
   params: [
     G('Hero & ring'),
     S('ka', 'Hero shape', ['Sphere', 'Box', 'Torus', 'Octahedron', 'Capsule'], 2),
@@ -506,13 +506,13 @@ add({
     R('orbit', 'Ring speed', -3, 3, 0.5),
     R('bob', 'Bob', 0, 4, 1.4),
     S('op', 'How they combine', ['Side by side', 'Melt together', 'Carve the hero', 'Hollow shell'], 1),
-    R('melt', 'Melt amount', 0.05, 1, 0.4),
+    W(R('melt', 'Melt amount', 0.05, 1, 0.4), { op: [1, 3] }),
     G('Space warp'),
     R('slices', 'Kaleidoscope slices', 0, 12, 0, 1),
     R('twist', 'Twist', -2, 2, 0),
     R('bend', 'Ripple', 0, 2, 0),
     B('endless', 'Endless copies'),
-    R('spacing', 'Copy spacing', 2, 8, 4.5),
+    W(R('spacing', 'Copy spacing', 2, 8, 4.5), { endless: [true] }),
     G('Material'),
     S('mat', 'Material', ['Chrome', 'Glass', 'Neon', 'Clay', 'Picture wrap', 'Iridescent'], 0),
     C('c1', 'Hero color', '#d8e4ff'),
@@ -521,17 +521,32 @@ add({
     R('refl', 'Reflection', 0, 1.5, 0.8),
     G('Floor'),
     B('floor', 'Mirror floor', true),
-    R('fy', 'Floor height', 1, 3, 1.6),
-    R('grid', 'Floor grid', 0, 1, 0.4),
-    C('gc', 'Grid color', '#36e0ff'),
+    W(R('fy', 'Floor height', 1, 3, 1.6), { floor: [true] }),
+    W(R('grid', 'Floor grid', 0, 1, 0.4), { floor: [true] }),
+    W(C('gc', 'Grid color', '#36e0ff'), { floor: [true] }),
     G('Lights & glow'),
     C('l1', 'Light 1', '#ff8a4a'),
     C('l2', 'Light 2', '#3ab8ff'),
     R('lspin', 'Lights swirl', 0, 3, 0.5),
     R('glow', 'Glow', 0, 2, 0.5),
     R('fog', 'Fog', 0, 2, 0.5),
-    C('bg1', 'Sky top', '#101a33'),
-    C('bg2', 'Sky bottom', '#030409'),
+    G('Background'),
+    S(
+      'bgmode',
+      'Background',
+      [
+        'Sky',
+        'My picture, flat behind the shapes',
+        'My picture, wrapped all around (turns with the camera)',
+        'Plain colour',
+        'Black (for layering with Blend two pictures)',
+      ],
+      0,
+    ),
+    W(R('bgamt', 'Picture brightness', 0, 1.5, 1), { bgmode: [1, 2] }),
+    W(C('bgcol', 'Plain colour', '#000000'), { bgmode: [3] }),
+    W(C('bg1', 'Sky top', '#101a33'), { bgmode: [0] }),
+    W(C('bg2', 'Sky bottom', '#030409'), { bgmode: [0] }),
     G('Camera & motion'),
     R('cam', 'Camera distance', 3, 12, 6.5),
     R('elev', 'Height angle', -10, 60, 18, 1, '°'),
@@ -587,6 +602,14 @@ vec3 shade(vec3 p,vec3 n,vec3 rd,float id,float ao){
   else { vec3 ir=hsv2rgb(vec3(fract(ndv*1.4+id*.35+uTime*.05+dot(n,vec3(.3,.5,.2))),.65,1.)); col=ir*(.3+.7*(dif.r+dif.b)*.7)+spc+env*fre*.5*p_refl; }
   return col*ao;
 }
+vec3 backdrop(vec3 rd){
+  bool pic=uHas.x>.5; float m=p_bgmode;
+  if(m<.5){ vec3 b=skyc(rd)*.85; if(pic) b=mix(b,T0(vUv)*.7,.18); return b; }
+  if(m<1.5) return pic?T0(vUv)*p_bgamt:skyc(rd)*.85;
+  if(m<2.5) return pic?envPic(rd)*p_bgamt:skyc(rd)*.85;
+  if(m<3.5) return p_bgcol;
+  return vec3(0.);
+}
 void march(vec3 ro,vec3 rd,float tmax,int mx,out float t,out float md,out bool hit,out int si){
   t=0.; md=1e3; hit=false; si=0;
   for(int i=0;i<120;i++){ if(i>=mx) break; vec3 p=ro+rd*t; float d=scene(p); md=min(md,d); si=i; if(d<.0012){hit=true;break;} t+=d*.88; if(t>tmax) break; }
@@ -602,21 +625,21 @@ void main(){
   int mx=int(p_steps); float fy=-p_fy;
   float tf=1e3; if(p_floor>.5&&rd.y<-1e-3) tf=(fy-ro.y)/rd.y;
   float t,md; bool hit; int si; march(ro,rd,min(tf,40.),mx,t,md,hit,si);
-  vec3 bg=skyc(rd)*.85; if(uHas.x>.5) bg=mix(bg,T0(vUv)*.7,.18);
+  vec3 bg=backdrop(rd); bool glassFloor=p_bgmode>.5&&p_bgmode<3.5&&(uHas.x>.5||p_bgmode>2.5);
   vec3 col=bg;
   if(hit){ vec3 p=ro+rd*t; float id=ID; vec3 n=nrm(p); float ao=clamp(1.-float(si)/float(mx)*1.4,0.,1.); col=shade(p,n,rd,id,ao); col=mix(col,bg,1.-exp(-t*p_fog*.05)); }
   else if(tf<1e2){
     vec3 p=ro+rd*tf; vec3 n=vec3(0.,1.,0);
     vec2 g=abs(fract(p.xz*.7)-.5); float ln=smoothstep(.46,.5,max(g.x,g.y))*p_grid; float rad=exp(-length(p.xz)*.18);
-    vec3 fc=vec3(.012,.014,.025)+p_gc*ln*(.35+rad)*1.2;
+    vec3 fc=(glassFloor?bg*.8:vec3(.012,.014,.025))+p_gc*ln*(.35+rad)*1.2;
     vec3 rr=reflect(rd,n); float t2,md2; bool h2; int s2; march(p+n*.01,rr,14.,int(float(mx)*.7),t2,md2,h2,s2);
     vec3 rc=skyc(rr)*.6;
     if(h2){ vec3 p2=p+rr*t2+n*.01; vec3 n2=nrm(p2); rc=shade(p2,n2,rr,ID,clamp(1.-float(s2)/float(mx)*1.6,0.,1.)); } else rc+=p_l1*.0;
     float fr=pow(1.-max(dot(n,-rd),0.),2.);
     col=fc+rc*(.28+.5*fr)*p_refl; col=mix(col,bg,1.-exp(-tf*p_fog*.045));
   }
-  col+=mix(p_l1,p_l2,.5)*p_glow*exp(-md*10.)*(hit?0.:.9);
-  col*=1.-.35*dot(uv,uv);
+  col+=mix(p_l1,p_l2,.5)*p_glow*exp(-md*10.)*(hit?0.:.9)*(p_bgmode>2.5?0.:1.);
+  col*=1.-.35*dot(uv,uv)*(p_bgmode<.5?1.:.3);
   fragColor=vec4(clamp(col,0.,1.),1.);
 }`,
 });

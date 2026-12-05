@@ -1,5 +1,5 @@
 // Node library. Shader nodes are GLSL bodies; params become `uniform float p_<key>` (colors: vec3).
-import { R, S, C, B, T, G, CATS, HEADER, WRAPS, paramDecls, composeFrag } from './kit.js';
+import { R, S, C, B, T, G, CATS, HEADER, WRAPS, paramDecls, composeFrag, W } from './kit.js';
 import { MESH_NODES } from './mesh.js';
 import { OVERLAY_NODES } from './overlay.js';
 import { VISION_NODES } from './vision.js';
@@ -137,8 +137,8 @@ add({
     R('speed', 'Speed', -3, 3, 0.6),
     R('thick', 'Thickness', 0.02, 0.5, 0.16),
     R('soft', 'Softness', 0.005, 0.5, 0.12),
-    R('twist', 'Twist', -6, 6, 1.2),
-    R('spin', 'Spin', -2, 2, 0.2),
+    W(R('twist', 'Twist', -6, 6, 1.2), { shape: [1, 2, 3, 4] }),
+    W(R('spin', 'Spin', -2, 2, 0.2), { shape: [1, 2, 3, 4] }),
     R('fade', 'Depth fade', 0, 4, 1.2),
     C('c1', 'Space', '#03030a'),
     C('c2', 'Line', '#ff6a3d'),
@@ -161,9 +161,9 @@ add({
   desc: 'Linear, radial, conic or diamond color ramp.',
   params: [
     S('kind', 'Kind', ['Linear', 'Radial', 'Conic', 'Diamond'], 1),
-    R('angle', 'Angle', -180, 180, 0, 1, '°'),
+    W(R('angle', 'Angle', -180, 180, 0, 1, '°'), { kind: [0, 2, 3] }),
     R('repeat', 'Repeat', 0.5, 8, 1),
-    R('spin', 'Spin', -90, 90, 0, 1, '°/s'),
+    W(R('spin', 'Spin', -90, 90, 0, 1, '°/s'), { kind: [0, 2, 3] }),
     C('c1', 'Start', '#050505'),
     C('c2', 'Middle', '#5a3dff'),
     C('c3', 'End', '#ffffff'),
@@ -279,10 +279,10 @@ add({
   desc: 'Push pixels around using a map (second input) or built-in noise.',
   params: [
     R('amount', 'Amount', 0, 1, 0.25),
-    R('scale', 'Noise scale', 0.5, 16, 4),
-    R('speed', 'Noise speed', 0, 2, 0.3),
+    W(R('scale', 'Noise scale', 0.5, 16, 4), { src: [2] }),
+    W(R('speed', 'Noise speed', 0, 2, 0.3), { src: [2] }),
     S('src', 'Map type', ['Map red/green', 'Map brightness', 'Noise'], 2),
-    R('angle', 'Direction', -180, 180, 0, 1, '°'),
+    W(R('angle', 'Direction', -180, 180, 0, 1, '°'), { src: [1] }),
   ],
   frag: `
 void main(){
@@ -305,8 +305,8 @@ add({
     R('radius', 'Radius', 0.1, 1.5, 0.6),
     R('cx', 'Center X', -0.5, 0.5, 0),
     R('cy', 'Center Y', -0.5, 0.5, 0),
-    R('freq', 'Frequency', 2, 60, 18, 1),
-    R('speed', 'Speed', -4, 4, 1),
+    W(R('freq', 'Frequency', 2, 60, 18, 1), { mode: [3, 5] }),
+    W(R('speed', 'Speed', -4, 4, 1), { mode: [3, 5] }),
   ],
   frag: `
 void main(){
@@ -329,10 +329,10 @@ add({
   desc: 'Separate color channels, or smear into a full prism.',
   params: [
     R('amount', 'Amount', 0, 0.12, 0.028, 0.001),
-    R('angle', 'Angle', -180, 180, 0, 1, '°'),
+    W(R('angle', 'Angle', -180, 180, 0, 1, '°'), { mode: [0] }),
     S('mode', 'Direction', ['Linear', 'Radial'], 1),
     S('style', 'Style', ['RGB', 'Prism'], 0),
-    R('bias', 'Edge bias', 0, 3, 1.6),
+    W(R('bias', 'Edge bias', 0, 3, 1.6), { mode: [1] }),
   ],
   frag: `
 void main(){
@@ -459,11 +459,14 @@ add({
   desc: 'Soft gaussian blur.',
   passes: ['h', 'v'],
   params: [R('radius', 'Radius', 0, 40, 14, 0.5, 'px'), R('mix', 'Mix', 0, 1, 1)],
-  frags: { h: GLSL_BLUR('vec2(1.,0.)'), v: GLSL_BLUR('vec2(0.,1.)') },
+  frags: {
+    h: GLSL_BLUR('vec2(1.,0.)'),
+    v: GLSL_BLUR('vec2(0.,1.)').replace('fragColor=vec4(acc/w,1.);', 'fragColor=vec4(mix(texture(uIn1,vUv).rgb,acc/w,p_mix),1.);'),
+  },
   render(c) {
     const tmp = c.tmp('a');
     c.run('h', tmp, {}, { uIn0: c.ins[0]?.tex });
-    c.run('v', c.out, {}, { uIn0: tmp.tex });
+    c.run('v', c.out, {}, { uIn0: tmp.tex, uIn1: c.ins[0]?.tex });
   },
 });
 
@@ -476,9 +479,9 @@ add({
   params: [
     S('mode', 'Type', ['Zoom', 'Spin', 'Directional'], 0),
     R('amount', 'Length', 0, 1, 0.25),
-    R('angle', 'Angle', -180, 180, 0, 1, '°'),
-    R('cx', 'Center X', -0.5, 0.5, 0),
-    R('cy', 'Center Y', -0.5, 0.5, 0),
+    W(R('angle', 'Angle', -180, 180, 0, 1, '°'), { mode: [2] }),
+    W(R('cx', 'Center X', -0.5, 0.5, 0), { mode: [0, 1] }),
+    W(R('cy', 'Center Y', -0.5, 0.5, 0), { mode: [0, 1] }),
     R('boost', 'Highlight boost', 0, 2, 0.5),
   ],
   frag: `
@@ -622,10 +625,10 @@ add({
   desc: 'Flatten into bands or hard black and white.',
   params: [
     S('mode', 'Mode', ['Posterize', 'Threshold'], 0),
-    R('levels', 'Levels', 2, 12, 4, 1),
-    R('thr', 'Threshold', 0, 1, 0.5),
-    C('c1', 'Dark', '#000000'),
-    C('c2', 'Light', '#ffffff'),
+    W(R('levels', 'Levels', 2, 12, 4, 1), { mode: [0] }),
+    W(R('thr', 'Threshold', 0, 1, 0.5), { mode: [1] }),
+    W(C('c1', 'Dark', '#000000'), { mode: [1] }),
+    W(C('c2', 'Light', '#ffffff'), { mode: [1] }),
   ],
   frag: `
 void main(){ vec3 c=T0(vUv); if(p_mode<.5) c=floor(c*p_levels)/(p_levels-1.); else c=mix(p_c1,p_c2,step(p_thr,luma(c))); fragColor=vec4(c,1.); }`,
@@ -648,11 +651,13 @@ add({
   ],
   frag: `
 void main(){
-  float N=p_lines; float row=vUv.y*N; float best=1e9; vec3 bc=vec3(0.);
-  for(int i=-4;i<=6;i++){ float r=floor(row)+float(i); float y0=(r+.5)/N; vec3 c=T0(vec2(vUv.x,clamp(y0,0.,1.))); float l=luma(c);
-    float y=y0+l*p_amp; float d=abs(vUv.y-y)*uRes.y; if(d<best){best=d;bc=c;} }
-  float m=1.-smoothstep(p_thick*.6,p_thick*.6+1.4,best);
-  vec3 ink=p_color<.5?bc*1.3:p_ink; fragColor=vec4(mix(p_bg,ink,m),1.);
+  float N=p_lines; float row=vUv.y*N; vec3 col=p_bg;
+  // higher rows sit further back: draw them first, then let each nearer row's filled body cover what is behind it
+  for(int i=6;i>=-4;i--){ float r=floor(row)+float(i); float y0=(r+.5)/N; vec3 c=T0(vec2(vUv.x,clamp(y0,0.,1.))); float l=luma(c);
+    float y=y0+l*p_amp; float under=step(y0-.5/N,vUv.y)*step(vUv.y,y); col=mix(col,p_bg,under*p_fill);
+    float d=abs(vUv.y-y)*uRes.y; float m=1.-smoothstep(p_thick*.6,p_thick*.6+1.4,d);
+    vec3 ink=p_color<.5?c*1.3:p_ink; col=mix(col,ink,m); }
+  fragColor=vec4(col,1.);
 }`,
 });
 

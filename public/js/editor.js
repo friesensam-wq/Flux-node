@@ -1,6 +1,6 @@
 // Node graph editor + inspector (DOM/SVG). Node previews are punched holes; the GL canvas behind paints into them.
 import { NODE_TYPES, NODE_LIST, CATS } from './nodes.js';
-import { isSigDef } from './kit.js';
+import { isSigDef, shown } from './kit.js';
 import { isMod, defaultsFor } from './graph.js';
 import { randomParams } from './looks.js';
 
@@ -1037,7 +1037,19 @@ export class Editor {
       box.append(row);
     }
     const form = h('div', { class: 'insp-form' });
-    for (const p of def.params) form.append(this.paramRow(n, def, p, mod));
+    // sliders that only matter for some settings (e.g. "Angle" only for the Directional mode) hide until they do
+    const ruled = [];
+    for (const p of def.params) {
+      const row = this.paramRow(n, def, p, mod);
+      if (p.when) ruled.push([p, row]);
+      form.append(row);
+    }
+    const vis = () => {
+      for (const [p, row] of ruled) row.hidden = !shown(p, n.params);
+    };
+    vis();
+    form.addEventListener('change', vis);
+    form.addEventListener('input', vis);
     box.append(form);
     if (!mod && def.type !== 'output') box.append(this.addonSection(n));
   }

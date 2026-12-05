@@ -1,5 +1,5 @@
 // Fifth pack: more generators, glitch & data effects, and separate 3D scenes.
-import { R, S, C, B, G } from '../kit.js';
+import { R, S, C, B, G, W } from '../kit.js';
 
 export const FX5_NODES = [];
 const add = d => FX5_NODES.push(d);
@@ -51,11 +51,11 @@ add({
   desc: 'Endless zoom into the Mandelbrot set, a morphing Julia set or the Burning Ship, with a color palette that cycles.',
   params: [
     S('kind', 'Fractal', ['Mandelbrot', 'Julia', 'Burning ship'], 0),
-    R('speed', 'Zoom speed', 0.1, 3, 0.8),
+    W(R('speed', 'Zoom speed', 0.1, 3, 0.8), { kind: [0, 2] }),
     R('iter', 'Detail', 30, 200, 90, 1),
     R('cycle', 'Color cycle', 0, 3, 0.6),
     R('rep', 'Color bands', 0.3, 6, 1.6),
-    R('morph', 'Julia morph', 0, 1, 0.3),
+    W(R('morph', 'Julia morph', 0, 1, 0.3), { kind: [1] }),
     R('rot', 'Rotate', -1, 1, 0.1),
     C('c1', 'Color A', '#07123a'),
     C('c2', 'Color B', '#2ee6d0'),

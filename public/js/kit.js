@@ -5,6 +5,17 @@ export const C = (k, l, v) => ({ t: 'color', k, l, v });
 export const B = (k, l, v = false) => ({ t: 'bool', k, l, v });
 export const T = (k, l, v, rows = 1) => ({ t: 'text', k, l, v, rows });
 export const G = l => ({ t: 'group', l });
+// Show a slider only when it matters: W(R(...), { mode: [1, 2] }) or W(R(...), P => P.wire > 0)
+export const W = (p, when) => ({ ...p, when });
+// true when a slider's `when` rule matches the node's current settings
+export const shown = (p, P) => {
+  const w = p.when;
+  if (!w) return true;
+  if (typeof w === 'function') return !!w(P);
+  return Object.entries(w).every(([k, v]) =>
+    Array.isArray(v) ? v.includes(typeof P[k] === 'boolean' ? P[k] : Math.round(+P[k])) : P[k] === v,
+  );
+};
 // '#rrggbb' -> [r, g, b] in 0..1, for colour uniforms
 // '#rrggbb' + alpha -> a CSS colour, for 2D canvas drawing
 export const rgba = (h, a = 1) => {

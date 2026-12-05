@@ -25,13 +25,13 @@ void main(){
 }`;
 const PVERT = `#version 300 es
 precision highp float;
-uniform sampler2D uS,uC; uniform vec2 uG; uniform float uHasC,uSize,uPx,uBoost,uAspect,uTintMix; uniform vec3 uTint;
+uniform sampler2D uS,uC; uniform vec2 uG; uniform float uHasC,uSize,uPx,uBoost,uAspect,uTintMix,uGain; uniform vec3 uTint;
 out vec3 vCol; out float vSp;
 vec3 hsv(vec3 c){vec4 K=vec4(1.,2./3.,1./3.,3.);vec3 p=abs(fract(c.xxx+K.xyz)*6.-K.www);return c.z*mix(K.xxx,clamp(p-K.xxx,0.,1.),c.y);}
 void main(){
   int nx=int(uG.x); ivec2 ij=ivec2(gl_VertexID%nx,gl_VertexID/nx); vec4 s=texelFetch(uS,ij,0); vec2 home=(vec2(ij)+.5)/uG; vec2 pos=home+s.xy;
   vec3 col=uHasC>.5?textureLod(uC,home,0.).rgb:hsv(vec3(home.x*.8+home.y*.3,.7,1.)); float sp=length(s.zw*vec2(uAspect,1.)); vSp=sp;
-  col*=1.+sp*uBoost; col=mix(col,uTint,clamp(sp*uTintMix,0.,1.)); vCol=col;
+  col*=1.+sp*uBoost; col=mix(col,uTint,clamp(sp*uTintMix,0.,1.)); vCol=col*uGain;
   gl_Position=vec4(pos*2.-1.,0.,1.); gl_PointSize=max(1.,uSize*uPx);
 }`;
 const PFRAG = `#version 300 es
@@ -71,7 +71,7 @@ add({
     R('tintmix', 'Speed color amount', 0, 3, 0.6),
     R('picbg', 'Picture behind the particles', 0, 1, 0),
     C('bg', 'Background', '#04050a'),
-    R('gain', 'Brightness', 0.4, 3, 1.3),
+    R('gain', 'Brightness', 0.4, 3, 1),
   ],
   frags: { bg: `void main(){ vec3 c=uHas.x>.5?T0(vUv):vec3(0.); fragColor=vec4(p_bg+c*p_picbg,1.); }` },
   render(c) {
@@ -145,6 +145,7 @@ add({
         uBoost: P.boost,
         uAspect: c.aspect,
         uTintMix: P.tintmix,
+        uGain: P.gain,
         uTint: hx(P.tint),
         uShape: P.shape,
       },
