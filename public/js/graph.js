@@ -341,6 +341,7 @@ export class Runner {
     this.vals = new Map();
     this.streams = new Map(); // extra data a signal hands down its wire (e.g. the sound's spectrum)
     this.loops = new Map(); // feedback loops: loop number -> last frame's picture, written by Loop end, read by Loop start
+    this.idle = new Set(); // signal tools waiting for a signal to be wired in
     this.hist = new Map();
     this.sizeKey = '';
     this.frags = new Map();
@@ -545,6 +546,14 @@ export class Runner {
       const sins = n.inputs.map(s => (s == null ? undefined : this.vals.get(s))),
         sstr = n.inputs.map(s => (s == null ? undefined : this.streams.get(s)));
       st.stream = undefined;
+      // a signal tool that works on an incoming signal (Lag, Spring, Math...) but has none wired in has nothing to say:
+      // leave the sliders it is wired to alone instead of dragging them to 0
+      if (def.inputs && def.type !== 'expression' && def.type !== 'timer' && !sins.some(x => x !== undefined)) {
+        this.vals.delete(n.id);
+        this.idle.add(n.id);
+        continue;
+      }
+      this.idle.delete(n.id);
       let v =
         n.bypass && def.inputs
           ? (sins[0] ?? 0)

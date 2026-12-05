@@ -600,7 +600,12 @@ export class Editor {
           this.drawCables();
           this.refreshAll();
           this.cb.commit('Connect');
-        } else this.cb.toast?.('That would make a loop. Connect to a node further downstream instead.');
+        } else
+          this.cb.toast?.(
+            d.src.id === dst.id
+              ? 'A node cannot feed itself. Wire a source into its left port instead, such as Audio in, LFO wave or Beat.'
+              : 'That would make a loop. Connect to a node further downstream instead.',
+          );
       } else if (!nodeEl && d.moved) this.openAddMenu(e.clientX, e.clientY, d.src);
       else if (d.detached) {
         this.drawCables();
@@ -1684,7 +1689,11 @@ export class Editor {
       g.stroke();
       g.fillStyle = '#ffd24a';
       g.font = '600 22px ui-monospace,Menlo,monospace';
-      g.fillText(v.toFixed(2), 12, 28);
+      if (runner.idle?.has(id)) {
+        g.fillStyle = 'rgba(255,210,74,.75)';
+        g.font = '600 19px system-ui,sans-serif';
+        g.fillText('Wire a signal into the left port', 12, 30);
+      } else g.fillText(v.toFixed(2), 12, 28);
     }
   }
 }
