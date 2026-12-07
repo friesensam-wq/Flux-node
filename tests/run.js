@@ -852,16 +852,25 @@ async function page(b, url, opts = {}) {
         'ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\nelement face 1\nproperty list uchar int vertex_indices\nend_header\n0 0 0 255 0 0\n1 0 0 0 255 0\n0 1 0 0 0 255\n3 0 1 2\n';
       const [fc] = await Promise.all([p.waitForEvent('filechooser'), p.click('#scan-up')]);
       await fc.setFiles({ name: 'room.ply', mimeType: 'application/octet-stream', buffer: Buffer.from(ply) });
-      await p.waitForTimeout(3000);
+      // reading the scan and writing it to the browser's storage is asynchronous, and how long it takes
+      // depends on the machine. Wait for the node-to-file mapping to appear rather than for a fixed time:
+      // reloading before it does throws the file away, and the check then fails for no reason.
+      await p.waitForFunction(() => Object.keys(window.__flux.graph.cfg.files || {}).length > 0, null, { timeout: 60000 }).catch(() => {});
       await p.waitForTimeout(500);
       await p.reload();
       await p.waitForSelector('.node', { timeout: 60000 });
-      await p.waitForTimeout(3000);
-      const n = await p.evaluate(async () => {
-        const m = await import('./js/scan.js');
-        const s = [...window.__flux.graph.nodes.values()].find(n => n.type === 'scan3d');
-        return s && m.SCANS.has(s.id) ? m.SCANS.get(s.id).n : 0;
-      });
+      const n = await p
+        .waitForFunction(
+          async () => {
+            const m = await import('./js/scan.js');
+            const s = [...window.__flux.graph.nodes.values()].find(n => n.type === 'scan3d');
+            return s && m.SCANS.has(s.id) ? m.SCANS.get(s.id).n : null;
+          },
+          null,
+          { timeout: 30000 },
+        )
+        .then(h => h.jsonValue())
+        .catch(() => 0);
       ok(n > 0, '3D scan is back after reload');
       ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
       await p.ctx.close();

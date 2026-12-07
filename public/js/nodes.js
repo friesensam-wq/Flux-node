@@ -1,5 +1,5 @@
 // Node library. Shader nodes are GLSL bodies; params become `uniform float p_<key>` (colors: vec3).
-import { R, S, C, B, T, G, CATS, HEADER, WRAPS, paramDecls, composeFrag, W } from './kit.js';
+import { R, S, C, B, T, G, CATS, HEADER, WRAPS, paramDecls, composeFrag, W, BLEND_MODES, TONE_MODES } from './kit.js';
 import { MESH_NODES } from './mesh.js';
 import { OVERLAY_NODES } from './overlay.js';
 import { VISION_NODES } from './vision.js';
@@ -28,7 +28,7 @@ import { SHADER_NODES } from './packs/shader-code.js';
 import { MIDI_NODES } from './packs/midi-in.js';
 import { BLOCK_NODES } from './packs/blocks.js';
 import { POP_NODES } from './pops/index.js';
-export { R, S, C, B, T, G, CATS, HEADER, WRAPS, paramDecls, composeFrag };
+export { R, S, C, B, T, G, CATS, HEADER, WRAPS, paramDecls, composeFrag, BLEND_MODES };
 
 const GLSL_BLUR = hv => `
 void main(){
@@ -500,35 +500,93 @@ void main(){
 }`,
 });
 
+// Bloom as a pyramid. The old version blurred twice at full resolution with 13 taps, which at a wide
+// radius left 32 pixels between taps: that is where the ringing and the stepped edges in every glow
+// came from. Halving the picture six times and filtering a little at each level covers the same spread
+// with taps that are never more than a pixel or two apart, so the falloff is smooth all the way out -
+// and it touches about a third of the pixels the old one did, so it is also quicker.
+// Both filters are the Call of Duty ones: a 13-tap box cluster going down (no pulsing when the picture
+// moves) and a 9-tap tent coming back up (no boxy seams between levels).
+const BLOOM_DOWN = `void main(){ vec2 t=1./uRes;
+  vec3 a=texture(uIn0,vUv+t*vec2(-2,2)).rgb, b=texture(uIn0,vUv+t*vec2(0,2)).rgb, c=texture(uIn0,vUv+t*vec2(2,2)).rgb;
+  vec3 d=texture(uIn0,vUv+t*vec2(-2,0)).rgb, e=texture(uIn0,vUv).rgb,          f=texture(uIn0,vUv+t*vec2(2,0)).rgb;
+  vec3 g=texture(uIn0,vUv+t*vec2(-2,-2)).rgb,h=texture(uIn0,vUv+t*vec2(0,-2)).rgb,i=texture(uIn0,vUv+t*vec2(2,-2)).rgb;
+  vec3 j=texture(uIn0,vUv+t*vec2(-1,1)).rgb, k=texture(uIn0,vUv+t*vec2(1,1)).rgb;
+  vec3 l=texture(uIn0,vUv+t*vec2(-1,-1)).rgb,m=texture(uIn0,vUv+t*vec2(1,-1)).rgb;
+  fragColor=vec4(e*.125+(a+c+g+i)*.03125+(b+d+f+h)*.0625+(j+k+l+m)*.125,1.); }`;
+const BLOOM_UP = `uniform sampler2D uLo; uniform float uSpread; uniform float uScatter; void main(){ vec2 t=uSpread/uRes;
+  vec3 s=texture(uLo,vUv+t*vec2(-1,1)).rgb + texture(uLo,vUv+t*vec2(0,1)).rgb*2. + texture(uLo,vUv+t*vec2(1,1)).rgb
+        +texture(uLo,vUv+t*vec2(-1,0)).rgb*2.+texture(uLo,vUv).rgb*4.          + texture(uLo,vUv+t*vec2(1,0)).rgb*2.
+        +texture(uLo,vUv+t*vec2(-1,-1)).rgb+texture(uLo,vUv+t*vec2(0,-1)).rgb*2.+texture(uLo,vUv+t*vec2(1,-1)).rgb;
+  // blend the level below in rather than add it: adding six levels at full strength multiplies the
+  // energy by six and the glow floods the frame. Mixing keeps the total bounded by the brightest
+  // level, so "how wide" and "how bright" stay separate controls.
+  fragColor=vec4(mix(texture(uIn0,vUv).rgb,s/16.,uScatter),1.); }`;
+const BLOOM_LEVELS = 6;
 add({
   type: 'bloom',
   label: 'Bloom glow',
   cat: 'fx',
   inputs: 1,
-  desc: 'Bright areas bleed light.',
-  passes: ['thresh', 'h', 'v', 'comb'],
+  desc: 'Bright areas bleed light, the way a lens does: a tight bright core with a wide soft falloff around it.',
+  passes: ['thresh', 'down', 'up', 'comb'],
   params: [
     R('thr', 'Threshold', 0, 1, 0.62),
     R('radius', 'Radius', 1, 60, 16, 0.5, 'px'),
     R('amount', 'Intensity', 0, 4, 0.9),
+    R('knee', 'Soft threshold', 0, 1, 0.5),
     C('tint', 'Tint', '#ffffff'),
   ],
   frags: {
-    thresh: `void main(){ vec3 c=texture(uIn0,vUv).rgb; float l=max(c.r,max(c.g,c.b)); fragColor=vec4(c*smoothstep(p_thr,p_thr+.25,l),1.); }`,
-    h: GLSL_BLUR('vec2(1.,0.)'),
-    v: GLSL_BLUR('vec2(0.,1.)'),
-    comb: `uniform sampler2D uGlow; uniform sampler2D uGlow2; void main(){ vec3 c=T0(vUv); vec3 g=texture(uGlow,vUv).rgb+texture(uGlow2,vUv).rgb*.8; fragColor=vec4(c+g*p_amount*p_tint,1.); }`,
+    // threshold on linear light with a soft knee, so a highlight eases into the glow instead of
+    // popping in as the picture changes
+    thresh: `void main(){ vec3 c=max(texture(uIn0,vUv).rgb,0.); float l=max(c.r,max(c.g,c.b));
+      fragColor=vec4(toLin(c)*smoothstep(p_thr,p_thr+.06+p_knee*.4,l),1.); }`,
+    down: BLOOM_DOWN,
+    up: BLOOM_UP,
+    comb: `uniform sampler2D uGlow; void main(){ vec3 c=toLin(T0(vUv));
+      fragColor=vec4(toSrgb(c+texture(uGlow,vUv).rgb*p_amount*toLin(p_tint)),1.); }`,
   },
   render(c) {
-    const a = c.tmp('a'),
-      b = c.tmp('b'),
-      d = c.tmp('d');
-    c.run('thresh', a, {}, { uIn0: c.ins[0]?.tex });
-    c.run('h', b, {}, { uIn0: a.tex });
-    c.run('v', d, {}, { uIn0: b.tex });
-    c.run('h', b, { p_radius: c.P.radius * 3.2 }, { uIn0: d.tex });
-    c.run('v', a, { p_radius: c.P.radius * 3.2 }, { uIn0: b.tex });
-    c.run('comb', c.out, {}, { uGlow: d.tex, uGlow2: a.tex });
+    const s = c.state,
+      W = c.out.w,
+      H = c.out.h;
+    // the levels are half the output and down; rebuilt only when the output size changes
+    if (!s.mips || s.mw !== W || s.mh !== H) {
+      for (const r of s.mips || []) c.eng.free(r);
+      for (const r of s.ups || []) c.eng.free(r);
+      s.mips = [];
+      s.ups = [];
+      s.mw = W;
+      s.mh = H;
+      for (let i = 0, w = W >> 1, h = H >> 1; i < BLOOM_LEVELS && w >= 4 && h >= 4; i++, w >>= 1, h >>= 1)
+        s.mips.push(c.eng.rt(Math.max(4, w), Math.max(4, h)));
+      // the way back up cannot read and write one target in the same pass, so each level it lands on
+      // gets a partner of the same size
+      for (let i = 0; i < s.mips.length - 1; i++) s.ups.push(c.eng.rt(s.mips[i].w, s.mips[i].h));
+    }
+    const m = s.mips,
+      u = s.ups;
+    if (!m.length) return c.run('comb', c.out, {}, { uIn0: c.ins[0]?.tex });
+    c.run('thresh', m[0], {}, { uIn0: c.ins[0]?.tex });
+    for (let i = 1; i < m.length; i++) c.run('down', m[i], {}, { uIn0: m[i - 1].tex });
+    // Radius sets how much of each wider level survives on the way back up. Because every step is a
+    // mix and not an add, the weights down the chain are (1-s), s(1-s), s(1-s)^0... and sum to exactly
+    // 1, so widening the glow never brightens it: Radius and Intensity stay independent.
+    const r = Math.min(1, Math.max(0, (c.P.radius - 1) / 59)),
+      scatter = 0.2 + 0.72 * Math.pow(r, 0.55),
+      spread = 1 + 0.5 * r;
+    let lo = m[m.length - 1];
+    for (let i = m.length - 2; i >= 0; i--) {
+      c.run('up', u[i], { uSpread: spread, uScatter: scatter }, { uIn0: m[i].tex, uLo: lo.tex });
+      lo = u[i];
+    }
+    c.run('comb', c.out, {}, { uIn0: c.ins[0]?.tex, uGlow: lo.tex });
+  },
+  dispose(st, e) {
+    for (const r of st.mips || []) e.free(r);
+    for (const r of st.ups || []) e.free(r);
+    st.mips = st.ups = null;
   },
 });
 
@@ -935,15 +993,74 @@ add({
   label: 'Output',
   cat: 'out',
   inputs: 1,
-  desc: 'The final picture. Exposure and tone shaping live here.',
+  desc: 'The final picture: exposure, how the highlights roll off, and the finishing touches that stop it looking like a screenshot — halation around the bright parts, film grain, a vignette, and dithering so smooth gradients do not band.',
+  passes: ['pre', 'main'],
   params: [
+    G('Picture'),
     R('exposure', 'Exposure', 0.2, 3, 1),
-    S('tone', 'Tone curve', ['None', 'Filmic'], 0),
-    R('vig', 'Vignette', 0, 1, 0),
+    S('tone', 'Highlight roll-off', TONE_MODES, 1),
     R('fade', 'Black lift', 0, 0.2, 0),
+    G('Finish'),
+    R('halo', 'Halation (warm bleed around highlights)', 0, 1, 0.08),
+    R('grain', 'Film grain', 0, 1, 0.04),
+    R('vig', 'Vignette', 0, 1, 0),
+    B('dith', 'Smooth out banding', true),
   ],
-  frag: `
-void main(){ vec3 c=T0(vUv)*p_exposure; if(p_tone>.5){ c=(c*(2.51*c+.03))/(c*(2.43*c+.59)+.14); } c=c*(1.-p_fade)+p_fade*.5; c*=1.-p_vig*pow(length((vUv-.5)*vec2(uAspect,1.))*1.1,2.); fragColor=vec4(clamp(c,0.,1.),1.); }`,
+  frags: {
+    // The bright parts, blurred wide and pushed warm: what a real lens does around a highlight, and
+    // one of the things most readily read as "this was shot" rather than "this was rendered".
+    // Halation spreads OUT of a highlight onto what surrounds it, so the threshold is applied to each
+    // tap as it is gathered, not to the pixel being written: masking the result instead would trap the
+    // bleed inside the bright area, where it does nothing. The gather is on linear values - averaging
+    // gamma numbers makes a highlight next to shadow come out far too bright - the radii are fractions
+    // of the frame rather than pixels so the effect does not shrink with resolution, and only what is
+    // genuinely near clipping contributes, so a bright picture does not turn into a warm wash.
+    // Rendered at a quarter of the width and height: it is a wide soft glow, and a 30-tap pass at full
+    // size every frame is real money for a difference nobody can see.
+    pre: `void main(){ vec3 s=vec3(0.); float w=0.;
+      for(int r=1;r<=3;r++){ float rad=float(r*r)*.0052, k=1./float(r);
+        for(int i=0;i<10;i++){ float a=float(i)*.6283+float(r)*.41;
+          vec3 t=toLin2(texture(uIn0,vUv+vec2(cos(a)/uAspect,sin(a))*rad).rgb)*p_exposure*p_exposure;
+          s+=t*smoothstep(.70,1.25,max(t.r,max(t.g,t.b)))*k; w+=k; } }
+      fragColor=vec4(s/max(w,1e-4)*vec3(1.,.75,.65),1.); }`,
+    main: `uniform sampler2D uHal;
+void main(){
+  // Exposure and halation are light, so they are applied on linear values - but the trip there and
+  // back is two sets of pow() per pixel, and with neither of them in play it is an expensive way of
+  // arriving at the number we started with. The test is on uniforms, so the branch is free.
+  vec3 c=max(T0(vUv),0.);
+  if(p_halo>.001||abs(p_exposure-1.)>.002)
+    c=toSrgb(toLin(c)*p_exposure*p_exposure+texture(uHal,vUv).rgb*p_halo*.9);
+  c=tonemap(c,p_tone);
+  c=c*(1.-p_fade)+p_fade*.5;
+  // grain belongs in the mid-tones: film has almost none in the blacks and none in a blown highlight,
+  // and it is sized in pixels so it does not turn to mush when the picture is scaled
+  if(p_grain>.001){ float l=luma(c); float amt=p_grain*.08*(1.-pow(abs(l*2.-1.),2.));
+    vec2 gp=floor(vUv*uRes/1.5)+floor(uTime*24.);
+    c+=vec3(hash21(gp),hash21(gp+19.7),hash21(gp+71.3))*amt-amt*.5; }
+  float r=length((vUv-.5)*vec2(uAspect,1.));
+  c*=1.-p_vig*smoothstep(.30,1.05,r);
+  if(p_dith>.5) c=dither(c,vUv*uRes);
+  fragColor=vec4(clamp(c,0.,1.),1.);
+}`,
+  },
+  render(c) {
+    const s = c.state;
+    if (c.P.halo > 0.001) {
+      const w = Math.max(4, c.out.w >> 2),
+        h = Math.max(4, c.out.h >> 2);
+      if (!s.hal || s.hal.w !== w || s.hal.h !== h) {
+        if (s.hal) c.eng.free(s.hal);
+        s.hal = c.eng.rt(w, h);
+      }
+      c.run('pre', s.hal, {}, { uIn0: c.ins[0]?.tex });
+      c.run('main', c.out, {}, { uIn0: c.ins[0]?.tex, uHal: s.hal.tex });
+    } else c.run('main', c.out, {}, { uIn0: c.ins[0]?.tex });
+  },
+  dispose(st, e) {
+    if (st.hal) e.free(st.hal);
+    st.hal = null;
+  },
 });
 
 for (const d of FX2_NODES) add(d);
@@ -1046,7 +1163,16 @@ for (const d of defs)
 
 // Glow for every effect that draws lines, boxes or text on top of the picture (trackers, HUDs, plexus...).
 // Thin canvas lines read as cheap on a phone; a soft bloom around them is what makes them look finished.
-const OV_GLOW = `vec3 ovGlow(vec2 uv){ vec3 s=vec3(0.); for(int i=0;i<12;i++){ float a=float(i)*.5236+.26; for(int r=1;r<=3;r++){ vec2 o=vec2(cos(a),sin(a))*float(r*r)*.0022*vec2(1./uAspect,1.); vec4 t=texture(uOv,uv+o); s+=t.rgb*t.a/float(r); } } return s/14.; }`;
+// A ring of samples at three radii, but fixed: the old one divided by 14 when its weights summed to
+// 22, so every glow in the app ran about 1.6x hot and read as a flat smear instead of a bright core
+// with a soft falloff. The spread is in pixels now, not in UV, so it no longer shrinks when the
+// preview drops resolution. Gathered on linear light, which is what makes it read as light.
+// The angles turn with the radius so the samples do not line up into spokes.
+const OV_GLOW = `vec3 ovGlow(vec2 uv){ vec3 s=vec3(0.); float w=0.;
+  for(int r=1;r<=3;r++){ float rad=float(r*r)*2.1/uRes.y, k=1./float(r);
+    for(int i=0;i<12;i++){ float a=float(i)*.5236+float(r)*.31;
+      vec4 t=texture(uOv,uv+vec2(cos(a)/uAspect,sin(a))*rad); s+=toLin2(t.rgb)*t.a*k; w+=k; } }
+  return toSrgb2(s/max(w,1e-4)); }`;
 function addOverlayGlow(src) {
   if (!src.includes('texture(uOv,vUv)') || src.includes('ovGlow')) return src;
   const i = src.lastIndexOf('fragColor=vec4(c,1.);');

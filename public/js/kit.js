@@ -111,7 +111,129 @@ vec3 samp(sampler2D t,vec2 uv,float m){
 }
 vec3 T0(vec2 uv){return texture(uIn0,uv).rgb;}
 float bayer(vec2 p,int n){float v=0.;for(int k=0;k<4;k++){if(k>=n)break;vec2 q=mod(floor(p/exp2(float(k))),2.);float m=q.x<.5?(q.y<.5?0.:3.):(q.y<.5?2.:1.);v=v*4.+m;}return (v+.5)/exp2(float(2*n));}
+// Light adds up in linear space, not in the gamma-encoded numbers a picture is stored in. Anywhere we
+// gather light - a blur, a glow, a bloom, a blend - we decode first and re-encode after, or the result
+// reads as grey haze instead of light. The real sRGB transfer, not a 2.2 power: the toe matters in the
+// darks, which is exactly where a glow's falloff lives.
+vec3 toLin(vec3 c){return mix(c*.0773993808,pow(max(c,0.)*.9478672986+.0521327014,vec3(2.4)),step(.04045,c));}
+vec3 toSrgb(vec3 c){c=max(c,0.);return mix(c*12.92,1.055*pow(c,vec3(1./2.4))-.055,step(.0031308,c));}
+// The same idea at gamma 2, which is a multiply and a square root instead of a pow. Inside a gather
+// loop the exact transfer is charged once per tap - a 36-tap glow pays for a hundred pow() calls a
+// pixel, which is real money on a phone - and nobody can see the difference between these and the
+// real thing once thirty samples have been averaged. Use the exact pair anywhere the value is kept
+// (a blend, the output stage); use these inside a loop.
+vec3 toLin2(vec3 c){c=max(c,0.);return c*c;}
+vec3 toSrgb2(vec3 c){return sqrt(max(c,0.));}
+// Edge of a signed distance field, one pixel wide whatever the resolution: the cheap way to stop a
+// shape from having stair-steps without rendering it several times over.
+float aa(float d){float w=fwidth(d);return 1.-smoothstep(-w,w,d);}
+// Triangular-PDF noise at one 8-bit step. Without it every smooth gradient in the app bands when it
+// lands in the 8-bit framebuffer; with it the banding turns into grain far below what the eye picks up.
+vec3 dither(vec3 c,vec2 p){float a=hash21(p),b=hash21(p+vec2(37.1,17.3));return c+(a-b)/255.;}
+// Highlights that just clamp at 1.0 go flat and colourless: that is why a bright magenta ends up a
+// white blob. A shoulder rolls them off instead.
+// Filmic is the default and is deliberately conservative: below the knee it is EXACTLY what you had,
+// so nothing already in range shifts, and only what used to clip is compressed. It rolls off the
+// brightest channel and scales the other two with it, which is what keeps the hue. ACES and AgX are
+// the real film curves for people who want the whole picture graded, and they do move everything.
+vec3 shoulder(vec3 c,float knee){
+  float m=max(c.r,max(c.g,c.b));
+  if(m<=knee) return c;
+  float t=1.-knee;
+  return c*((knee+t*(1.-exp(-(m-knee)/t)))/m);
+}
+vec3 tonemap(vec3 c,float mode){
+  c=max(c,0.); if(mode<.5) return c;
+  if(mode<1.5){
+    // keep a little of the colour as it climbs rather than letting it race to white
+    float m=max(c.r,max(c.g,c.b));
+    vec3 d=mix(c,vec3(m),clamp((m-.75)*.5,0.,.35));
+    return shoulder(d,.70);
+  }
+  float l=luma(c); vec3 s=mix(c,vec3(l),clamp((l-.6)*.6,0.,.5));
+  if(mode<2.5) return (s*(2.51*s+.03))/(s*(2.43*s+.59)+.14);
+  return pow(clamp((s*(s*.28+.58))/(s*(s*.3+1.25)+.14),0.,1.),vec3(1.06));
+}
+// One blend function for the whole app, in the order the menu lists them. Base is what is already
+// there, layer is what is going on top. Everything is done on linear light, so Screen and the dodges
+// behave like light and not like arithmetic on display numbers.
+float bSoft(float b,float s){return s<=.5?b-(1.-2.*s)*b*(1.-b):b+(2.*s-1.)*((b<=.25?((16.*b-12.)*b+4.)*b:sqrt(b))-b);}
+float bOne(float m,float b,float s){
+  if(m<1.5) return s;                                     // 1 dissolve (handled per-pixel by caller)
+  if(m<2.5) return min(b,s);                              // 2 darken
+  if(m<3.5) return b*s;                                   // 3 multiply
+  if(m<4.5) return s<=0.?0.:1.-min(1.,(1.-b)/s);          // 4 colour burn
+  if(m<5.5) return max(0.,b+s-1.);                        // 5 linear burn
+  if(m<6.5) return max(b,s);                              // 6 lighten
+  if(m<7.5) return b+s-b*s;                               // 7 screen
+  if(m<8.5) return s>=1.?1.:min(1.,b/(1.-s));             // 8 colour dodge
+  if(m<9.5) return b+s;                                   // 9 linear dodge (add)
+  if(m<10.5) return b<=.5?2.*b*s:1.-2.*(1.-b)*(1.-s);     // 10 overlay
+  if(m<11.5) return bSoft(b,s);                           // 11 soft light
+  if(m<12.5) return s<=.5?2.*b*s:1.-2.*(1.-b)*(1.-s);     // 12 hard light
+  if(m<13.5) return s<=.5?(s<=0.?0.:1.-min(1.,(1.-b)/(2.*s))):(s>=1.?1.:min(1.,b/(2.*(1.-s))));
+  if(m<14.5) return clamp(b+2.*s-1.,0.,1.);               // 14 linear light
+  if(m<15.5) return s<=.5?min(b,2.*s):max(b,2.*s-1.);     // 15 pin light
+  if(m<16.5) return step(1.,b+2.*s-1.);                   // 16 hard mix
+  if(m<17.5) return abs(b-s);                             // 17 difference
+  if(m<18.5) return b+s-2.*b*s;                           // 18 exclusion
+  if(m<19.5) return b-s;                                  // 19 subtract
+  return s<=0.?1.:b/s;                                    // 20 divide
+}
+vec3 blend(float m,vec3 base,vec3 lay){
+  if(m<.5) return lay;                                    // 0 normal
+  if(m<20.5){
+    return vec3(bOne(m,base.r,lay.r),bOne(m,base.g,lay.g),bOne(m,base.b,lay.b));
+  }
+  // the four that work on the colour as a whole rather than channel by channel
+  vec3 hb=rgb2hsv(base),hl=rgb2hsv(lay);
+  if(m<21.5) return hsv2rgb(vec3(hl.x,hb.y,hb.z));        // 21 hue
+  if(m<22.5) return hsv2rgb(vec3(hb.x,hl.y,hb.z));        // 22 saturation
+  if(m<23.5) return hsv2rgb(vec3(hl.x,hl.y,hb.z));        // 23 colour
+  return base+(luma(lay)-luma(base));                     // 24 luminosity
+}
+// The same, but decoding to linear first and encoding back after - what the compositing call sites use.
+vec3 blendLin(float m,vec3 base,vec3 lay){
+  if(m<.5) return lay;
+  if(m>20.5) return blend(m,base,lay);                    // hue/sat/colour/luminosity stay perceptual
+  return toSrgb(clamp(blend(m,toLin(base),toLin(lay)),-4.,64.));
+}
+// Dissolve needs the pixel position, so it is its own call: a random share of pixels take the layer whole.
+vec3 blendAt(float m,vec3 base,vec3 lay,float amt,vec2 px){
+  if(m>.5&&m<1.5) return hash21(px)<amt?lay:base;
+  return mix(base,blendLin(m,base,lay),amt);
+}
 `;
+// The one blend menu, shared by every node that puts one picture over another. The order matches
+// bOne()/blend() above - add to the end only, or saved projects will change mode.
+export const BLEND_MODES = [
+  'Normal',
+  'Dissolve',
+  'Darken',
+  'Multiply',
+  'Color burn',
+  'Linear burn',
+  'Lighten',
+  'Screen',
+  'Color dodge',
+  'Add',
+  'Overlay',
+  'Soft light',
+  'Hard light',
+  'Vivid light',
+  'Linear light',
+  'Pin light',
+  'Hard mix',
+  'Difference',
+  'Exclusion',
+  'Subtract',
+  'Divide',
+  'Hue',
+  'Saturation',
+  'Color',
+  'Luminosity',
+];
+export const TONE_MODES = ['None', 'Filmic', 'ACES', 'AgX (longest roll-off)'];
 export const WRAPS = ['Black', 'Clamp', 'Mirror', 'Repeat'];
 
 export function paramDecls(def) {
