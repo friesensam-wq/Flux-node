@@ -385,7 +385,10 @@ const VISION = {
     S('layout', 'Boxes', ['Around each thing', 'Many stacked boxes', 'Small boxes on bright points'], 1),
     R('min', 'Smallest box', 2, 24, 4, 1),
     R('maxn', 'Most boxes', 1, 120, 60, 1),
-    R('decoy', 'Empty extra boxes', 0, 1, 0.25),
+    // Off by default. These are boxes drawn on nothing, for the busy-HUD look, and at 0.25 a quarter
+    // of what you saw sat on empty frame - which reads as the tracker finding things that are not
+    // there. It stays available, it just no longer answers "is this tracking working?" with noise.
+    R('decoy', 'Empty extra boxes (decoration)', 0, 1, 0),
     R('spot', 'Point box size', 0.02, 0.25, 0.07),
     R('grow', 'Join nearby parts', 0, 4, 1, 1),
     G('Tracking'),
@@ -394,6 +397,11 @@ const VISION = {
     R('hold', 'Movement memory', 0.3, 0.98, 0.8),
     R('keep', 'Keep lost boxes (s)', 0, 2, 0.4),
     R('rate', 'Checks per second', 4, 30, 15, 1, 'fps'),
+    // How fine the picture is read before boxes are worked out. Every box edge lands on a cell
+    // boundary, so at 120 across a box edge can only move in ~16px steps at 1080p - which is the
+    // blocky jitter. Finer costs a bigger readback at the rate above (not every frame), so it is a
+    // choice, not a default: "Normal" is exactly what this node has always done.
+    S('detail', 'Detail', ['Coarse (fastest)', 'Normal', 'Fine', 'Very fine'], 1),
     G('Boxes'),
     S('style', 'Box style', ['Thin outline', 'Outline with label tab', 'Corner brackets', 'Dot marker', 'Crosshair and brackets'], 1),
     R('line', 'Line weight', 0.5, 4, 1.1, 0.1),
@@ -558,13 +566,19 @@ const VISION = {
     // ---- detect at the chosen rate
     if (s.tD === undefined || t < s.tD || t - s.tD >= 1 / P.rate) {
       s.tD = t;
-      const g = lumaGrid(c, 120);
+      const gwWant = [80, 120, 176, 240][P.detail | 0] || 120;
+      const g = lumaGrid(c, gwWant);
       if (g) {
         const F = featureMap(s, g, P),
           { gw, gh } = g;
-        const m = maskOf(F, 0.5, P.grow | 0, gw, gh);
+        // Smallest box and Join nearby parts are counted in cells, so at a finer Detail the same
+        // numbers would mean much smaller boxes on screen and the frame would fill with specks.
+        // Scale them with the grid, so Detail changes only how precisely an edge can land.
+        const k = gw / 120,
+          Pg = k === 1 ? P : { ...P, min: P.min * k, grow: Math.round(P.grow * k) };
+        const m = maskOf(F, 0.5, Pg.grow | 0, gw, gh);
         const lay = P.layout | 0;
-        let dets = lay === 0 ? blobs(m, gw, gh, P.min * P.min * 0.6) : lay === 1 ? splitBoxes(m, gw, gh, P) : spotBoxes(F, gw, gh, P);
+        let dets = lay === 0 ? blobs(m, gw, gh, Pg.min * Pg.min * 0.6) : lay === 1 ? splitBoxes(m, gw, gh, Pg) : spotBoxes(F, gw, gh, Pg);
         dets = dets.slice(0, P.maxn | 0);
         track(s, dets, t, asp, P);
         // feature map to the GPU (for the glitter silhouette): rows bottom-up, as GL expects

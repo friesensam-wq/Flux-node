@@ -221,6 +221,10 @@ void main(){ vec3 L=texture(uL,vUv).rgb; vec3 pic=uHas.x>.5?T0(vUv)*p_pic:vec3(0
 
 // ------------------------------------------------------------------ hand markers
 const TIPS = [4, 8, 12, 16, 20],
+  // Which joints get a box, in the order they are worth marking: the five fingertips first, then the
+  // knuckles, the wrist, and finally the middle bones. Boxes used to land on hash(i)*21, which both
+  // repeated joints (so "12 boxes" drew eight) and picked them in no sensible order.
+  MARK_ORDER = [8, 4, 12, 16, 20, 5, 9, 13, 17, 0, 2, 6, 10, 14, 18, 1, 3, 7, 11, 15, 19],
   BONES = [
     [0, 1],
     [1, 2],
@@ -296,7 +300,7 @@ add({
   cat: 'detect',
   inputs: 1,
   actions: [{ id: 'hand', label: 'Start hand tracking' }],
-  desc: 'Pins tracking boxes, ID numbers and a web of lines to your real hand, with magnified blue lenses on the fingertips. Press Start hand tracking. Until then a ghost hand waves so you can see it.',
+  desc: 'Pins boxes, joint numbers and a web of lines to your real hand, with magnified blue lenses on the fingertips. Each box sits on a named joint and keeps its number for as long as the hand is held. Press Start hand tracking to use your camera; until then it draws a faint dashed stand-in hand so you can see the markers.',
   frags: {
     main:
       OV +
@@ -331,13 +335,19 @@ void main(){ vec3 c=T0(vUv)*p_dim; vec2 asp=vec2(uAspect,1.);
       W = c.out.w,
       H = c.out.h,
       ctx = canvasFor(c),
-      { hands } = handsIn(c);
+      { hands, live } = handsIn(c);
     ctx.clearRect(0, 0, W, H);
     ctx.lineWidth = Math.max(1, H / 700);
     ctx.font = `${Math.max(8, Math.round(H / 75))}px ui-monospace,Menlo,monospace`;
     const pts = hands.flat(),
-      seed = Math.floor(c.t * 1.5),
       lw = ctx.lineWidth;
+    // Before you press Start hand tracking there is no hand to mark, so the node draws a stand-in.
+    // Drawn faint and dashed, with a line saying so: at full strength it was indistinguishable from
+    // the real thing tracking badly, which is the worst of both.
+    if (!live) {
+      ctx.setLineDash([lw * 4, lw * 4]);
+      ctx.globalAlpha = 0.45;
+    }
     ctx.strokeStyle = rgba(P.color, P.alpha);
     if (P.bones)
       for (const hd of hands)
@@ -347,40 +357,68 @@ void main(){ vec3 c=T0(vUv)*p_dim; vec2 asp=vec2(uAspect,1.);
           ctx.lineTo(hd[b].x * W, hd[b].y * H);
           ctx.stroke();
         }
+    // The web picks its endpoints from the joint count, not from the clock. It used to reroll them
+    // about twice a second, which made a tracked hand look like flickering spaghetti.
     for (let k = 0; k < P.links && pts.length > 2; k++) {
-      const a = pts[Math.floor(hash(seed * 7 + k) * pts.length)],
-        b = pts[Math.floor(hash(seed * 11 + k * 3 + 1) * pts.length)];
+      const a = pts[Math.floor(hash(k * 7.13 + 0.31) * pts.length)],
+        b = pts[Math.floor(hash(k * 11.7 + 4.2) * pts.length)];
       ctx.beginPath();
       ctx.moveTo(a.x * W, a.y * H);
       ctx.lineTo(b.x * W, b.y * H);
       ctx.stroke();
     }
     const bs = P.box * H;
-    for (const hd of hands)
-      for (let i = 0; i < Math.min(21, P.boxes | 0); i++) {
-        const j = Math.floor(hash(i * 5.7 + 2) * 21),
+    for (const [hi, hd] of hands.entries()) {
+      // How big the hand is on screen, so the boxes shrink and grow with it instead of pulsing on a
+      // timer. Wrist to middle knuckle is the usual hand-scale measure and it survives rotation.
+      const scale = Math.max(0.04, Math.hypot((hd[9].x - hd[0].x) * c.aspect, hd[9].y - hd[0].y)) / 0.22;
+      for (let i = 0; i < Math.min(MARK_ORDER.length, P.boxes | 0); i++) {
+        const j = MARK_ORDER[i],
           p = hd[j],
-          sz = bs * (0.6 + hash(j + seed) * 0.9);
+          sz = bs * scale * (TIPS.includes(j) ? 1.25 : j === 0 ? 1.5 : 0.85);
         ctx.strokeStyle = rgba(P.color, 0.9);
         ctx.lineWidth = lw;
         ctx.strokeRect(p.x * W - sz / 2, p.y * H - sz / 2, sz, sz);
         if (P.ids) {
           ctx.fillStyle = rgba(P.color, 0.85);
-          ctx.fillText(String(1000 + Math.floor(hash(j * 3 + seed) * 8999)), p.x * W + sz / 2 + 3, p.y * H - sz / 2);
+          // The joint's own number, which is what a tracker would actually report, and which stays
+          // on that knuckle for as long as the hand is held. The old label was a random four-digit
+          // number redrawn every two thirds of a second - an ID that changes is not an ID.
+          const tag = (hands.length > 1 ? (hi === 0 ? 'L' : 'R') : '') + String(j).padStart(2, '0');
+          ctx.fillText(tag, p.x * W + sz / 2 + 3, p.y * H - sz / 2);
         }
       }
+    }
     const u = {},
       ps = P.psize,
       tips = hands[0];
+    // Lenses stay on the same fingertips, thumb first. They used to rotate through the five tips on
+    // a timer, so a perfectly still hand looked like the tracking kept losing and refinding it.
     for (let i = 0; i < 5; i++) {
       const on = i < (P.patches | 0) && tips;
-      const p = on ? tips[TIPS[(i + seed) % 5]] : { x: 0, y: 0 };
+      const p = on ? tips[TIPS[i]] : { x: 0, y: 0 };
       u['uP' + i] = [p.x, 1 - p.y, ps, on ? 1 : 0];
       if (on) {
         const w = ps * 2 * H;
         ctx.strokeStyle = rgba(P.color, 0.95);
         ctx.strokeRect(p.x * W - w / 2, p.y * H - w / 2, w, w);
       }
+    }
+    if (!live) {
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+      // On its own plate: over a bright picture a bare line of white text is unreadable, and this is
+      // the one thing on screen that has to be read.
+      const msg = 'NO HAND · press Start hand tracking',
+        fs = Math.max(10, Math.round(H / 54));
+      ctx.font = `${fs}px ui-monospace,Menlo,monospace`;
+      const tw = ctx.measureText(msg).width,
+        px = W * 0.035,
+        py = H * 0.035;
+      ctx.fillStyle = 'rgba(8,9,13,.72)';
+      ctx.fillRect(px, py, tw + fs, fs * 1.9);
+      ctx.fillStyle = rgba(P.color, 0.95);
+      ctx.fillText(msg, px + fs / 2, py + fs * 1.25);
     }
     s.tex = c.eng.upload(s.tex, s.cv);
     c.run('main', c.out, u, { uOv: s.tex });
