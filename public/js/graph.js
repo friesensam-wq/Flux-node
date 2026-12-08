@@ -153,13 +153,25 @@ export class Graph {
     if (!n) return false;
     return n.inputs.some(s => s != null && this.reaches(s, to, seen));
   }
-  connect(src, dst, slot) {
+  // Why this connection is not allowed, in words a person can act on, or null when it is allowed.
+  // Everything that decides whether two nodes may be wired together lives here and nowhere else, so
+  // the ports the editor lights up while you drag can never disagree with what the drop does.
+  whyNot(src, dst, slot) {
     const a = this.nodes.get(src),
       b = this.nodes.get(dst);
+    if (!a || !b) return 'That node is gone.';
+    if (src === dst) return 'A node can’t feed itself. Use Loop start and Loop end for that.';
     // pictures go into picture nodes, signals into signal nodes (like CHOP wires into CHOPs)
-    if (!a || !b || src === dst || isMod(a) !== isMod(b) || slot >= b.inputs.length) return false;
-    if (this.reaches(src, dst)) return false; // would create a loop
-    b.inputs[slot] = src;
+    if (isMod(a) && !isMod(b)) return 'A signal can’t be a picture. Drop it on the node to drive one of its settings instead.';
+    if (!isMod(a) && isMod(b)) return 'That’s a signal port. Signal tools take signals, not pictures.';
+    if (!(slot >= 0 && slot < b.inputs.length))
+      return isMod(b) ? 'That signal tool has no input.' : 'That node has no input to connect to.';
+    if (this.reaches(src, dst)) return 'That would make a loop. Connect to a node further downstream instead.';
+    return null;
+  }
+  connect(src, dst, slot) {
+    if (this.whyNot(src, dst, slot)) return false;
+    this.nodes.get(dst).inputs[slot] = src;
     return true;
   }
   disconnect(dst, slot) {

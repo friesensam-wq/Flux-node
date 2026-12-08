@@ -10,6 +10,20 @@ export const NODE_W = 196,
   HDR = 32,
   PREV_H = 110,
   MOD_H = 76;
+// Where an input port sits down the left edge: spread over the node's body and centred on it, so one
+// input lands exactly level with the output port opposite it and four still fit inside. The old
+// fixed 30px step put a fourth port below the bottom edge, which is why Switch, Layout, Contact
+// strip, Multi spawn and the 4-input signal tools had a dot hanging off them. The 18px floor is for
+// the signal tools, whose body is only 76px tall: four evenly-spread ports there would be closer
+// together than a port is wide.
+const portY = (def, i, n) => {
+  const body = isSigDef(def) ? MOD_H : PREV_H;
+  return HDR + body / 2 + (i - (n - 1) / 2) * Math.max(body / (n + 1), 18);
+};
+// What a port is for. Every declared port is named in the registry (nodes.js fills the ones no node
+// spelled out), so this is a fallback for the one case that outruns the registry: a Block holding
+// more connections than its type declares.
+const portLabel = (def, i) => def.inputNames?.[i] || 'input';
 const SIGNALS = [
   'lfo',
   'wander',
@@ -147,8 +161,21 @@ export class Editor {
   nodeH(n) {
     return isMod(n) ? HDR + MOD_H : HDR + PREV_H;
   }
+  // Input dots down the left edge, each with its name beside it. Iterates n.inputs rather than
+  // def.inputs because a Block can end up holding more connections than its type declares.
+  addInPorts(el, n, def, sig) {
+    const cnt = n.inputs.length;
+    if (!def.inputs || !cnt) return;
+    if (cnt > 1) el.classList.add('multi');
+    n.inputs.forEach((_, i) => {
+      const name = portLabel(def, i),
+        y = portY(def, i, cnt);
+      el.append(h('i', { class: 'port in' + (sig ? ' sig' : ''), 'data-slot': i, title: name, style: `top:${y}px` }));
+      el.append(h('span', { class: 'port-name', style: `top:${y - 8}px`, text: name }));
+    });
+  }
   inPort(n, i) {
-    return { x: n.x, y: n.y + HDR + 22 + i * 30 };
+    return { x: n.x, y: n.y + portY(NODE_TYPES[n.type], i, n.inputs.length) };
   }
   outPort(n) {
     return { x: n.x + NODE_W, y: n.y + (isMod(n) ? HDR + MOD_H / 2 : HDR + PREV_H / 2) };
@@ -253,23 +280,10 @@ export class Editor {
       el.append(h('i', { class: 'port out sig', 'data-id': n.id, style: `top:${HDR + MOD_H / 2}px` }));
       // signal tools take signals in on the left, like CHOPs
       if (def.inputs) el.classList.add('has-in');
-      (def.inputs ? n.inputs : []).forEach((_, i) => {
-        el.append(
-          h('i', { class: 'port in sig', 'data-slot': i, title: def.inputNames?.[i] || 'signal in', style: `top:${HDR + 22 + i * 30}px` }),
-        );
-        if (def.inputs > 1)
-          el.append(h('span', { class: 'port-name', style: `top:${HDR + 14 + i * 30}px`, text: def.inputNames?.[i] || '' }));
-      });
+      this.addInPorts(el, n, def, true);
     } else {
       el.append(h('div', { class: 'preview' }), h('div', { class: 'badges' }));
-      def.inputs &&
-        n.inputs.forEach((_, i) => {
-          el.append(
-            h('i', { class: 'port in', 'data-slot': i, title: def.inputNames?.[i] || 'input', style: `top:${HDR + 22 + i * 30}px` }),
-          );
-          if (def.inputs > 1)
-            el.append(h('span', { class: 'port-name', style: `top:${HDR + 14 + i * 30}px`, text: def.inputNames?.[i] || '' }));
-        });
+      this.addInPorts(el, n, def, false);
       el.append(h('i', { class: 'port out', 'data-id': n.id, style: `top:${HDR + PREV_H / 2}px` }));
     }
     el.style.transform = `translate(${n.x}px,${n.y}px)`;
@@ -449,6 +463,7 @@ export class Editor {
     if (port && port.classList.contains('out')) {
       const src = this.graph.nodes.get(+port.dataset.id);
       this.drag = { type: 'link', src, sig: isMod(src), moved: false, sx: e.clientX, sy: e.clientY };
+      this.markTargets(src);
       this.updateTemp(e);
       return;
     }
@@ -462,6 +477,7 @@ export class Editor {
         this.refreshAll();
         const sn = this.graph.nodes.get(s);
         this.drag = { type: 'link', src: sn, sig: isMod(sn), moved: true, detached: true };
+        this.markTargets(sn);
         this.updateTemp(e);
       }
       return;
@@ -475,7 +491,8 @@ export class Editor {
     this.drag = { type: 'pan', sx: e.clientX, sy: e.clientY, vx: this.view.x, vy: this.view.y, moved: false };
   }
   // The port under the finger, or failing that the nearest input port on the node under it (fingers are fat).
-  dropAt(x, y, sig) {
+  // With a source given, a port this cable could actually land in beats a nearer one it could not.
+  dropAt(x, y, sig, src) {
     const t = document.elementFromPoint(x, y);
     if (!t) return null;
     const inP = t.closest('.port.in'),
@@ -487,13 +504,45 @@ export class Editor {
       bd = 1e9;
     for (const p of nodeEl.querySelectorAll('.port.in')) {
       const r = p.getBoundingClientRect(),
-        d = Math.hypot(r.left + r.width / 2 - x, r.top + r.height / 2 - y);
-      if (d < bd) {
-        bd = d;
+        d = Math.hypot(r.left + r.width / 2 - x, r.top + r.height / 2 - y),
+        bad = src ? !!this.graph.whyNot(src.id, +nodeEl.dataset.id, +p.dataset.slot) : false,
+        score = d + (bad ? 1e6 : 0);
+      if (score < bd) {
+        bd = score;
         best = p;
       }
     }
     return best ? { port: best, nodeEl } : null;
+  }
+  // Mark every input port with whether this cable could land there, asking the graph the same
+  // question the drop will ask, so what lights up can never disagree with what happens.
+  markTargets(src) {
+    if (!src) return;
+    const sig = isMod(src);
+    this.pane.classList.add('wiring');
+    for (const el of this.nodesEl.querySelectorAll('.node')) {
+      const id = +el.dataset.id,
+        n = this.graph.nodes.get(id);
+      if (!n) continue;
+      let any = false;
+      for (const p of el.querySelectorAll('.port.in')) {
+        const ok = !this.graph.whyNot(src.id, id, +p.dataset.slot);
+        p.classList.toggle('ok', ok);
+        p.classList.toggle('no', !ok);
+        any = any || ok;
+      }
+      // a signal dropped on a picture node drives one of its settings, so the node is a real target
+      // even though none of its ports would take the cable. Mark it as such: left plain it would be
+      // indistinguishable from a node the cable can't land on at all.
+      const drives = sig && !isMod(n) && n.id !== src.id;
+      el.classList.toggle('drives', drives);
+      el.classList.toggle('can-take', any || drives);
+    }
+  }
+  clearTargets() {
+    this.pane.classList.remove('wiring');
+    for (const p of this.pane.querySelectorAll('.port.ok,.port.no')) p.classList.remove('ok', 'no');
+    for (const el of this.pane.querySelectorAll('.node.can-take,.node.drives')) el.classList.remove('can-take', 'drives');
   }
   pinchDist() {
     const p = [...this.pointers.values()];
@@ -538,8 +587,10 @@ export class Editor {
       this.updateTemp(e);
       const t = document.elementFromPoint(e.clientX, e.clientY);
       this.pane.querySelectorAll('.drop').forEach(x => x.classList.remove('drop'));
-      const dt = this.dropAt(e.clientX, e.clientY, d.sig);
-      const hot = dt ? dt.port : d.sig ? t?.closest('.node:not(.is-mod)') : null;
+      const dt = this.dropAt(e.clientX, e.clientY, d.sig, d.src);
+      // A port that is faded out as "this cable can't go here" must not also swell up as the drop
+      // target. Dropping on it still lands and still explains itself; it just isn't advertised.
+      const hot = dt && !dt.port.classList.contains('no') ? dt.port : d.sig ? t?.closest('.node:not(.is-mod)') : null;
       hot?.classList.add('drop');
     }
   }
@@ -554,6 +605,7 @@ export class Editor {
     this.drag = null;
     this.tempPath.setAttribute('d', '');
     this.pane.querySelectorAll('.drop').forEach(x => x.classList.remove('drop'));
+    if (d.type === 'link') this.clearTargets(); // arm() below lights them again if the cable is parked
     if (d.type === 'armed') {
       this.finishArmed(d.x, d.y);
       return;
@@ -585,7 +637,7 @@ export class Editor {
             this.drawCables();
             this.refreshAll();
             this.cb.commit('Connect');
-          } else this.cb.toast?.('That would make a loop. Feed it into a signal further down the chain instead.');
+          } else this.cb.toast?.(this.graph.whyNot(d.src.id, dst.id, +inP.dataset.slot));
         } else if (nodeEl && !nodeEl.classList.contains('is-mod'))
           this.openParamMenu(e.clientX, e.clientY, this.graph.nodes.get(+nodeEl.dataset.id), d.src);
         else if (nodeEl) this.cb.toast?.('That signal has no input. Signal tools like Trigger, Lag and Math take a signal in.');
@@ -600,7 +652,7 @@ export class Editor {
           this.drawCables();
           this.refreshAll();
           this.cb.commit('Connect');
-        } else this.cb.toast?.('That would make a loop. Connect to a node further downstream instead.');
+        } else this.cb.toast?.(this.graph.whyNot(d.src.id, dst.id, +inP.dataset.slot));
       } else if (!nodeEl && d.moved) this.openAddMenu(e.clientX, e.clientY, d.src);
       else if (d.detached) {
         this.drawCables();
@@ -615,6 +667,7 @@ export class Editor {
     this.pane.classList.add('arming');
     this.pane.classList.toggle('arming-sig', isMod(src));
     this.pane.querySelectorAll('.port.out').forEach(p => p.classList.toggle('armed', +p.dataset.id === src.id));
+    this.markTargets(src);
     this.cb.toast?.(
       isMod(src)
         ? 'Now tap the node this signal should control, or a signal tool to feed it into.'
@@ -625,6 +678,7 @@ export class Editor {
     this.armed = null;
     this.pane.classList.remove('arming', 'arming-sig');
     this.pane.querySelectorAll('.port.armed').forEach(p => p.classList.remove('armed'));
+    this.clearTargets();
   }
   finishArmed(x, y) {
     const src = this.armed;
@@ -658,13 +712,15 @@ export class Editor {
         this.refreshAll();
         this.cb.commit('Connect');
         this.cb.toast?.('Connected.', 1200);
-      } else this.cb.toast?.('That would make a loop. Feed it into a signal further down the chain instead.');
+      } else this.cb.toast?.(this.graph.whyNot(src.id, dst.id, slot));
       return;
     }
     let inP = t.closest('.port.in');
     if (!inP) {
+      // No particular port was tapped, so pick the one the person almost certainly meant: the first
+      // free port that would actually accept this cable, and failing that the first port at all.
       const ports = [...nodeEl.querySelectorAll('.port.in')];
-      inP = ports.find(p => dst.inputs[+p.dataset.slot] == null) || ports[0];
+      inP = ports.find(p => dst.inputs[+p.dataset.slot] == null && !this.graph.whyNot(src.id, dst.id, +p.dataset.slot)) || ports[0];
     }
     if (!inP) {
       this.cb.toast?.('That node has no inputs.');
@@ -1067,16 +1123,27 @@ export class Editor {
         );
       box.append(row);
     }
-    if (!mod && def.inputs && !def.optionalInput) {
-      const used = n.inputs.filter(x => x != null).length;
-      if (!used)
+    // What is plugged into each port, by name. The old version only said "nothing connected yet",
+    // which told you neither what the ports are for nor what is already in them.
+    if (def.inputs && n.inputs.length) {
+      const list = h('ul', { class: 'insp-ports' });
+      n.inputs.forEach((s, i) => {
+        const from = s != null && this.graph.nodes.get(s);
+        list.append(
+          h(
+            'li',
+            { class: from ? 'on' : def.optionalInput || i > 0 ? '' : 'want' },
+            h('span', { class: 'ip-name', text: portLabel(def, i) }),
+            h('span', { class: 'ip-src', text: from ? '← ' + (from.name || NODE_TYPES[from.type].label) : 'nothing plugged in' }),
+          ),
+        );
+      });
+      box.append(list);
+      if (!n.inputs.some(x => x != null) && !def.optionalInput)
         box.append(
           h('p', {
-            class: 'insp-warn',
-            text:
-              def.inputs === 1
-                ? 'Nothing connected yet. Drag from another node’s round port to this node’s left port.'
-                : 'Connect pictures to the left ports. ' + (def.inputNames || []).join(', ') + '.',
+            class: 'insp-hint',
+            text: 'Drag from another node’s round port on the right onto one of this node’s ports on the left.',
           }),
         );
     }
@@ -1682,9 +1749,12 @@ export class Editor {
           i ? g.lineTo(px, py) : g.moveTo(px, py);
         });
       g.stroke();
+      // Right-hand side: the left is where the port names are now, and a four-input signal tool put
+      // its top port's name straight through this readout.
       g.fillStyle = '#ffd24a';
       g.font = '600 22px ui-monospace,Menlo,monospace';
-      g.fillText(v.toFixed(2), 12, 28);
+      g.textAlign = 'right';
+      g.fillText(v.toFixed(2), W - 16, 28);
     }
   }
 }

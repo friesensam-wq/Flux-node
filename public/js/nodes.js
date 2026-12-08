@@ -1,5 +1,5 @@
 // Node library. Shader nodes are GLSL bodies; params become `uniform float p_<key>` (colors: vec3).
-import { R, S, C, B, T, G, CATS, HEADER, WRAPS, paramDecls, composeFrag, W, BLEND_MODES, TONE_MODES } from './kit.js';
+import { R, S, C, B, T, G, CATS, HEADER, WRAPS, paramDecls, composeFrag, W, isSigDef, BLEND_MODES, TONE_MODES } from './kit.js';
 import { MESH_NODES } from './mesh.js';
 import { OVERLAY_NODES } from './overlay.js';
 import { VISION_NODES } from './vision.js';
@@ -1160,6 +1160,18 @@ for (const d of defs)
       B('wh_show', 'Show the area in green'),
     );
   }
+
+// Every port gets a name, so the editor can print one beside every dot instead of leaving most of
+// them as anonymous grey circles. 131 of the 244 types that take something in never spelled theirs
+// out, and every one of those takes exactly one thing whose meaning is the same across its whole
+// category - so a default by category is both shorter and less likely to rot than 131 hand-written
+// strings. Anything a node names for itself is left alone, which includes the generators above.
+// With this run the registry names every declared port, which is what lets the editor print a name
+// beside each dot without a second table of its own to keep in step.
+const DEFAULT_IN = d => (isSigDef(d) ? 'signal' : d.cat === 'detect' ? 'video' : d.cat === 'out' ? 'picture to show' : 'picture');
+for (const d of defs)
+  if (d.inputs)
+    d.inputNames = Array.from({ length: d.inputs }, (_, i) => d.inputNames?.[i] || (d.inputs === 1 ? DEFAULT_IN(d) : `in ${i + 1}`));
 
 // Glow for every effect that draws lines, boxes or text on top of the picture (trackers, HUDs, plexus...).
 // Thin canvas lines read as cheap on a phone; a soft bloom around them is what makes them look finished.

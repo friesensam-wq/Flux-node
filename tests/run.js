@@ -287,6 +287,17 @@ async function page(b, url, opts = {}) {
         const wired = [g.connect(a.id, sp.id, 0), g.connect(sp.id, tr.id, 0), g.connect(tr.id, lg.id, 0), g.connect(px.id, o.id, 0)];
         const mixed = [g.connect(a.id, px.id, 0), g.connect(px.id, tr.id, 0), g.connect(lg.id, a.id, 0)];
         const loop = g.connect(lg.id, sp.id, 0);
+        // every refusal has to say what is actually wrong, because the editor prints these words and
+        // lights up ports from the same answers. One message for four different causes taught the
+        // wrong rule.
+        const why = {
+          self: g.whyNot(px.id, px.id, 0),
+          sigIntoPic: g.whyNot(a.id, px.id, 0),
+          picIntoSig: g.whyNot(px.id, tr.id, 0),
+          noPort: g.whyNot(px.id, o.id, 9),
+          loop: g.whyNot(lg.id, sp.id, 0),
+          fine: g.whyNot(px.id, o.id, 0),
+        };
         const b0 = g.bind(px.id, 'alpha', lg.id, 0.5);
         let hits = 0,
           prev = 0,
@@ -308,6 +319,7 @@ async function page(b, url, opts = {}) {
           maxLag,
           mode: b0?.mode,
           kept: back.nodes.get(lg.id).inputs[0] === tr.id && back.nodes.get(px.id).mods[0]?.mode === 'add',
+          why,
           errors: f.runner.errors.size,
         };
       });
@@ -316,6 +328,15 @@ async function page(b, url, opts = {}) {
       ok(res.hits >= 4 && res.hits <= 8, `Audio in → Audio spectrum → Trigger fires on the beat (${res.hits} hits in 3 s)`);
       ok(res.maxLag > 0.5, 'Lag follows the hits');
       ok(res.mode === 'add' && res.kept, 'sliders driven by sound push up, and wiring survives saving');
+      {
+        const w = res.why,
+          said = [w.self, w.sigIntoPic, w.picIntoSig, w.noPort, w.loop];
+        ok(
+          w.fine === null && said.every(s => typeof s === 'string' && s.length > 10) && new Set(said).size === 5,
+          'each refusal says what is actually wrong, in its own words',
+        );
+        ok(/loop/i.test(w.loop) && !/loop/i.test(w.sigIntoPic) && !/loop/i.test(w.picIntoSig), 'only a real loop is called a loop');
+      }
       ok(res.errors === 0 && p.errs.length === 0, 'no errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
       await p.ctx.close();
     }
