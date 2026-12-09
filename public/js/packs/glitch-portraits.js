@@ -392,6 +392,7 @@ add({
   type: 'linkboxes',
   label: 'Linked 3D boxes',
   cat: 'detect',
+  costly: true,
   inputs: 1,
   desc: 'Finds the main shape and stacks a few 3D wireframe boxes on it, joined corner to corner, with small square markers and measurement numbers at the corners and an object name. Few boxes, all connected, gently turning in 3D.',
   frags: {

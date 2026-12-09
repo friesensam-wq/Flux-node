@@ -1,12 +1,15 @@
 // Starter graphs. Each is a ready-made chain you can pull apart. The first five are built from the reference clips.
 import { NODE_LIST, NODE_TYPES } from './nodes.js';
+import { isSigDef } from './kit.js';
 
 const GX = 250,
   GY = 186;
 function make(nodes) {
   return g => {
     const ids = {};
-    for (const n of nodes) ids[n.k] = g.add(n.type, { x: n.col * GX, y: n.row * GY, params: n.p || {} }).id;
+    // `id` is only ever set when a node is being carried over from the project you were just in, so
+    // that cfg.files (node id -> the file saved on this device) still points at its picture.
+    for (const n of nodes) ids[n.k] = g.add(n.type, { x: n.col * GX, y: n.row * GY, params: n.p || {}, id: n.id }).id;
     for (const n of nodes) {
       (n.in || []).forEach((s, i) => {
         if (s) g.connect(ids[s], ids[n.k], i);
@@ -1231,72 +1234,164 @@ export const LOOKS = defs.map(d => ({
   build: make(d.nodes),
 }));
 
-// "Surprise me": a random generator, a few effects, bloom, and a couple of signals wired in.
+// ---------------------------------------------------------------- "Surprise me"
+// A random chain drawn from the whole app. The version before this picked from a hand-written list of
+// 26 types out of 273, always ended in Bloom glow, was always one straight line and never touched your
+// own picture, so every result had the same shape and most of the app never turned up. This one picks
+// by shelf, branches about a third of the time, varies how it ends, and starts each node from one of
+// its own Quick looks where it has them, which keeps a node's settings coherent instead of shaking
+// every slider at once.
 const rnd = a => a[Math.floor(Math.random() * a.length)];
-export function surprise(g) {
-  const gens = ['flow', 'noise', 'voronoi', 'tunnel', 'moire', 'gradient'];
-  const fx = [
-    'kaleido',
-    'tile',
-    'displace',
-    'lens',
-    'rgbsplit',
-    'pixelate',
-    'halftone',
-    'dither',
-    'edge',
-    'mblur',
-    'feedback',
-    'colorgrade',
-    'gradmap',
-    'glitch',
-    'patches',
-    'dissolve',
-    'ridges',
-    'stipple',
-    'posterize',
-    'crt',
-  ];
-  const seq = [rnd(gens)];
-  const n = 3 + Math.floor(Math.random() * 3);
-  while (seq.length <= n) {
-    const t = rnd(fx);
-    if (!seq.includes(t)) seq.push(t);
+const chance = p => Math.random() < p;
+const int = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
+const shuffled = a =>
+  a
+    .map(v => [Math.random(), v])
+    .sort((x, y) => x[0] - y[0])
+    .map(x => x[1]);
+
+// Particle-operator nodes only work in a set order (system, emitter, forces, shading, render), so they
+// are not picked at random. Nor is anything that does nothing by itself or is one half of a pair.
+const POP_CATS = new Set(['popsys', 'popemit', 'popforce', 'popshade', 'poprender']);
+const NEVER_RANDOM = new Set(['output', 'media', 'camera', 'text', 'blockin', 'block', 'glsl', 'nullpic', 'cachepic', 'loopin', 'loopout']);
+const pickable = d => !POP_CATS.has(d.cat) && !NEVER_RANDOM.has(d.type);
+
+// How often each shelf turns up. Effects and glitches carry a chain; 3D, simulation and trackers are
+// strong flavours, so they appear often enough to surprise and seldom enough to stay a surprise.
+const MIX = [
+  ['fx', 32],
+  ['glitch', 20],
+  ['d3', 16],
+  ['sim', 13],
+  ['gen', 11],
+  ['detect', 8],
+];
+const POOL = Object.fromEntries(MIX.map(([c]) => [c, NODE_LIST.filter(d => pickable(d) && d.cat === c && d.inputs >= 1).map(d => d.type)]));
+const MIX_TOTAL = MIX.reduce((s, m) => s + m[1], 0);
+// Thirteen nodes cost twenty to a hundred times what any other node costs - the ones that read the
+// picture back to the CPU, and the ones that draw thousands of separate pieces of geometry. They carry
+// `costly` on their definition, so this reads the fact off the registry rather than keeping a list
+// that would quietly fall out of date. One of them makes a strong chain; two makes a slideshow.
+function pickBody(used, spent) {
+  for (let i = 0; i < 40; i++) {
+    let r = Math.random() * MIX_TOTAL;
+    const t = rnd(POOL[MIX.find(([, w]) => (r -= w) < 0)[0]]);
+    if (!t || used.has(t)) continue;
+    if (NODE_TYPES[t].costly) {
+      if (spent.costly) continue;
+      spent.costly = 1;
+    }
+    return t;
   }
-  seq.push('bloom');
-  const nodes = seq.map((type, i) => ({ k: 'n' + i, type, col: i, row: 0, in: i ? ['n' + (i - 1)] : [], p: randomParams(type) }));
-  nodes.push({ k: 'out', type: 'output', col: seq.length, row: 0, in: ['n' + (seq.length - 1)] });
-  const mods = [rnd(['lfo', 'wander', 'audio', 'steps'])];
-  mods.forEach((t, i) => {
-    const target = nodes[1 + Math.floor(Math.random() * (nodes.length - 2))];
-    const def = NODE_TYPES[target.type];
-    const rp = def.params.filter(p => p.t === 'range');
-    if (!rp.length) return;
-    nodes.push({ k: 'mod' + i, type: t, col: target.col, row: 1.2 });
-    target.bind = [[rnd(rp).k, 'mod' + i, 0.5 + Math.random() * 0.6]];
-  });
+  return null;
+}
+
+// Nodes that take two pictures and put them together: what a branch joins back into.
+const MERGES = ['composite', 'blend2', 'crossfade', 'maskmix', 'matte', 'displace', 'remap', 'lookup', 'glitter', 'chromakey'];
+// Ways to finish. Sometimes none at all, which is the point - it used to be Bloom glow every time.
+const FINISHES = ['bloom', 'colorgrade', 'crt', 'gradmap', 'level', 'thermal', 'colorwash', 'posterize'];
+const SIG_SRC = NODE_LIST.filter(d => pickable(d) && isSigDef(d) && !d.inputs).map(d => d.type);
+const SIG_TOOL = NODE_LIST.filter(d => pickable(d) && isSigDef(d) && d.inputs === 1).map(d => d.type);
+const SCENE_COUNT = NODE_TYPES.media.params.find(p => p.k === 'scene').opts.length;
+
+export function surprise(g, from) {
+  const used = new Set(),
+    spent = { costly: 0 },
+    nodes = [];
+  const body = (k, col, row, inK) => {
+    const type = pickBody(used, spent);
+    if (!type) return null;
+    used.add(type);
+    nodes.push({ k, type, col, row, in: [inK], p: randomParams(type) });
+    return k;
+  };
+  // Where the picture comes from. Reusing a loaded photo or camera keeps the node's id on purpose:
+  // cfg.files maps node id -> the file saved on this device, so a new id would come up empty.
+  const keep = from && [...from.nodes.values()].find(n => (n.type === 'media' && from.cfg?.files?.[n.id]) || n.type === 'camera');
+  if (keep && chance(0.5)) nodes.push({ k: 'src', type: keep.type, id: keep.id, col: 0, row: 0, p: { ...keep.params } });
+  else if (chance(0.3)) nodes.push({ k: 'src', type: 'media', col: 0, row: 0, p: { src: 0, scene: int(0, SCENE_COUNT - 1) } });
+  else {
+    const t = rnd(POOL.gen);
+    used.add(t);
+    nodes.push({ k: 'src', type: t, col: 0, row: 0, p: randomParams(t) });
+  }
+  let last = 'src',
+    col = 1;
+  for (let i = 0, n = int(2, 5); i < n; i++) {
+    const k = body('n' + i, col, 0, last);
+    if (k) ((last = k), col++);
+  }
+  // A second chain off the same picture, joined back in: the one thing that makes a result look built
+  // rather than stacked.
+  if (chance(0.35)) {
+    let bLast = 'src',
+      bCol = 1;
+    for (let i = 0, m = int(1, 2); i < m; i++) {
+      const k = body('b' + i, bCol, 1, bLast);
+      if (k) ((bLast = k), bCol++);
+    }
+    const mt = rnd(MERGES.filter(t => !used.has(t)));
+    if (bLast !== 'src' && mt) {
+      used.add(mt);
+      col = Math.max(col, bCol);
+      nodes.push({ k: 'mg', type: mt, col, row: 0, in: [last, bLast], p: randomParams(mt) });
+      last = 'mg';
+      col++;
+    }
+  }
+  const ft = rnd(FINISHES.filter(t => !used.has(t)));
+  if (ft && chance(0.45)) {
+    used.add(ft);
+    nodes.push({ k: 'fin', type: ft, col: col++, row: 0, in: [last], p: randomParams(ft) });
+    last = 'fin';
+  }
+  nodes.push({ k: 'out', type: 'output', col, row: 0, in: [last] });
+  // Signals, each on a slider of a node that has one, sometimes through a signal tool on the way.
+  const targets = nodes.filter(x => x.type !== 'output' && (NODE_TYPES[x.type].params || []).some(p => p.t === 'range'));
+  for (let i = 0, m = int(1, 3); i < m && targets.length; i++) {
+    const target = rnd(targets),
+      rp = NODE_TYPES[target.type].params.filter(p => p.t === 'range'),
+      row = 2.1 + i * 0.95;
+    const st = rnd(SIG_SRC);
+    nodes.push({ k: 's' + i, type: st, col: target.col - 0.5, row, p: randomParams(st) });
+    let srcK = 's' + i;
+    if (SIG_TOOL.length && chance(0.3)) {
+      const tt = rnd(SIG_TOOL);
+      nodes.push({ k: 't' + i, type: tt, col: target.col + 0.4, row, in: ['s' + i], p: randomParams(tt) });
+      srcK = 't' + i;
+    }
+    (target.bind ||= []).push([rnd(rp).k, srcK, 0.4 + Math.random() * 0.7]);
+  }
   make(nodes)(g);
 }
+
+// Settings for one node. Most of the time it starts from one of the node's own Quick looks, which were
+// chosen to go together, and then nudges a couple of sliders. The version before this moved every
+// slider by up to 30% of its range at once, which pulled every node towards the middle of everything
+// and is the main reason each surprise felt like the last.
 export function randomParams(type) {
-  const def = NODE_TYPES[type],
-    p = {};
-  for (const q of def.params || []) {
-    if (q.t === 'range') {
-      const spread = q.max - q.min;
-      let v = q.v + (Math.random() - 0.5) * spread * 0.6;
-      v = Math.max(q.min, Math.min(q.max, v));
-      p[q.k] = q.step >= 1 ? Math.round(v) : v;
-    } else if (q.t === 'select' && Math.random() < 0.5) p[q.k] = Math.floor(Math.random() * q.opts.length);
-    else if (q.t === 'color' && Math.random() < 0.6)
-      p[q.k] =
-        '#' +
-        [0, 1, 2]
-          .map(() =>
-            Math.floor(40 + Math.random() * 215)
-              .toString(16)
-              .padStart(2, '0'),
-          )
-          .join('');
+  const def = NODE_TYPES[type];
+  if (!def) return {};
+  const preset = def.presets?.length && chance(0.6) ? { ...rnd(def.presets).p } : null;
+  const p = preset || {};
+  const ranges = (def.params || []).filter(q => q.t === 'range');
+  for (const q of shuffled(ranges).slice(0, preset ? int(1, 2) : int(2, 4))) {
+    const v = Math.max(q.min, Math.min(q.max, (p[q.k] ?? q.v) + (Math.random() - 0.5) * (q.max - q.min) * 0.5));
+    p[q.k] = q.step >= 1 ? Math.round(v) : +v.toFixed(4);
   }
+  if (!preset)
+    for (const q of def.params || []) {
+      if (q.t === 'select' && q.opts.length > 1 && chance(0.3)) p[q.k] = Math.floor(Math.random() * q.opts.length);
+      else if (q.t === 'color' && chance(0.45))
+        p[q.k] =
+          '#' +
+          [0, 1, 2]
+            .map(() =>
+              Math.floor(40 + Math.random() * 215)
+                .toString(16)
+                .padStart(2, '0'),
+            )
+            .join('');
+    }
   return p;
 }

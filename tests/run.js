@@ -271,6 +271,78 @@ async function page(b, url, opts = {}) {
       ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
       await p.ctx.close();
     }
+    if (!only || only === 'surprise') {
+      console.log('Surprise me');
+      const p = await page(b, url, { viewport: { width: 900, height: 600 } });
+      const res = await p.evaluate(async () => {
+        const f = window.__flux,
+          { surprise } = await import('./js/looks.js'),
+          { NODE_TYPES } = await import('./js/nodes.js'),
+          G = f.graph.constructor;
+        const sets = new Set(),
+          endings = new Set(),
+          bad = [];
+        let refused = 0,
+          branched = 0,
+          orphans = 0,
+          keptPicture = 0,
+          overCostly = 0;
+        // a project you might already be in: a loaded photo that a surprise is allowed to build on
+        const mine = new G();
+        const photo = mine.add('media');
+        mine.cfg.files = { [photo.id]: 'saved-file-key' };
+        const N = 40;
+        const g = f.graph; // the real graph, so the renderer sees exactly what the button builds
+        g.cfg.height = 360;
+        for (let i = 0; i < N; i++) {
+          for (const id of [...g.nodes.keys()]) g.remove(id);
+          const realConnect = Object.getPrototypeOf(g).connect.bind(g);
+          g.connect = (s, d, j) => (g.whyNot(s, d, j) ? (refused++, false) : realConnect(s, d, j));
+          surprise(g, mine);
+          const list = [...g.nodes.values()];
+          sets.add(
+            list
+              .map(n => n.type)
+              .sort()
+              .join(','),
+          );
+          const out = list.find(n => n.type === 'output');
+          endings.add(g.nodes.get(out.inputs[0]).type);
+          if (list.some(n => n.inputs.filter(s => s != null).length >= 2)) branched++;
+          if (g.nodes.get(photo.id)?.type === 'media') keptPicture++;
+          // the thirteen nodes that cost twenty to a hundred times an ordinary one: never two at once
+          if (list.filter(n => NODE_TYPES[n.type].costly).length > 1) overCostly++;
+          // everything built must be on the way to the output, through a wire or a signal
+          const seen = new Set();
+          for (const stack = [out.id]; stack.length; ) {
+            const id = stack.pop();
+            if (seen.has(id)) continue;
+            seen.add(id);
+            const n = g.nodes.get(id);
+            for (const s of n.inputs) if (s != null) stack.push(s);
+            for (const m of n.mods) stack.push(m.src);
+          }
+          orphans += list.length - seen.size;
+          f.runner.errors.clear();
+          try {
+            for (let k = 0; k < 2; k++) f.runner.frame(1 / 30, new Set());
+            for (const id of f.runner.errors) bad.push(g.nodes.get(id)?.type || id);
+          } catch (e) {
+            bad.push(e.message);
+          }
+        }
+        return { N, sets: sets.size, endings: endings.size, refused, branched, orphans, keptPicture, overCostly, bad: [...new Set(bad)] };
+      });
+      ok(res.sets === res.N, `${res.N} random chains, all different (${res.sets} distinct)`);
+      ok(res.refused === 0 && res.orphans === 0, 'every wire is legal and nothing is left unconnected');
+      ok(res.endings >= 5, `they end in ${res.endings} different ways, not always Bloom glow`);
+      ok(res.branched >= 4, `${res.branched} of ${res.N} branch and merge rather than running in a line`);
+      ok(res.keptPicture >= 4, `${res.keptPicture} of ${res.N} build on the picture you already had`);
+      ok(res.overCostly === 0, 'none of them stacks two of the thirteen expensive nodes');
+      ok(res.bad.length === 0, 'they all render' + (res.bad.length ? ', broken: ' + res.bad.slice(0, 5).join(', ') : ''));
+      ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
+      await p.ctx.close();
+    }
     if (!only || only === 'signals') {
       console.log('Signal chains (like CHOPs)');
       const p = await page(b, url, { viewport: { width: 900, height: 600 } });

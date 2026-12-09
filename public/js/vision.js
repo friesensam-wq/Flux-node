@@ -371,6 +371,7 @@ const VISION = {
   type: 'vision',
   label: 'Machine vision',
   cat: 'detect',
+  costly: true,
   inputs: 3,
   inputNames: REGION_INPUTS,
   desc: 'Real tracking boxes: finds things by movement, brightness, colour, detail or an automatic subject guess, and follows each one with a box that keeps its ID. Boxes can hug a body as stacked boxes with glittering colour inside, sit on bright points linked by lines, or show IDs, scores and readouts. Plug another picture into the middle port to show it inside the boxes.',

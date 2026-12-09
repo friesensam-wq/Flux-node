@@ -492,8 +492,12 @@ $('#add-node').addEventListener('click', e => {
 });
 $('#surprise').addEventListener('click', () => {
   const g = new Graph();
-  g.cfg = { ...graph.cfg, files: {} };
-  surprise(g);
+  // Keep the file mapping across, because surprise() may build on a photo, video or camera you already
+  // had: cfg.files is keyed by node id, so it carries the node's id over too. Anything it did not keep
+  // is dropped afterwards, so a stale id can never hand a file to an unrelated node later on.
+  g.cfg = { ...graph.cfg };
+  surprise(g, graph);
+  g.cfg.files = Object.fromEntries(Object.entries(g.cfg.files || {}).filter(([id]) => g.nodes.has(+id)));
   runner.freeAll();
   replaceGraph(g);
   editor.fit();
