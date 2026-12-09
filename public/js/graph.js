@@ -121,6 +121,10 @@ function blockFrom(raw, depth) {
   return { block: { exposed: exposed.filter(e => inner.nodes.has(e.id)) }, inner };
 }
 export const blockJSON = n => ({ exposed: (n.block?.exposed || []).map(e => ({ ...e })), graph: innerOf(n).toJSON() });
+const POP_OUT = new Set(['popsys', 'popemit', 'popforce', 'popshade', 'poprender']);
+const POP_WRAPPERS = new Set(['block', 'blockin', 'loopin', 'loopout', 'nullpic', 'cachepic']);
+const makesParticles = type => POP_OUT.has(NODE_TYPES[type]?.cat) || POP_WRAPPERS.has(type);
+
 export class Graph {
   constructor() {
     this.nodes = new Map();
@@ -175,6 +179,10 @@ export class Graph {
   // Why this connection is not allowed, in words a person can act on, or null when it is allowed.
   // Everything that decides whether two nodes may be wired together lives here and nowhere else, so
   // the ports the editor lights up while you drag can never disagree with what the drop does.
+  // Does this node hand a particle stream down its wire? Every particle node does, render nodes
+  // included (they pass the particles on as well as drawing them). The wrappers are let through
+  // without checking: a Block or a loop can carry a stream out of whatever is inside it, and a
+  // wrongly refused wire is worse here than a wire that ends up on the stand-in fountain.
   whyNot(src, dst, slot) {
     const a = this.nodes.get(src),
       b = this.nodes.get(dst);
@@ -186,6 +194,12 @@ export class Graph {
     if (!(slot >= 0 && slot < b.inputs.length))
       return isMod(b) ? 'That signal tool has no input.' : 'That node has no input to connect to.';
     if (this.reaches(src, dst)) return 'That would make a loop. Connect to a node further downstream instead.';
+    // Particle ports take particles. A picture dropped on one used to connect without complaint, and
+    // the node then quietly ran a built-in demo fountain instead - the same fountain in every node,
+    // so a whole chain drew the identical spray and looked as though none of it did anything.
+    const pin = NODE_TYPES[b.type]?.popIn;
+    if (pin?.includes(slot) && !makesParticles(a.type))
+      return 'That port takes particles, not a picture. Plug a Particle system or a spawn node in here; to colour particles from a picture, use the node’s own picture port.';
     return null;
   }
   connect(src, dst, slot) {

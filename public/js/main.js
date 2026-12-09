@@ -1,5 +1,6 @@
 import { SCANS, parseScan } from './scan.js';
 import { putFile, getFile, delFile, allKeys, newKey } from './store.js';
+import { popStatusVer } from './pops/core.js';
 import { Engine } from './engine.js';
 import { Graph, Runner, History, ASPECTS, innerOf } from './graph.js';
 import { Editor, NODE_W } from './editor.js';
@@ -1221,6 +1222,7 @@ let touchHold = 0,
   lastDrop = 0,
   skip = 0,
   lastViewRT = null,
+  lastPopVer = 0,
   fastMs = 0;
 // Any tap anywhere is a chance to start a video the browser would not start on its own (iOS refuses
 // in Low Power Mode, and refuses again once loading the file has carried us outside the tap that
@@ -1320,6 +1322,13 @@ function frame(now) {
   if (rec && viewRT) {
     const img = eng.snapshot(viewRT, rec.W, rec.Hh);
     rec.g2.putImageData(img, 0, 0);
+  }
+  // A particle node only learns it is running on the stand-in fountain while it renders, so the
+  // label on the node is put up from here. One integer compare a frame; the number only moves when
+  // a node's answer actually changes.
+  if (popStatusVer !== lastPopVer) {
+    lastPopVer = popStatusVer;
+    editor.refreshAll();
   }
   frames++;
   if (now - fpsT > 700) {

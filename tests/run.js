@@ -963,6 +963,58 @@ async function page(b, url, opts = {}) {
       ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
       await p.ctx.close();
     }
+    if (!only || only === 'popwire') {
+      // A particle node with nothing real on its particles port runs a built-in demo fountain, and
+      // it is the same fountain in every node. Wire a picture into four of them and all four draw
+      // the identical spray, with nothing on screen to say why. So: refuse the wire, and label any
+      // node that is running on the stand-in.
+      console.log('Particle ports take particles, and say so when they have none');
+      const p = await page(b, url, { viewport: { width: 1200, height: 860 } });
+      const r = await p.evaluate(async () => {
+        const { NODE_LIST } = await import('./js/nodes.js');
+        const g = window.__flux.graph;
+        for (const id of [...g.nodes.keys()]) g.remove(id);
+        const med = g.add('media', { x: 40, y: 40 }),
+          lone = g.add('popcurl', { x: 300, y: 40 }),
+          sys = g.add('popsystem', { x: 40, y: 320 }),
+          fed = g.add('popcurl', { x: 300, y: 320 }),
+          ren = g.add('poppoint', { x: 560, y: 320 }),
+          out = g.add('output', { x: 820, y: 180 });
+        g.connect(sys.id, fed.id, 0);
+        g.connect(fed.id, ren.id, 0);
+        g.connect(ren.id, out.id, 0);
+        g.viewId = out.id;
+        window.__flux.editor.sync();
+        const pops = NODE_LIST.filter(d => /^pop/.test(d.cat));
+        return {
+          refused: g.whyNot(med.id, lone.id, 0),
+          picOk: g.whyNot(med.id, ren.id, 1),
+          popOk: g.whyNot(sys.id, fed.id, 0),
+          lone: lone.id,
+          fed: fed.id,
+          // every port named "particles" is marked, and no mask or picture port is
+          marked: pops.every(d => (d.inputNames || []).every((nm, i) => /^particles\b/.test(nm) === !!d.popIn?.includes(i))),
+          pops: pops.length,
+        };
+      });
+      ok(/takes particles/.test(r.refused || ''), 'a picture cannot be plugged into a particles port');
+      ok(r.picOk === null, 'a picture still goes into a picture port');
+      ok(r.popOk === null, 'particles still go into a particles port');
+      ok(r.marked, `all ${r.pops} particle nodes know which of their ports take particles`);
+      await p.waitForTimeout(2500);
+      const badges = await p.evaluate(
+        ids => ids.map(id => [...document.querySelector(`.node[data-id="${id}"]`).querySelectorAll('.badge')].map(b => b.textContent)),
+        [r.lone, r.fed],
+      );
+      ok(
+        badges[0].some(t => /demo particles/.test(t)),
+        'a node with no emitter says it is showing demo particles',
+      );
+      ok(badges[1].length === 0, 'a node with real particles says nothing');
+      ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
+      await p.ctx.close();
+    }
+
     if (!only || only === 'video') {
       // A phone will not always start a loaded video by itself. iOS refuses in Low Power Mode, and
       // both iOS and Android refuse once reading the file has carried us past the tap that opened the

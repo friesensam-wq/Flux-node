@@ -14,6 +14,8 @@ import {
   EMIT_PARAMS,
   AFFECT_PARAMS,
   floatTex,
+  popStatus,
+  bumpPopStatus,
 } from './core.js';
 
 // Every particle node: checks the device can do it, runs, hands its particles on along the wire, shows a preview.
@@ -23,10 +25,21 @@ export function popDef(d) {
     optionalInput: true,
     inputs: 1,
     dispose: disposePop,
+    // Which ports want particles rather than a picture, worked out from the port names: every one
+    // called "particles" or "particles to emit from", and none of the mask and picture ports. The
+    // graph uses it to refuse a picture wired into a particle port, which otherwise connects
+    // happily and leaves the node running the stand-in fountain. Pass popIn to override.
+    popIn: (d.inputNames || []).flatMap((nm, i) => (/^particles\b/.test(nm) ? [i] : [])),
     ...d,
     render(c) {
       if (!popsOK(c.eng)) return unsupported(c);
+      c.state.onDemo = 0;
       const s = def.step(c);
+      const was = popStatus.get(c.node);
+      if (was?.demo !== c.state.onDemo) {
+        popStatus.set(c.node, { demo: c.state.onDemo });
+        bumpPopStatus();
+      }
       if (!s) return;
       attach(c, s);
       if (!def.drawsOwn) preview(c, s);

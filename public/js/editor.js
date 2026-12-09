@@ -4,6 +4,7 @@ import { isSigDef, shown, paramsOf } from './kit.js';
 import { isMod, defaultsFor, innerOf } from './graph.js';
 import { randomParams } from './looks.js';
 import { shaderStatus, TEMPLATES } from './packs/shader-code.js';
+import { popStatus } from './pops/core.js';
 import { isPublished, togglePublish, pubKey, library, removeFromLibrary, blockSummary } from './packs/blocks.js';
 
 export const NODE_W = 196,
@@ -314,7 +315,24 @@ export class Editor {
     else delete el.dataset.fx;
     const b = el.querySelector('.badges');
     if (b) {
+      // A particle node with nothing real on its particles port runs a stand-in fountain, and it is
+      // the same fountain in every node, so a row of them all draw the identical spray. Say so on the
+      // node: without this the only thing to see is several nodes that appear to do nothing.
+      const pop = popStatus.get(n);
+      const demo = pop?.demo
+        ? [
+            h('span', {
+              class: 'badge warn',
+              text: 'demo particles · no emitter',
+              title:
+                'Nothing is feeding particles into this node, so it is showing a built-in demo fountain. ' +
+                'Every node does the same, which is why a row of them can look identical. Plug an emitter ' +
+                'into the particles port to see your own.',
+            }),
+          ]
+        : [];
       b.replaceChildren(
+        ...demo,
         ...n.mods.map(m => {
           const s = this.graph.nodes.get(m.src),
             p = paramsOf(def, n).find(q => q.k === m.p);
@@ -1134,7 +1152,15 @@ export class Editor {
             'li',
             { class: from ? 'on' : def.optionalInput || i > 0 ? '' : 'want' },
             h('span', { class: 'ip-name', text: portLabel(def, i) }),
-            h('span', { class: 'ip-src', text: from ? '← ' + (from.name || NODE_TYPES[from.type].label) : 'nothing plugged in' }),
+            h('span', {
+              class: 'ip-src',
+              text: from
+                ? '← ' + (from.name || NODE_TYPES[from.type].label)
+                : // a particle port left empty is not merely empty: the node runs a demo fountain
+                  def.popIn?.includes(i)
+                  ? 'nothing plugged in — showing demo particles'
+                  : 'nothing plugged in',
+            }),
           ),
         );
       });

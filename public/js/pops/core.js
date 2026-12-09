@@ -275,12 +275,26 @@ void main(){
 }`;
 }
 
+// node -> { demo } : which input ports fell back to the stand-in fountain this frame, as a bit per
+// port. The editor reads it to label the node. A WeakMap, like shaderStatus, because nodes inside a
+// Block can share ids with nodes outside it.
+export const popStatus = new WeakMap();
+// Bumped only when a node's answer changes, which is rare, so the frame loop can watch one number
+// instead of asking every node every frame.
+export let popStatusVer = 0;
+export const bumpPopStatus = () => void popStatusVer++;
+
 // ------------------------------------------------------------------------------------------------ input stream
 // The particles coming into a node. With nothing plugged in (or a picture), a small built-in fountain stands in,
 // so every particle node shows what it does the moment it is added.
 export function inStream(c, slot = 0) {
   const r = c.ins[slot];
   if (r?.pop && !r.pop.set.dead) return r.pop;
+  // Nothing real on this port, so the stand-in fountain runs instead. Remember that, because the
+  // fountain is the same one in every node and on every port: a chain of nodes all fed something
+  // that is not particles draws the same spray over and over, and without this there is nothing
+  // on screen to say why. popDef hands it to the editor, which puts a label on the node.
+  c.state.onDemo = (c.state.onDemo || 0) | (1 << slot);
   return demoStream(c, slot);
 }
 function demoStream(c, slot) {
