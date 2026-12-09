@@ -32,7 +32,12 @@ export class Engine {
   }
 
   resizeCanvas() {
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    // Follow the screen up to 3x. The canvas carries the output window and every node preview, so at
+    // the old cap of 2 a 3x phone drew all of them at two thirds of its real pixels and the browser
+    // stretched the result - the text and buttons around them stayed sharp, which is what made the
+    // nodes look soft next to everything else. Only the final blits pay for this; the effect chain
+    // is sized by the quality setting and is untouched.
+    const dpr = Math.min(3, window.devicePixelRatio || 1);
     const w = Math.round(innerWidth * dpr),
       h = Math.round(innerHeight * dpr);
     if (this.canvas.width !== w || this.canvas.height !== h) {
@@ -265,12 +270,45 @@ export class Engine {
     }
     const fx = box.x + (box.w - fw) / 2,
       fy = box.y + (box.h - fh) / 2;
+    // A node preview is a 960x540 picture shown in a box a couple of hundred pixels wide. Sampling
+    // that straight off with LINEAR reads four texels out of every few dozen, so fine detail turns
+    // into crawling speckle and the node looks like a worse picture than it is. Halve the picture
+    // into a scratch target until it is close to the size it will be shown at - each halving
+    // averages four texels, so nothing is skipped - and show that instead. Costs a couple of small
+    // passes per visible preview and nothing at all for the output window, which is not minified.
+    const src = this.reduced(rt, Math.round(fw * d), Math.round(fh * d));
     const p = this.program('blit', BLIT);
     if (!p) return;
     gl.useProgram(p.prog);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.enable(gl.SCISSOR_TEST);
     gl.viewport(Math.round(fx * d), Math.round(H - (fy + fh) * d), Math.round(fw * d), Math.round(fh * d));
-    this.setUniforms(p, {}, { uT: rt.tex });
+    this.setUniforms(p, {}, { uT: src.tex });
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  // Halve rt until it is no more than twice the width it is about to be drawn at, and return that.
+  // Returns rt itself when it is already small enough, so the output window costs nothing extra.
+  reduced(rt, dw, dh) {
+    if (dw < 1 || dh < 1 || rt.w <= dw * 2) return rt;
+    this._red = this._red || [];
+    let src = rt,
+      w = rt.w,
+      h = rt.h,
+      i = 0;
+    while (w > dw * 2 && w > 2 && i < 4) {
+      w = Math.max(1, w >> 1);
+      h = Math.max(1, h >> 1);
+      let t = this._red[i];
+      if (!t || t.w !== w || t.h !== h) {
+        this.free(t);
+        t = this._red[i] = this.rt(w, h);
+      }
+      this.pass('blit', BLIT, t, {}, { uT: src.tex });
+      src = t;
+      i++;
+    }
+    return src;
   }
 
   copy(src, dst) {

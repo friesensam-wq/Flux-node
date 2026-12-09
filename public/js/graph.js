@@ -130,7 +130,11 @@ export class Graph {
     this.nodes = new Map();
     this.nextId = 1;
     this.viewId = null;
-    this.cfg = { aspect: '16:9', height: 540 };
+    // 720p, not 540p. A phone's output window is about 1180 pixels across, so a 960-wide render was
+    // being stretched to fill it however sharp the screen was; 1280 covers it. If a device cannot
+    // keep up, the governor in main.js lowers the preview on its own and says so, and the quality
+    // picker still goes from 360p to 4K. Saved projects keep whatever they were saved with.
+    this.cfg = { aspect: '16:9', height: 720 };
   }
 
   add(type, { x = 0, y = 0, params = {}, name, id, block } = {}) {
