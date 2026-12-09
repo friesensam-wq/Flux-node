@@ -30,7 +30,7 @@ uniform vec3 uRot; uniform float uCam, uZoom, uFit;
 uniform float uThr, uDepth, uInv, uScatter, uSize, uSizeL, uVary, uOpa, uOpaL, uGlow;
 uniform float uMode, uAmt, uSpeed, uTurb, uTwinkle;
 uniform float uCMode, uSat, uGain, uHueShift; uniform vec3 uC1, uC2;
-uniform float uRotA, uSpin, uAlign, uDof, uFocus, uShape;
+uniform float uRotA, uSpin, uAlign, uDof, uFocus, uShape, uBlendN;
 uniform vec3 uPtr; uniform float uPushR, uPushS;
 out vec3 vCol; out float vA; out float vRotO; out float vPx; out vec3 vAx; out float vSeed; out float vZ;
 float h1(vec2 p){ vec3 p3=fract(vec3(p.xyx)*.1031); p3+=dot(p3,p3.yzx+33.33); return fract((p3.x+p3.y)*p3.z); }
@@ -82,10 +82,26 @@ void main(){
   vec3 gray=vec3(dot(col,vec3(.299,.587,.114))); col=mix(gray,col,uSat)*uGain;
   // size, opacity, depth of field
   float dof=abs(r.z-uFocus)*uDof;
-  float sz=uSize*mix(1.,.25+l*1.5,uSizeL)*(1.-uVary+uVary*2.*h4)*k*uRes.y/800.*(1.+dof*2.5);
+  // How far apart neighbouring particles land on screen, in pixels. The grid is uGrid.x wide across a
+  // picture uRes.x wide, and uFit, uZoom and the perspective k all stretch that gap the same way, so this
+  // is the real distance between one particle and the next. Sizing from it is what makes a particle
+  // cloud rebuild the picture: at uSize 1 the sprites just touch, below it you see the gaps, above it
+  // they overlap into a surface. The old formula used uRes.y/800., which has nothing to do with the
+  // spacing - so in portrait, where the picture is tall and the grid is counted across its narrow side,
+  // every sprite came out several times wider than its own gap and the frame filled with overlapping glow.
+  float spacing=uRes.x/uGrid.x*uFit*uZoom*k;
+  float sz=uSize*spacing*mix(1.,.25+l*1.5,uSizeL)*(1.-uVary+uVary*2.*h4)*(1.+dof*2.5);
   float a=uOpa*mix(1.,l*1.4,uOpaL)/(1.+dof*dof*6.);
   a*=mix(1.,.15+.85*pow(.5+.5*sin(uTime*3.*(.5+h2)+h*40.),3.),uTwinkle);
   float halo=uShape<.5?1.+uGlow*1.5:1.+uGlow*.8;
+  // Glow mode adds light, so wherever sprites overlap their light sums, and a sprite several gaps wide
+  // is laid over every pixel many times. Past about three gaps the light is spread back out, so the
+  // total stays put: Size changes the texture and Glow changes the spread, and neither quietly raises
+  // the exposure of the whole frame - that is what Brightness is for. Narrower sprites are left alone,
+  // because covering less of the picture is exactly what they are being asked to do. Solid mode draws
+  // over itself instead of summing, so it needs none of this.
+  float cover=sz*halo/max(spacing,1e-3);
+  if(uBlendN<.5) a*=min(1.,8.3/max(cover*cover,1e-3));
   gl_PointSize=clamp(sz*halo,1.,256.); vPx=gl_PointSize; vCol=col; vA=a;
   // rotation: fixed, spinning, or along the motion
   vec2 sv=(rotv(vel)).xy; float va=atan(sv.y,sv.x+1e-5);
@@ -151,14 +167,20 @@ FX11_NODES.push({
   depth: true,
   desc: 'Turns your picture, video or camera into thousands of particles. Pick the shape (glowing dots, rings, donuts, squares, lines, stars, or real 3D spheres, cubes, donuts and pyramids), how they are colored, how they move, and turn the whole cloud in 3D.',
   presets: [
-    { n: 'Glow dust', p: { shape: 0, density: 150, size: 5, glow: 1.4, core: 0.7, gain: 1.7, cmode: 0, motion: 1, amt: 0.5, sizel: 0.8 } },
-    { n: 'Neon rings', p: { shape: 2, density: 100, size: 8, glow: 1, cmode: 2, c1: '#2a6bff', c2: '#ff3ad1', depth: 0.8, thr: 0.2 } },
-    { n: 'Donut field', p: { shape: 3, density: 90, size: 9, glow: 0.6, cmode: 0, sizel: 0.8, ry: -25, rx: 20 } },
-    { n: '3D spheres', p: { shape: 12, density: 70, size: 11, glow: 0, blend: 1, sizel: 0.9, depth: 1.4, rx: 20, ry: -30, spin: 0 } },
-    { n: 'Cube swarm', p: { shape: 13, density: 60, size: 12, glow: 0.2, blend: 1, motion: 2, amt: 0.8, spin: 1.2, depth: 1 } },
-    { n: 'Light lines', p: { shape: 10, density: 160, size: 6, thick: 0.25, glow: 1, align: 1, motion: 2, amt: 1.2 } },
-    { n: 'Explode', p: { shape: 0, density: 170, size: 4.5, motion: 5, amt: 1, speed: 1, glow: 1.4, gain: 1.8 } },
-    { n: 'Stars', p: { shape: 11, density: 120, size: 8, glow: 1, twinkle: 0.8, cmode: 0, thr: 0.25 } },
+    // Sizes are in gaps between particles (see the size param), so they read the same at any aspect.
+    {
+      n: 'Glow dust',
+      p: { shape: 0, density: 150, size: 0.55, glow: 1.4, core: 0.7, gain: 1.7, cmode: 0, motion: 1, amt: 0.5, sizel: 0.8 },
+    },
+    // A shape with something inside it - a ring, a donut, a line, a star - has to be wider than one
+    // gap before you can see what it is, so those sit above 1 and the plain dusty ones below.
+    { n: 'Neon rings', p: { shape: 2, density: 100, size: 1.1, glow: 1, cmode: 2, c1: '#2a6bff', c2: '#ff3ad1', depth: 0.8, thr: 0.2 } },
+    { n: 'Donut field', p: { shape: 3, density: 90, size: 1.1, glow: 0.6, cmode: 0, sizel: 0.8, ry: -25, rx: 20 } },
+    { n: '3D spheres', p: { shape: 12, density: 70, size: 0.85, glow: 0, blend: 1, sizel: 0.9, depth: 1.4, rx: 20, ry: -30, spin: 0 } },
+    { n: 'Cube swarm', p: { shape: 13, density: 60, size: 0.85, glow: 0.2, blend: 1, motion: 2, amt: 0.8, spin: 1.2, depth: 1 } },
+    { n: 'Light lines', p: { shape: 10, density: 160, size: 1.2, thick: 0.25, glow: 1, align: 1, motion: 2, amt: 1.2 } },
+    { n: 'Explode', p: { shape: 0, density: 170, size: 0.55, motion: 5, amt: 1, speed: 1, glow: 1.4, gain: 1.8 } },
+    { n: 'Stars', p: { shape: 11, density: 120, size: 1, glow: 1, twinkle: 0.8, cmode: 0, thr: 0.25 } },
   ],
   params: [
     G('Particles'),
@@ -166,13 +188,19 @@ FX11_NODES.push({
     R('thr', 'Drop dark parts', 0, 0.95, 0.08),
     R('scatter', 'Scatter (less grid-like)', 0, 1, 0.8),
     S('shape', 'Shape', SHAPES, 0),
-    R('size', 'Size', 0.3, 40, 4, 0.1),
+    // Measured in gaps between particles, not pixels, so one number means one thing on every screen:
+    // 1 is "just touching", under 1 leaves the grid showing, over 1 closes the picture into a surface.
+    R('size', 'Size (1 = particles just touch)', 0.1, 4, 1.15, 0.05),
     R('sizel', 'Bigger where brighter', 0, 1, 0.5),
     R('vary', 'Size variety', 0, 1, 0.35),
     W(R('thick', 'Line / ring thickness', 0.05, 2, 0.6), { shape: [2, 3, 5, 7, 10, 11, 14] }),
     G('Look'),
     R('glow', 'Glow', 0, 3, 1),
-    W(R('core', 'Glow dot core', 0.2, 1.5, 0.6), { shape: [0] }),
+    // At 1 the bright middle of a glow dot is about as wide as the disc the solid shapes draw, so
+    // "Size 1 = just touching" means the same thing whichever shape you pick. Lower leaves a small
+    // bright point inside a soft halo (dustier, and what the Glow dust look wants); higher is nearly
+    // a solid dot with a glow around it.
+    W(R('core', 'Glow dot core', 0.2, 1.5, 1), { shape: [0] }),
     R('opa', 'Opacity', 0, 1, 0.9),
     R('opal', 'More see-through where darker', 0, 1, 0.3),
     R('twinkle', 'Twinkle', 0, 1, 0),

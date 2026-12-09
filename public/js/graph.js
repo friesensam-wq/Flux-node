@@ -70,6 +70,25 @@ export function cleanParams(def, raw) {
   for (const p of def.params || []) if (p.t !== 'group') params[p.k] = cleanValue(p, raw?.[p.k]);
   return params;
 }
+
+// Every saved project and share link carries the format version it was written with (toJSON's `v`).
+// When a setting's meaning changes, the old value is converted here, on the way in and once, so that
+// nothing downstream — the node, the editor, the shader — ever has to know there was an older meaning.
+// A share link drops any setting that sat at its default (share.js slim), so a project that was at the
+// old default simply arrives at the new one, which is what you want.
+export const SAVE_VERSION = 4;
+export function migrateParams(type, raw, v) {
+  if (!raw || v >= SAVE_VERSION) return raw;
+  // v4: Particle studio's Size was in pixels scaled by the output height, which has nothing to do with
+  // how far apart the particles are, so the same project looked wrong in portrait. It is now a multiple
+  // of the gap between particles. Old pixels at 1080p landscape were size*1080/800 and the gap at 1920
+  // across was 1920/density, so size*density/1422 is the value that keeps a project looking as it did.
+  if (v < 4 && type === 'particles' && Number.isFinite(raw.size)) {
+    const density = Number.isFinite(raw.density) ? raw.density : 170;
+    return { ...raw, size: clamp((raw.size * density) / 1422, 0.1, 4) };
+  }
+  return raw;
+}
 // Settings a node builds for itself (shader uniforms, a block's published controls): fill in or check their values.
 export function fillDynamic(n, raw) {
   const def = NODE_TYPES[n.type];
@@ -224,7 +243,7 @@ export class Graph {
 
   toJSON() {
     return {
-      v: 3,
+      v: SAVE_VERSION,
       cfg: this.cfg,
       nodes: [...this.nodes.values()].map(n => ({
         id: n.id,
@@ -252,10 +271,11 @@ export class Graph {
       for (const [k, v] of Object.entries(json.cfg.files)) if (/^\d+$/.test(k) && typeof v === 'string' && v.length < 40) f[k] = v;
       g.cfg.files = f;
     } // node id -> saved file on this device
+    const ver = Number.isFinite(json.v) ? json.v : 3; // no version at all means it predates them
     for (const raw of json.nodes) {
       const def = NODE_TYPES[raw.type];
       if (!def || !Number.isInteger(raw.id)) continue;
-      const params = cleanParams(def, raw.params);
+      const params = cleanParams(def, migrateParams(raw.type, raw.params, ver));
       const n = g.add(raw.type, {
         id: raw.id,
         x: Number(raw.x) || 0,
@@ -276,7 +296,7 @@ export class Graph {
         .map(a => ({
           id: a.id,
           type: a.type,
-          params: cleanParams(NODE_TYPES[a.type], a.params),
+          params: cleanParams(NODE_TYPES[a.type], migrateParams(a.type, a.params, ver)),
           scope: a.scope === 1 ? 1 : 0,
           on: a.on !== false,
           mix: Number.isFinite(a.mix) ? clamp(a.mix, 0, 1) : 1,

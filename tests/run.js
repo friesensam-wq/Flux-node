@@ -759,6 +759,29 @@ async function page(b, url, opts = {}) {
       await q.waitForTimeout(400);
       const dlgLink = await q.evaluate(() => document.querySelector('#share-url').value);
       ok(/#g=/.test(dlgLink) && (await q.evaluate(() => document.querySelector('#share').open)), 'Share makes a link');
+      // A project saved before a setting changed meaning still opens as the project it was. Particle
+      // studio's Size went from pixels to multiples of the gap between particles in v4.
+      const mig = await q.evaluate(() => {
+        const G = window.__flux.graph.constructor;
+        const node = (v, params) => ({
+          v,
+          cfg: {},
+          nodes: [{ id: 1, type: 'particles', x: 0, y: 0, params, inputs: [null] }],
+        });
+        const sizeOf = j => [...G.from(j).nodes.values()][0].params.size;
+        return {
+          old: sizeOf(node(3, { size: 8, density: 100 })), // 8*100/1422
+          noVer: sizeOf(node(undefined, { size: 8, density: 100 })), // no v at all is older still
+          huge: sizeOf(node(3, { size: 40, density: 700 })), // clamped to the new top
+          dropped: sizeOf(node(3, { density: 100 })), // link dropped it: lands on the new default
+          current: sizeOf(node(4, { size: 2.5, density: 100 })), // already v4, left alone
+        };
+      });
+      const near = (a, b) => Math.abs(a - b) < 0.002;
+      ok(
+        near(mig.old, 0.5626) && near(mig.noVer, 0.5626) && near(mig.huge, 4) && near(mig.dropped, 1.15) && near(mig.current, 2.5),
+        'a project saved before Size changed meaning opens looking the same',
+      );
       const errs = [...p.errs, ...q.errs].filter(e => !/damaged/.test(e));
       ok(errs.length === 0, 'no console errors' + (errs.length ? ': ' + errs.slice(0, 3).join(' | ') : ''));
       await p.ctx.close();
@@ -873,11 +896,21 @@ async function page(b, url, opts = {}) {
         'ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\nelement face 1\nproperty list uchar int vertex_indices\nend_header\n0 0 0 255 0 0\n1 0 0 0 255 0\n0 1 0 0 0 255\n3 0 1 2\n';
       const [fc] = await Promise.all([p.waitForEvent('filechooser'), p.click('#scan-up')]);
       await fc.setFiles({ name: 'room.ply', mimeType: 'application/octet-stream', buffer: Buffer.from(ply) });
-      // reading the scan and writing it to the browser's storage is asynchronous, and how long it takes
-      // depends on the machine. Wait for the node-to-file mapping to appear rather than for a fixed time:
-      // reloading before it does throws the file away, and the check then fails for no reason.
-      await p.waitForFunction(() => Object.keys(window.__flux.graph.cfg.files || {}).length > 0, null, { timeout: 60000 }).catch(() => {});
-      await p.waitForTimeout(500);
+      // Reading the scan and writing it to the browser's storage is asynchronous, and the project is
+      // then written to localStorage on a timer. A reload before that write lands throws the file away
+      // and the check fails for no reason, so wait for the mapping to be in the *saved* project rather
+      // than for a fixed time. (With a fixed 500ms this failed about half the time on a busy machine.)
+      await p
+        .waitForFunction(
+          () => {
+            const g = window.__flux.graph;
+            const id = Object.keys(g.cfg.files || {})[0];
+            return id && (localStorage.getItem('flux3-graph') || '').includes(`"${id}":"${g.cfg.files[id]}"`);
+          },
+          null,
+          { timeout: 60000 },
+        )
+        .catch(() => {});
       await p.reload();
       await p.waitForSelector('.node', { timeout: 60000 });
       const n = await p
