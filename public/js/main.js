@@ -319,10 +319,18 @@ filePick.addEventListener('change', async () => {
     editor.renderInspector();
     const kept = await keepFile(n, { kind: 'media', name: f.name, blob: f });
     commit();
+    // Give the browser a moment to start the clip on its own, then say plainly if it would not. On a
+    // phone in Low Power Mode it never will until you touch the screen, and a video frozen on frame
+    // one with a cheerful "Loaded" underneath it just looks broken.
+    await new Promise(r => setTimeout(r, 350));
+    const stalled = inputs.stalledVideo();
     toast(
-      kept
-        ? `Loaded ${name}. It's kept on this device, so it's still here after a reload.`
-        : `Loaded ${name}. It was too big to keep, so load it again after a reload.`,
+      stalled
+        ? `Loaded ${name}. Tap the screen to start it — your phone is holding videos still (Low Power Mode does this).`
+        : kept
+          ? `Loaded ${name}. It's kept on this device, so it's still here after a reload.`
+          : `Loaded ${name}. It was too big to keep, so load it again after a reload.`,
+      stalled ? 4200 : undefined,
     );
   } catch (e) {
     toast(e.message);
@@ -1214,6 +1222,18 @@ let touchHold = 0,
   skip = 0,
   lastViewRT = null,
   fastMs = 0;
+// Any tap anywhere is a chance to start a video the browser would not start on its own (iOS refuses
+// in Low Power Mode, and refuses again once loading the file has carried us outside the tap that
+// opened the picker). Restarting an already-running video costs nothing, so this just runs on
+// every tap rather than trying to guess when it is needed.
+for (const ev of ['pointerdown', 'touchend'])
+  addEventListener(
+    ev,
+    () => {
+      inputs.playVideos();
+    },
+    { capture: true, passive: true },
+  );
 $('#graph').addEventListener(
   'pointerdown',
   () => {

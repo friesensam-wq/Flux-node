@@ -48,7 +48,9 @@ function serve() {
   });
 }
 async function page(b, url, opts = {}) {
-  const ctx = await b.newContext(opts);
+  const { init, ...ctxOpts } = opts;
+  const ctx = await b.newContext(ctxOpts);
+  if (init) await ctx.addInitScript(init); // runs before the app's own scripts
   const p = await ctx.newPage();
   p.errs = [];
   p.on('console', m => {
@@ -961,6 +963,71 @@ async function page(b, url, opts = {}) {
       ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
       await p.ctx.close();
     }
+    if (!only || only === 'video') {
+      // A phone will not always start a loaded video by itself. iOS refuses in Low Power Mode, and
+      // both iOS and Android refuse once reading the file has carried us past the tap that opened the
+      // picker. The clip then sits on its first frame for ever and the app looks broken. A tap has to
+      // get it going, and the app has to say so. This models that refusal exactly: play() is rejected
+      // until the page has been touched.
+      console.log('A video the browser will not autoplay');
+      const p = await page(b, url, {
+        viewport: { width: 900, height: 600 },
+        init: () => {
+          window.__lowPower = true;
+          const wake = () => {
+            window.__lowPower = false;
+          };
+          addEventListener('pointerdown', wake, { capture: true });
+          addEventListener('touchend', wake, { capture: true });
+          const real = HTMLMediaElement.prototype.play;
+          HTMLMediaElement.prototype.play = function () {
+            if (window.__lowPower) return Promise.reject(new DOMException('low power', 'NotAllowedError'));
+            return real.call(this);
+          };
+        },
+      });
+      // two seconds of flat colour, 16x16 VP8: small enough to keep here, long enough to see run
+      const webm =
+        'GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAJvEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHYTbuMU6uEElTDZ1OsggEeTbuMU6uEHFO7a1OsggJZ7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsirXsYMPQkBNgI1MYXZmNjAuMTYuMTAwV0GNTGF2ZjYwLjE2LjEwMESJiECfQAAAAAAAFlSua8GuAQAAAAAAADjXgQFzxYgeAFd2fkpkBpyBACK1nIN1bmSIgQCGhVZfVlA4g4EBI+ODhB3NZQDgibCBELqBEJqBAhJUw2f8c3OgY8CAZ8iaRaOHRU5DT0RFUkSHjUxhdmY2MC4xNi4xMDBzc9ZjwItjxYgeAFd2fkpkBmfIoUWjh0VOQ09ERVJEh5RMYXZjNjAuMzEuMTAyIGxpYnZweGfIoUWjiERVUkFUSU9ORIeTMDA6MDA6MDIuMDAwMDAwMDAwAB9DtnVAtOeBAKO9gQAAgPACAJ0BKhAAEAAARwiFhYiZhIgCAgJ1qgP4A/oCDU3uAP79bvP/5G/j50b/yOP//Eqe44nj//xGgKOkgQH0ALEBAA4R2AAYADA/9AwA7wD+1JgwCXwkp/iZnMInMTAAo6SBA+gAsQEADhHYABgAMD/0DADvAP7UmDAJfCSn+JmcwicxMACjpIEF3ACxAQAOEdgAGAAwP/QMAO8A/tSYMAl8JKf4mZzCJzEwABxTu2uRu4+zgQC3iveBAfGCAZ/wgQM=';
+      const mid = await p.evaluate(() => {
+        const g = window.__flux.graph;
+        for (const id of [...g.nodes.keys()]) g.remove(id);
+        const m = g.add('media', { x: 200, y: 60 }),
+          o = g.add('output', { x: 560, y: 60 });
+        g.connect(m.id, o.id, 0);
+        g.viewId = o.id;
+        window.__flux.editor.sync();
+        window.__flux.editor.select(m.id);
+        return m.id;
+      });
+      const [fc] = await Promise.all([
+        p.waitForEvent('filechooser'),
+        // click() on the element, not p.click(), so the test's own pointer does not count as the tap
+        p.evaluate(() => document.querySelector('button[data-action="load"]').click()),
+      ]);
+      await fc.setFiles({ name: 'clip.webm', mimeType: 'video/webm', buffer: Buffer.from(webm, 'base64') });
+      const state = () =>
+        p.evaluate(id => {
+          const m = window.__flux.inputs.media.get(id);
+          return m && m.kind === 'video' ? { paused: m.el.paused, ct: m.el.currentTime } : null;
+        }, mid);
+      await p.waitForFunction(id => window.__flux.inputs.media.has(id), mid, { timeout: 30000 }).catch(() => {});
+      await p.waitForTimeout(1200);
+      const held = await state();
+      ok(held && held.paused, 'a video the browser refuses to autoplay is left paused, not pretended to be playing');
+      const told = await p.evaluate(() =>
+        [...document.querySelectorAll('div,p,span')].some(e => /Tap the screen to start it/.test(e.textContent || '')),
+      );
+      ok(told, 'the app says a tap is needed instead of claiming it loaded fine');
+      await p.mouse.click(450, 200);
+      await p.waitForTimeout(1500);
+      const run = await state();
+      ok(run && !run.paused, 'one tap anywhere starts it');
+      ok(run && run.ct > 0, `and it keeps running (clock at ${run ? run.ct.toFixed(2) : '?'}s)`);
+      ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
+      await p.ctx.close();
+    }
+
     if (!only || only === 'files') {
       console.log('Loaded files survive a reload');
       const p = await page(b, url, { viewport: { width: 900, height: 600 } });

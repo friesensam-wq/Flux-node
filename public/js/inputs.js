@@ -26,6 +26,32 @@ export class Inputs {
     this._hT = 0;
     this._hLoading = false;
     this.onChange = () => {};
+    this._stalled = new Set();
+  }
+
+  // Start, or restart, every loaded video that is not running.
+  //
+  // One play() at load time is not enough on a phone. A muted inline video is normally allowed to
+  // start on its own, but iOS refuses it in Low Power Mode, and both iOS and Android refuse it once
+  // the await on the file has carried us outside the tap that opened the picker. The call is rejected,
+  // the clip sits on its first frame, and the app looks as though it loaded a still. So keep a list of
+  // the ones that would not start and try them again from inside a real tap, which is always allowed.
+  // Returns how many were started, so the caller can say something useful the first time.
+  playVideos() {
+    let started = 0;
+    for (const m of this.media.values()) {
+      if (m.kind !== 'video' || !m.el.paused) continue;
+      const p = m.el.play();
+      started++;
+      if (p && p.catch) p.catch(() => {});
+    }
+    return started;
+  }
+
+  // Is a loaded video sitting still when it should be running? Checked after a load and on a tap.
+  stalledVideo() {
+    for (const m of this.media.values()) if (m.kind === 'video' && m.el.paused) return m;
+    return null;
   }
 
   async startCamera(facing = 'user') {
@@ -247,7 +273,10 @@ export class Inputs {
           if (done) return;
           done = true;
           clearTimeout(tm);
-          v.play().catch(() => {});
+          const pr = v.play();
+          // A rejection here is not a broken file: the browser is refusing to start it by itself.
+          // playVideos(), on the next tap, is what gets it going.
+          if (pr && pr.catch) pr.catch(() => {});
           res(v);
         };
         const bad = () => {
