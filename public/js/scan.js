@@ -640,10 +640,55 @@ function parseXyz(text, name) {
   return finish(Float32Array.from(pos), Uint8Array.from(col), name);
 }
 
+// Polycam and other apps often hand out a .zip with the scan inside. Read the zip right here (no library):
+// find the first scan file in it and unpack only that one, using the browser's built-in decompressor.
+const SCAN_EXTS = ['ply', 'glb', 'gltf', 'obj', 'xyz', 'txt', 'pts'];
+async function unzipScan(file) {
+  const buf = await file.arrayBuffer(),
+    dv = new DataView(buf),
+    u8 = new Uint8Array(buf);
+  let eocd = -1;
+  for (let i = buf.byteLength - 22; i >= Math.max(0, buf.byteLength - 65557); i--)
+    if (dv.getUint32(i, true) === 0x06054b50) {
+      eocd = i;
+      break;
+    }
+  if (eocd < 0) throw new Error('That zip file looks damaged. Open it in Files first, then choose the .glb or .ply inside.');
+  let count = dv.getUint16(eocd + 10, true),
+    p = dv.getUint32(eocd + 16, true);
+  const entries = [];
+  for (let k = 0; k < count && p + 46 <= buf.byteLength && dv.getUint32(p, true) === 0x02014b50; k++) {
+    const method = dv.getUint16(p + 10, true),
+      csize = dv.getUint32(p + 20, true),
+      usize = dv.getUint32(p + 24, true),
+      nlen = dv.getUint16(p + 28, true),
+      xlen = dv.getUint16(p + 30, true),
+      clen = dv.getUint16(p + 32, true),
+      lho = dv.getUint32(p + 42, true);
+    const name = new TextDecoder().decode(u8.subarray(p + 46, p + 46 + nlen));
+    entries.push({ name, method, csize, usize, lho });
+    p += 46 + nlen + xlen + clen;
+  }
+  const pick = SCAN_EXTS.map(e => entries.find(x => !/(^|\/)(__MACOSX|\.)/.test(x.name) && x.name.toLowerCase().endsWith('.' + e))).find(
+    Boolean,
+  );
+  if (!pick) throw new Error('No 3D scan inside that zip. Export a PLY or GLB from Polycam.');
+  const start = pick.lho + 30 + dv.getUint16(pick.lho + 26, true) + dv.getUint16(pick.lho + 28, true),
+    raw = u8.subarray(start, start + pick.csize);
+  let data;
+  if (pick.method === 0) data = raw;
+  else if (pick.method === 8) {
+    if (typeof DecompressionStream === 'undefined')
+      throw new Error('This browser can’t open zip files. Open it in Files first, then choose the scan inside.');
+    data = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+  } else throw new Error('That zip uses a packing method Spectra can’t read. Open it in Files first, then choose the scan inside.');
+  return new File([data], pick.name.split('/').pop(), { type: 'application/octet-stream' });
+}
+
 export async function parseScan(file) {
+  if ((file.name.split('.').pop() || '').toLowerCase() === 'zip') file = await unzipScan(file);
   const name = file.name,
     ext = (name.split('.').pop() || '').toLowerCase();
-  if (ext === 'zip') throw new Error('That is a zip file. Open it in Files first, then choose the .glb or .ply inside.');
   if (ext === 'las' || ext === 'laz' || ext === 'e57')
     throw new Error('LAS and E57 files are not supported yet. Export a PLY or GLB from Polycam.');
   if (ext === 'usdz' || ext === 'fbx' || ext === 'dae')

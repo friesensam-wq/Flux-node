@@ -76,6 +76,9 @@ same address in place, so the link never changes. To open it, or to read the add
 > Cloudflare dashboard → **Workers & Pages** → **empty-rain-1dd3**. The address is at the top of that page, in the
 > form `https://empty-rain-1dd3.<account-subdomain>.workers.dev`.
 
+Build settings (Worker → Settings → Build): repository `friesensam-wq/Flux-node`, branch `main`, build command
+empty, deploy command `npx wrangler deploy`, root directory `/`.
+
 ## Tests
 
 ```

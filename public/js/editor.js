@@ -236,7 +236,12 @@ export class Editor {
         w = NODE_W * v.k,
         hh = PREV_H * v.k;
       if (x + w < r.x || y + hh < r.y || x > r.x + r.w || y > r.y + r.h) continue;
-      out.push({ id: n.id, box: { x: x + 1, y: y, w: w - 2, h: hh - 1 } });
+      // use where the browser actually put the preview box: fonts, zoom and scrollbars differ between browsers
+      // (Safari on a Mac drew pictures outside their boxes when this was worked out from the layout numbers alone)
+      const pe = this.els.get(n.id)?.querySelector('.preview'),
+        b = pe?.getBoundingClientRect();
+      if (b && b.width > 2 && b.height > 2) out.push({ id: n.id, box: { x: b.left, y: b.top, w: b.width, h: b.height } });
+      else out.push({ id: n.id, box: { x: x + 1, y: y, w: w - 2, h: hh - 1 } });
     }
     return out;
   }
@@ -1780,7 +1785,11 @@ export class Editor {
       g.fillStyle = '#ffd24a';
       g.font = '600 22px ui-monospace,Menlo,monospace';
       g.textAlign = 'right';
-      g.fillText(v.toFixed(2), W - 16, 28);
+      if (runner.idle?.has(id)) {
+        g.fillStyle = 'rgba(255,210,74,.75)';
+        g.font = '600 19px system-ui,sans-serif';
+        g.fillText('Wire a signal into the left port', W - 16, 30);
+      } else g.fillText(v.toFixed(2), W - 16, 28);
     }
   }
 }

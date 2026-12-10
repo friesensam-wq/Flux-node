@@ -983,6 +983,29 @@ const defs = [
       { k: 'ct', type: 'count', col: 3, row: 2.1, in: ['lg'], p: { thr: 0.3, out: 1 } },
     ],
   },
+  // The sound itself decides where the web and the boxes appear: Sound spots drops bright spots where the sound lands,
+  // and the three nodes that lock onto bright parts jump to each new spot.
+  {
+    name: 'Birdsong spots',
+    note: 'The sound decides where things appear. Every burst of bird song drops a spot (higher pitch sits higher), and the plexus web, the numbered 3D boxes and the wire lattice all jump to it, then fade. Set Sound spots to Microphone or the video’s sound for real birds.',
+    nodes: [
+      { k: 'ss', type: 'soundspots', col: 0, row: 0, p: { src: 0 } },
+      { k: 'px', type: 'plexus', col: 1, row: -0.1, in: ['ss'], p: { ...pre('plexus', 'Glowing web'), thr: 0.2, count: 520, dist: 0.3 } },
+      {
+        k: 'lb',
+        type: 'linkboxes',
+        col: 1,
+        row: 1.2,
+        in: ['ss'],
+        p: { boxes: 3, find: 1, thr: 0.15, dim: 0, label: 1, color: '#ffd1f0', glow: 0.8, smooth: 0.4, depth: 0.3 },
+      },
+      { k: 'wl', type: 'wirelattice', col: 1, row: 2.5, in: ['ss', 'ss'], p: { ...CAM3D, depth: 1, thr: 0.15, dim: 0, spread: 0.25 } },
+      { k: 'c1', type: 'composite', col: 2, row: 0.6, in: ['px', 'lb'], p: { mode: 1, amount: 1 } },
+      { k: 'c2', type: 'composite', col: 3, row: 1.2, in: ['c1', 'wl'], p: { mode: 1, amount: 1 } },
+      { k: 'bl', type: 'bloom', col: 4, row: 1.2, in: ['c2'], p: { thr: 0.35, radius: 18, amount: 1.1 } },
+      { k: 'out', type: 'output', col: 5, row: 1.2, in: ['bl'] },
+    ],
+  },
   // A whole chain looped back into its own start: the classic displace + feedback liquid
   {
     name: 'Red liquid',
