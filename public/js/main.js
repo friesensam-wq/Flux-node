@@ -1,4 +1,4 @@
-import { SCANS, parseScan } from './scan.js';
+import { SCANS, parseScan, spacingOf } from './scan.js';
 import { putFile, getFile, delFile, allKeys, newKey } from './store.js';
 import { popStatusVer } from './pops/core.js';
 import { Engine } from './engine.js';
@@ -278,7 +278,10 @@ async function restoreFiles() {
         await inputs.loadFile(n.id, new File([rec.blob], rec.name, { type: rec.blob.type }));
         count++;
       } else if (rec.kind === 'scan') {
-        SCANS.set(n.id, { ...rec.scan, ver: Date.now() + count });
+        const sc = { ...rec.scan, ver: Date.now() + count };
+        // a scan saved on this device before point spacing was measured: measure it now, once
+        if (!sc.spacing) sc.spacing = spacingOf(sc.pos, sc.n);
+        SCANS.set(n.id, sc);
         count++;
       }
     } catch {

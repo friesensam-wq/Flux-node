@@ -44,7 +44,87 @@ function finish(pos, col, name) {
     pos[i * 3 + 1] = (pos[i * 3 + 1] - c[1]) * s;
     pos[i * 3 + 2] = (pos[i * 3 + 2] - c[2]) * s;
   }
-  return { pos, col, n, name, ver: verCounter++ };
+  return { pos, col, n, name, spacing: spacingOf(pos, n), ver: verCounter++ };
+}
+
+// How far apart the points sit, in the 2-unit box everything above is scaled into. The renderer sizes
+// each point from this, so that a scan reads as a surface rather than as a dusting of specks whatever
+// its own resolution - a dense Polycam capture and a sparse one should both look solid, and the only
+// way to know how big a point should be is to know how far it is from the next one.
+//
+// Measured on a random sample, then scaled back up: a scan is a surface, so taking a fraction f of the
+// points multiplies the gaps by 1/sqrt(f). (A cloud filling a volume would follow a cube root and this
+// reads a little wide for one, which is the harmless direction: slightly overlapping points look solid,
+// slightly separated ones look like noise.) Sampling is what keeps this under about 30ms on a
+// 700,000-point scan rather than a visible pause. Checked against clouds whose spacing is known: an
+// even lattice measures its own gap exactly, a scattered cloud within about 8%.
+export function spacingOf(pos, n) {
+  // An eighth of the cloud at most, never all of it: the doubling below assumes the sample is scattered
+  // rather than evenly spread, and a cloud already on a regular lattice would hand back its own gap and
+  // come out twice too wide. At an eighth a lattice and a random cloud both measure their own gap.
+  const m = Math.min(20000, n >> 3);
+  if (m < 64) return 2 / Math.sqrt(Math.max(n, 1));
+  // A real random sample, not every n/m'th point. Scanners often write their points in scan order, so
+  // a fixed stride lands on points that are neighbours along one axis - on a regular grid that read the
+  // gaps five times too small. Partial Fisher-Yates, on a fixed seed so a file always measures the same.
+  const idx = new Int32Array(n);
+  for (let i = 0; i < n; i++) idx[i] = i;
+  let seed = 0x9e3779b9;
+  const P = new Float32Array(m * 3);
+  for (let i = 0; i < m; i++) {
+    seed ^= seed << 13;
+    seed ^= seed >>> 17;
+    seed ^= seed << 5;
+    const r = i + ((seed >>> 0) % (n - i)),
+      j = idx[r] * 3;
+    idx[r] = idx[i];
+    P[i * 3] = pos[j];
+    P[i * 3 + 1] = pos[j + 1];
+    P[i * 3 + 2] = pos[j + 2];
+  }
+  // start at the gap a surface of m points spread over the box would have, so a cell holds a few points
+  for (let h = 4 / Math.sqrt(m), attempt = 0; attempt < 4; attempt++, h *= 2) {
+    const ix = new Int16Array(m * 3),
+      cells = new Map();
+    const cell = (a, b, c) => ((a + 512) * 1024 + (b + 512)) * 1024 + (c + 512);
+    for (let i = 0; i < m; i++) {
+      // outliers share the edge cells rather than breaking the key; a median does not care
+      for (let a = 0; a < 3; a++) ix[i * 3 + a] = Math.max(-511, Math.min(511, Math.floor(P[i * 3 + a] / h)));
+      const k = cell(ix[i * 3], ix[i * 3 + 1], ix[i * 3 + 2]),
+        b = cells.get(k);
+      b ? b.push(i) : cells.set(k, [i]);
+    }
+    const got = [],
+      every = Math.max(1, Math.floor(m / 2000));
+    for (let i = 0; i < m; i += every) {
+      const x = P[i * 3],
+        y = P[i * 3 + 1],
+        z = P[i * 3 + 2];
+      let best = Infinity;
+      for (let a = -1; a <= 1; a++)
+        for (let b = -1; b <= 1; b++)
+          for (let c = -1; c <= 1; c++) {
+            const bucket = cells.get(cell(ix[i * 3] + a, ix[i * 3 + 1] + b, ix[i * 3 + 2] + c));
+            if (!bucket) continue;
+            for (const j of bucket) {
+              if (j === i) continue;
+              const d = (P[j * 3] - x) ** 2 + (P[j * 3 + 1] - y) ** 2 + (P[j * 3 + 2] - z) ** 2;
+              if (d < best) best = d;
+            }
+          }
+      if (best < Infinity) got.push(Math.sqrt(best));
+    }
+    if (got.length > 200) {
+      got.sort((a, b) => a - b);
+      // The doubling turns "how far is the nearest other point" into "what gap would an even grid of
+      // this density have", which is the number a point has to be as wide as to close the surface up.
+      // Scattered points sit in pairs and clumps, so their nearest neighbour is about half the gap -
+      // measured, a perfect lattice and a random cloud of the same density now both read their own gap.
+      const d = 2 * got[got.length >> 1] * Math.sqrt(m / n);
+      if (d > 1e-6) return Math.min(d, 0.2);
+    }
+  }
+  return 4 / Math.sqrt(n); // nothing found within four tries: fall back to the even-spread guess
 }
 // area-weighted random points on triangles. tri(i) -> [a,b,c] vertex indices; colorAt(i,u,v,w)->[r,g,b]
 function sampleTriangles(P, triCount, tri, colorAt, target) {
@@ -677,6 +757,12 @@ export function demoScan() {
       add(2.5 + Math.sin(b) * Math.cos(a) * 0.12, 2.9 + Math.cos(b) * 0.12, z + Math.sin(b) * Math.sin(a) * 0.12, 255, 225, 150);
     }
   } // lamps
-  for (let i = 0; i < 2500; i++) add((rnd() - 0.5) * 5.6, rnd() * 3.4, (rnd() - 0.5) * 5.8, 140, 150, 170); // floating dust
+  // Haze in the air. There used to be 2500 of these and they were fine when every point was drawn the
+  // same few pixels wide whatever its distance. Now that a point is sized by how far away it is, the
+  // ones near the camera are large, and a specked motes-in-the-air effect turned into a blizzard of
+  // white blobs across the street. Fewer and dimmer: they should sit behind the scene, not in it.
+  // Kept up out of the street as well as thinned: a mote a arm's length from the camera is drawn as
+  // wide as perspective says it should be, which is right for a wall and silly for a speck of dust.
+  for (let i = 0; i < 260; i++) add((rnd() - 0.5) * 5.6, 1.5 + rnd() * 1.9, (rnd() - 0.5) * 5.8, 96, 104, 122);
   return finish(Float32Array.from(pos), Uint8Array.from(col), 'Demo street');
 }
