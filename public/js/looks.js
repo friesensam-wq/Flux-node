@@ -987,23 +987,85 @@ const defs = [
   // and the three nodes that lock onto bright parts jump to each new spot.
   {
     name: 'Birdsong spots',
-    note: 'The sound decides where things appear. Every burst of bird song drops a spot (higher pitch sits higher), and the plexus web, the numbered 3D boxes and the wire lattice all jump to it, then fade. Set Sound spots to Microphone or the video’s sound for real birds.',
+    note: 'The sound decides where things appear. Every burst of bird song drops a spot of light (higher pitch sits higher), a web of lines strings itself across it and amber boxes measure it, against a faint grid of wire boxes further back. Set Sound spots to Microphone or the video’s sound for real birds.',
     nodes: [
-      { k: 'ss', type: 'soundspots', col: 0, row: 0, p: { src: 0 } },
-      { k: 'px', type: 'plexus', col: 1, row: -0.1, in: ['ss'], p: { ...pre('plexus', 'Glowing web'), thr: 0.2, count: 520, dist: 0.3 } },
+      {
+        k: 'ss',
+        type: 'soundspots',
+        col: 0,
+        row: 0,
+        p: { src: 0, color: '#ffd9a8', size: 0.8, dots: 9, linger: 1.8, max: 14, pitchy: 0.5 },
+      },
+      // The web is what carries the look, so it leads: short strands in violet and red with the long chords
+      // left grey, close to the preset. The old settings pushed Link distance to 0.3, which joins everything
+      // to everything and collapses the web into one solid lump.
+      {
+        k: 'px',
+        type: 'plexus',
+        col: 1,
+        row: -0.1,
+        in: ['ss'],
+        p: { ...pre('plexus', 'Glowing web'), thr: 0.34, count: 420, dist: 0.12, long: 26, alpha: 0.2, gain: 1.3 },
+      },
+      // Many small measuring boxes a long way back, rather than a few big ones across the middle: pulled back
+      // with Zoom, spread wider than the subject, and faint enough to read as structure behind the web.
+      {
+        k: 'wl',
+        type: 'wirelattice',
+        col: 1,
+        row: 1.3,
+        in: ['ss', 'ss'],
+        p: {
+          ...CAM3D,
+          zoom: 0.52,
+          depth: 1,
+          thr: 0.15,
+          dim: 0,
+          spread: 0.42,
+          field: 220,
+          slab: 0.05,
+          alpha: 0.07,
+          fog: 0.98,
+          lw: 0.45,
+          dot: 1,
+          lead: 0.1,
+          gain: 0.7,
+          glow: 0.2,
+          labels: false,
+          echo: 1,
+          echod: 0.08,
+        },
+      },
+      // Two amber boxes on the loudest spot, as an accent. No corner numbers and no object name: the readouts
+      // were the first thing you saw, and a measuring overlay that shouts drowns the thing it is measuring.
       {
         k: 'lb',
         type: 'linkboxes',
         col: 1,
-        row: 1.2,
+        row: 2.6,
         in: ['ss'],
-        p: { boxes: 3, find: 1, thr: 0.15, dim: 0, label: 1, color: '#ffd1f0', glow: 0.8, smooth: 0.4, depth: 0.3 },
+        p: {
+          boxes: 2,
+          find: 1,
+          thr: 0.3,
+          dim: 0,
+          label: 0,
+          name: '',
+          pad: 0,
+          depth: 0.15,
+          color: '#ffb46a',
+          alpha: 0.4,
+          glow: 0.2,
+          smooth: 0.7,
+        },
       },
-      { k: 'wl', type: 'wirelattice', col: 1, row: 2.5, in: ['ss', 'ss'], p: { ...CAM3D, depth: 1, thr: 0.15, dim: 0, spread: 0.25 } },
-      { k: 'c1', type: 'composite', col: 2, row: 0.6, in: ['px', 'lb'], p: { mode: 1, amount: 1 } },
-      { k: 'c2', type: 'composite', col: 3, row: 1.2, in: ['c1', 'wl'], p: { mode: 1, amount: 1 } },
-      { k: 'bl', type: 'bloom', col: 4, row: 1.2, in: ['c2'], p: { thr: 0.35, radius: 18, amount: 1.1 } },
-      { k: 'out', type: 'output', col: 5, row: 1.2, in: ['bl'] },
+      { k: 'c1', type: 'composite', col: 2, row: 0.6, in: ['px', 'wl'], p: { mode: 1, amount: 1 } },
+      { k: 'c2', type: 'composite', col: 3, row: 1.2, in: ['c1', 'lb'], p: { mode: 1, amount: 1 } },
+      // The spots themselves, which until now never reached the screen: the sound made the web move but you
+      // could not see the light it was moving to.
+      { k: 'c3', type: 'composite', col: 4, row: 1.2, in: ['c2', 'ss'], p: { mode: 1, amount: 0.5 } },
+      { k: 'bl', type: 'bloom', col: 5, row: 1.2, in: ['c3'], p: { thr: 0.5, radius: 14, amount: 0.55 } },
+      { k: 'out', type: 'output', col: 6, row: 1.2, in: ['bl'] },
     ],
   },
   // A whole chain looped back into its own start: the classic displace + feedback liquid
