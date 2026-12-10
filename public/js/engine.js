@@ -148,7 +148,10 @@ export class Engine {
     const p = this.program(key, frag);
     if (!p) return false;
     gl.useProgram(p.prog);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, target ? target.fbo : null);
+    // While a target is collecting samples (see aa), everything drawn into it goes to the
+    // multisampled buffer, including a plain fullscreen pass laying down a background: resolving
+    // replaces the target wholesale, so anything written to the target itself meanwhile is lost.
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target ? (target.msActive ? target.ms.fbo : target.fbo) : null);
     if (target) gl.viewport(0, 0, target.w, target.h);
     gl.disable(gl.BLEND);
     gl.disable(gl.DEPTH_TEST);
@@ -197,6 +200,77 @@ export class Engine {
     gl.deleteTexture(r.tex);
     gl.deleteFramebuffer(r.fbo);
     if (r.rb) gl.deleteRenderbuffer(r.rb);
+    this.freeMs(r);
+  }
+
+  freeMs(r) {
+    if (!r || !r.ms) return;
+    const gl = this.gl;
+    gl.deleteFramebuffer(r.ms.fbo);
+    gl.deleteRenderbuffer(r.ms.col);
+    if (r.ms.dep) gl.deleteRenderbuffer(r.ms.dep);
+    r.ms = null;
+  }
+
+  // Draw geometry into a multisampled copy of rt. A fullscreen pass covers every pixel completely
+  // and has no edges of its own, so only the nodes that rasterize lines, points and triangles need
+  // this: those were putting one sample per pixel along every edge, and a wire or a box corner came
+  // out as a staircase. The samples live in a buffer hung off the target, so two targets the same
+  // size do not share one, and they go when the target goes.
+  // Returns false where multisampling is unavailable, having bound rt itself: the caller draws
+  // exactly as before and simply gets the old, harder edges.
+  aa(rt, depth = false) {
+    const gl = this.gl;
+    const bind = fbo => {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.viewport(0, 0, rt.w, rt.h);
+    };
+    if (this.msOK === false) return (bind(rt.fbo), false);
+    rt.msActive = false;
+    if (rt.ms && rt.ms.w === rt.w && rt.ms.h === rt.h && rt.ms.depth === !!depth) {
+      rt.msActive = true;
+      return (bind(rt.ms.fbo), true);
+    }
+    this.freeMs(rt);
+    const n = Math.min(4, gl.getParameter(gl.MAX_SAMPLES) || 0);
+    if (n < 2) return ((this.msOK = false), bind(rt.fbo), false);
+    const fbo = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    const col = gl.createRenderbuffer();
+    gl.bindRenderbuffer(gl.RENDERBUFFER, col);
+    // the same format as the target, or the blit that resolves it is refused
+    gl.renderbufferStorageMultisample(gl.RENDERBUFFER, n, this.floatOK ? gl.RGBA16F : gl.RGBA8, rt.w, rt.h);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, col);
+    let dep = null;
+    if (depth) {
+      dep = gl.createRenderbuffer();
+      gl.bindRenderbuffer(gl.RENDERBUFFER, dep);
+      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, n, gl.DEPTH_COMPONENT16, rt.w, rt.h);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, dep);
+    }
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+      gl.deleteFramebuffer(fbo);
+      gl.deleteRenderbuffer(col);
+      if (dep) gl.deleteRenderbuffer(dep);
+      this.msOK = false;
+      return (bind(rt.fbo), false);
+    }
+    rt.ms = { fbo, col, dep, w: rt.w, h: rt.h, depth: !!depth, n };
+    rt.msActive = true;
+    gl.viewport(0, 0, rt.w, rt.h);
+    return true;
+  }
+
+  // Fold the samples back into rt's own texture. Safe to call when aa() returned false.
+  aaDone(rt) {
+    if (!rt || !rt.ms) return;
+    const gl = this.gl;
+    rt.msActive = false;
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, rt.ms.fbo);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, rt.fbo);
+    gl.blitFramebuffer(0, 0, rt.w, rt.h, 0, 0, rt.w, rt.h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, rt.fbo);
   }
 
   texFromPixels(w, h, data) {

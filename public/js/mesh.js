@@ -114,14 +114,17 @@ export const MESH_NODES = [
         uScale: P.zoom,
         uPan: [P.px, P.py],
       };
-      gl.bindFramebuffer(gl.FRAMEBUFFER, out.fbo);
-      gl.viewport(0, 0, out.w, out.h);
+      // Real geometry, straight to the output: a wireframe grid, a solid surface with a silhouette,
+      // a cage and a floor, all turning in 3D. Every one of those edges was getting a single sample
+      // per pixel, so a line a shade off horizontal climbed in steps. Collect four samples instead
+      // and fold them back in at the end.
+      e.aa(out, true);
       gl.disable(gl.SCISSOR_TEST);
       gl.clearColor(bg[0], bg[1], bg[2], 1);
       gl.clearDepth(1);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       const pm = e.program('3d:mesh', { vert: MESH_VERT, frag: MESH_FRAG });
-      if (!pm) return;
+      if (!pm) return e.aaDone(out); // the samples still have to be folded back in, or the frame is lost
       gl.useProgram(pm.prog);
       e.setUniforms(
         pm,
@@ -175,6 +178,7 @@ export const MESH_NODES = [
       }
       gl.disable(gl.BLEND);
       gl.disable(gl.DEPTH_TEST);
+      e.aaDone(out);
     },
   },
 ];
