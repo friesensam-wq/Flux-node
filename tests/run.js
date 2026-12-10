@@ -113,9 +113,40 @@ async function page(b, url, opts = {}) {
             bad.push(type);
           }
         }
-        return { n, bad };
+        // Signal tools, asked directly and over time. Two things make the obvious test useless. The
+        // loop above walks these types down the picture path, where they draw nothing and so can
+        // never fail - they were being counted, not checked. And reading the value back off the
+        // runner proves nothing either, because the runner clamps anything that is not a finite
+        // number to 0 (graph.js): a tool that returns NaN comes back as a confident 0 and silently
+        // freezes whatever it drives. So call evalMod itself, carrying state from frame to frame the
+        // way the runner does, with a moving input, and look at what it really returns.
+        const sigBad = [];
+        for (const [type, def] of Object.entries(NODE_TYPES)) {
+          if (def.cat !== 'chop') continue;
+          const P = Object.fromEntries(def.params.filter(q => q.t !== 'group').map(q => [q.k, q.v]));
+          const st = {};
+          let okAll = true;
+          try {
+            for (let i = 0; i < 40; i++) {
+              const t = i / 30;
+              // a moving input on every port, so a tool that reacts to change has something to react to
+              const ins = Array.from({ length: def.inputs || 0 }, (_, k) => 0.5 + 0.5 * Math.sin(t * 6 + k));
+              const v = def.evalMod(P, { t, dt: 1 / 30, node: { id: 'sig' }, state: st, app: f.runner.app, ins, streams: [] });
+              if (!Number.isFinite(v)) okAll = false;
+            }
+          } catch {
+            okAll = false;
+          }
+          if (!okAll) sigBad.push(type);
+        }
+        return { n, bad, nSig: Object.values(NODE_TYPES).filter(d => d.cat === 'chop').length, sigBad };
       });
       ok(res.bad.length === 0, `${res.n} node types checked` + (res.bad.length ? `, broken: ${res.bad.join(', ')}` : ''));
+      ok(
+        res.sigBad.length === 0,
+        `all ${res.nSig} signal tools hold a real number, frame after frame` +
+          (res.sigBad.length ? `, broken: ${res.sigBad.join(', ')}` : ''),
+      );
       ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
       await p.ctx.close();
     }
