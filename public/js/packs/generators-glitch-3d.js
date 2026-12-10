@@ -555,13 +555,16 @@ add({
     C('sky1', 'Sky top', '#2f5fae'),
     C('sky2', 'Horizon', '#ffc9a0'),
     R('haze', 'Haze', 0, 2, 0.8),
+    R('pic', 'Picture in sky', 0, 1, 0.9),
+    R('picsize', 'Picture size', 0.4, 3, 1),
     R('steps', 'Quality', 40, 120, 80, 1),
   ],
   frag:
     ROT3 +
     `
 float wv(vec2 p){ float t=uTime*p_speed; float a=radians(p_wind); vec2 d=vec2(cos(a),sin(a)); float h=0.; float amp=.5,fq=1.2; for(int i=0;i<5;i++){ vec2 dir=rot(float(i)*.9)*d; float ph=dot(p,dir)*fq+t*(1.+float(i)*.35); float w=sin(ph); h+=amp*(1.-abs(w))*p_chop*.6+amp*w*(1.-p_chop*.3); amp*=.52; fq*=1.9; } return h*p_height*.5; }
-vec3 skyc(vec3 r,vec3 sd){ vec3 s=mix(p_sky2,p_sky1,pow(clamp(r.y,0.,1.),.45)); s+=vec3(1.,.8,.55)*pow(max(dot(r,sd),0.),80.)*1.6+vec3(1.,.7,.4)*pow(max(dot(r,sd),0.),6.)*.25; if(uHas.x>.5) s=mix(s,envPic(vec3(r.x,abs(r.y)*.7+.15,r.z)),.22); return s; }
+vec3 skyPic(vec3 r){ vec2 q=vec2(.5+atan(r.x,r.z)/(PI*.35),asin(clamp(abs(r.y),0.,1.))/(PI*.2))/vec2(1.,1.); q=(q-vec2(.5,0.))/max(p_picsize,.05)+vec2(.5,0.); return textureLod(uIn0,mirr(q),0.).rgb; }
+vec3 skyc(vec3 r,vec3 sd){ vec3 s=mix(p_sky2,p_sky1,pow(clamp(r.y,0.,1.),.45)); if(uHas.x>.5){ float k=p_pic*smoothstep(-.02,.06,r.y); s=mix(s,skyPic(r)*1.15,k); } s+=vec3(1.,.8,.55)*pow(max(dot(r,sd),0.),80.)*1.6+vec3(1.,.7,.4)*pow(max(dot(r,sd),0.),6.)*.25; return s; }
 void main(){
   vec2 uv=(vUv-.5)*vec2(uAspect,1.); float tt=uTime;
   vec3 ro=vec3(0.,p_cam,tt*p_drift); vec3 rd=normalize(vec3(uv,1.5)); rd.yz=rot(radians(p_pitch))*rd.yz;
@@ -588,7 +591,7 @@ add({
   inputNames: ['picture for the walls'],
   desc: 'Fly through an endless glowing gyroid cavern with volumetric neon light, fog and swaying camera.',
   params: [
-    R('scale', 'Cave scale', 0.5, 3, 1.3),
+    R('scale', 'Cave scale', 0.5, 3, 1.6),
     R('thick', 'Wall thickness', 0.02, 0.5, 0.16),
     R('speed', 'Fly speed', -2, 3, 0.8),
     R('sway', 'Camera sway', 0, 2, 0.8),
@@ -612,9 +615,9 @@ void main(){
   for(int i=0;i<100;i++){ if(i>=mx) break; p=ro+rd*t; float d=map(p); if(i==0&&d<.0) { t+=.3; continue; } vec3 lc=mix(p_c1,p_c2,.5+.5*sin(p.z*.4+p.x*.6+uTime*.3)); acc+=lc*exp(-abs(d)*16.)*.014*p_glow*exp(-t*.05); if(d<.003){hit=true;break;} t+=d*.8; if(t>40.) break; }
   vec3 col=acc;
   if(hit){ vec2 e=vec2(.004,-.004); vec3 n=normalize(e.xyy*map(p+e.xyy)+e.yyx*map(p+e.yyx)+e.yxy*map(p+e.yxy)+e.xxx*map(p+e.xxx));
-    vec3 lc=mix(p_c1,p_c2,.5+.5*sin(p.z*.4+p.x*.6+uTime*.3)); vec3 base=p_c3; if(uHas.x>.5) base=mix(base,textureLod(uIn0,mirr(p.xy*.35+.5+vec2(0.,p.z*.1)),0.).rgb,p_tex);
+    vec3 lc=mix(p_c1,p_c2,.5+.5*sin(p.z*.4+p.x*.6+uTime*.3)); vec3 base=p_c3; if(uHas.x>.5){ vec3 aw=pow(abs(n),vec3(4.)); aw/=aw.x+aw.y+aw.z; vec3 tp=textureLod(uIn0,mirr(p.zy*.3+.5),0.).rgb*aw.x+textureLod(uIn0,mirr(p.xz*.3+.5),0.).rgb*aw.y+textureLod(uIn0,mirr(p.xy*.3+.5),0.).rgb*aw.z; base=mix(base,tp*1.25,p_tex); }
     float dif=max(dot(n,normalize(vec3(.2,.5,-.8))),0.); float fre=pow(1.-max(dot(n,-rd),0.),2.5);
-    col+=base*(.06+.35*dif)*exp(-t*.05)+lc*fre*.9*exp(-t*.04)+pow(max(dot(reflect(rd,n),vec3(0.,0.,-1.)),0.),30.)*.3; }
+    col+=base*(.12+.5*dif)*exp(-t*.05)+lc*fre*.9*exp(-t*.04)+pow(max(dot(reflect(rd,n),vec3(0.,0.,-1.)),0.),30.)*.3; }
   col*=exp(-t*p_fog*.03); col=pow(col,vec3(.92));
   fragColor=vec4(clamp(col*(1.-.3*dot(uv,uv)),0.,1.),1.);
 }`,
