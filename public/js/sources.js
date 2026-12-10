@@ -61,7 +61,10 @@ export const SOURCE_NODES = [
       if (c.P.src > 0.5 && m) {
         const el = m.el;
         if (m.kind === 'video') {
-          if (el.readyState >= 2) uploadFit(c, el, el.videoWidth, el.videoHeight, null);
+          // videoWidth has to be there as well as readyState: a clip handed over at metadata, or one
+          // whose video track this browser cannot decode, reports a size of zero, and uploading a
+          // zero-sized frame gives a black output with nothing to explain it.
+          if (el.readyState >= 2 && el.videoWidth > 0) uploadFit(c, el, el.videoWidth, el.videoHeight, null);
           else c.run('main', c.out, { uMediaSize: [16, 9], uHasBg: c.ins[0] ? 1 : 0 }, { uIn0: null, uIn1: c.ins[0]?.tex });
         } else uploadFit(c, el, el.naturalWidth, el.naturalHeight, el);
         return;

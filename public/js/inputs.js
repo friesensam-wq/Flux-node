@@ -259,6 +259,19 @@ export class Inputs {
     const old = this.media.get(nodeId);
     if (old?.objectUrl) URL.revokeObjectURL(old.objectUrl);
     const isVideo = file.type.startsWith('video/') || /\.(mp4|mov|m4v|webm)$/i.test(file.name);
+    // Loading a video on a phone is not the same as loading one on a desktop.
+    //
+    // This used to wait for loadeddata or canplay and give up after eight seconds. Both of those
+    // mean "a frame has been decoded", and iOS will not decode a frame of a video nobody has asked
+    // to play - more so in Low Power Mode, and more so again for the twenty-megabyte clips the
+    // Photos picker hands over. So the wait ran out on a file that was perfectly good, and the app
+    // said "That video couldn't be read. Try an MP4 or WebM", which sent people off converting
+    // files that never needed converting.
+    //
+    // What it does now: ask it to play straight away, which is what makes iOS fetch and decode at
+    // all; accept loadedmetadata, which fires early and tells us the one thing the renderer needs,
+    // the frame size; and wait longer, in proportion to the file. The renderer already draws a
+    // holding frame until readyState reaches 2, so handing it back at metadata costs nothing.
     const tryVideo = (src, ms) =>
       new Promise((res, rej) => {
         const v = document.createElement('video');
@@ -268,36 +281,45 @@ export class Inputs {
         v.setAttribute('playsinline', '');
         v.preload = 'auto';
         let done = false;
-        const tm = setTimeout(() => bad(), ms);
+        const finish = (fn, arg) => {
+          if (done) return;
+          done = true;
+          clearTimeout(tm);
+          fn(arg);
+        };
         const ok = () => {
-          if (done) return;
-          done = true;
-          clearTimeout(tm);
-          const pr = v.play();
-          // A rejection here is not a broken file: the browser is refusing to start it by itself.
-          // playVideos(), on the next tap, is what gets it going.
-          if (pr && pr.catch) pr.catch(() => {});
-          res(v);
+          // Metadata with no picture in it is a real failure: the container opened but this browser
+          // cannot decode the video track. Saying so beats waiting out the clock.
+          if (v.videoWidth > 0) finish(res, v);
+          else if (v.readyState >= 2) finish(rej, new Error('no video track this browser can decode'));
         };
-        const bad = () => {
-          if (done) return;
-          done = true;
-          clearTimeout(tm);
-          rej(new Error('video failed'));
-        };
+        const tm = setTimeout(() => {
+          // Out of time, but if the size is known the clip is only slow, not broken - take it.
+          if (v.videoWidth > 0) finish(res, v);
+          else finish(rej, new Error('timed out before the video said how big it is'));
+        }, ms);
+        v.addEventListener('loadedmetadata', ok);
         v.addEventListener('loadeddata', ok);
         v.addEventListener('canplay', ok);
-        v.addEventListener('error', bad);
+        v.addEventListener('error', () => finish(rej, new Error('the browser rejected the file')));
         v.src = src;
         v.load();
+        // Before the wait, not after it: on iOS this is what starts the fetch and the decode.
+        const pr = v.play();
+        if (pr && pr.catch) pr.catch(() => {});
       });
     const loadVideo = async () => {
       const objectUrl = URL.createObjectURL(file);
+      // Twelve seconds, and another six for every ten megabytes, up to a minute. A phone reading a
+      // long clip out of Photos over a slow filesystem is not a broken phone.
+      const wait = Math.min(60000, 12000 + (file.size / 10485760) * 6000);
+      let why = '';
       try {
-        const el = await tryVideo(objectUrl, 8000);
+        const el = await tryVideo(objectUrl, wait);
         this.media.set(nodeId, { el, kind: 'video', name: file.name, objectUrl });
         return file.name;
-      } catch {
+      } catch (e) {
+        why = e.message;
         URL.revokeObjectURL(objectUrl);
       }
       // Some sandboxed previews refuse local video URLs. If the host offers file storage, route the video through it.
@@ -318,12 +340,18 @@ export class Inputs {
         }
       }
       const big = file.size > 20 * 1024 * 1024;
-      throw new Error(
-        window.self !== window.top
-          ? big
+      if (window.self !== window.top)
+        throw new Error(
+          big
             ? 'This preview can’t play videos over 20 MB. Trim the clip, or open the full hosted site for any size.'
-            : 'This preview blocked that video. Open the full hosted site to use your own videos.'
-          : 'That video couldn’t be read. Try an MP4 or WebM (iPhone: Most Compatible format).',
+            : 'This preview blocked that video. Open the full hosted site to use your own videos.',
+        );
+      // Say which of the two it was. They need opposite things from you: a format this browser
+      // cannot decode has to be converted, a clip that ran out of time just has to be tried again.
+      throw new Error(
+        /decode/.test(why)
+          ? 'This browser can’t decode that video. On iPhone, Settings → Camera → Formats → Most Compatible records one it can, or export the clip as MP4 (H.264).'
+          : `Gave up waiting for ${file.name} (${Math.round(file.size / 1048576)} MB). It may just be slow — try it again, and if your phone is in Low Power Mode, turning that off helps.`,
       );
     };
     if (isVideo) return loadVideo();

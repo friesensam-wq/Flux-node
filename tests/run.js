@@ -1036,6 +1036,23 @@ async function page(b, url, opts = {}) {
             if (window.__lowPower) return Promise.reject(new DOMException('low power', 'NotAllowedError'));
             return real.call(this);
           };
+          // The other half of what a phone does: no frame is decoded until something asks to play,
+          // so loadeddata and canplay never arrive on their own. A loader that waits for either one
+          // waits for ever and then blames the file. loadedmetadata still fires, and carries the
+          // frame size, which is all the renderer needs to get going.
+          const add = EventTarget.prototype.addEventListener;
+          EventTarget.prototype.addEventListener = function (t, f, o) {
+            if (this instanceof HTMLVideoElement && (t === 'loadeddata' || t === 'canplay') && window.__lowPower)
+              return add.call(
+                this,
+                t,
+                e => {
+                  if (!window.__lowPower) f(e);
+                },
+                o,
+              );
+            return add.call(this, t, f, o);
+          };
         },
       });
       // two seconds of flat colour, 16x16 VP8: small enough to keep here, long enough to see run
@@ -1066,6 +1083,7 @@ async function page(b, url, opts = {}) {
       await p.waitForFunction(id => window.__flux.inputs.media.has(id), mid, { timeout: 30000 }).catch(() => {});
       await p.waitForTimeout(1200);
       const held = await state();
+      ok(!!held, 'the clip loads at all, on a phone that decodes nothing until asked to play');
       ok(held && held.paused, 'a video the browser refuses to autoplay is left paused, not pretended to be playing');
       const told = await p.evaluate(() =>
         [...document.querySelectorAll('div,p,span')].some(e => /Tap the screen to start it/.test(e.textContent || '')),
