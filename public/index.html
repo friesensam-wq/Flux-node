@@ -1,6 +1,6 @@
 <!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
 <title>Spectra Studio</title>
-<meta name="theme-color" content="#08090d">
+<meta name="theme-color" content="#F6F5EE">
 <style>
 :root{
   --bg:#08090d; --bar:#0d0f14; --panel:#0f1117; --raised:#151822; --line:#242838; --line2:#323853;
@@ -346,6 +346,7 @@ body.fs .shared-bar{display:none}
 .fatal .btn{justify-self:center;margin-top:8px}
 
 </style>
+<link rel="stylesheet" href="orbit.css">
 
 <canvas id="gl" aria-hidden="true"></canvas>
 
@@ -457,6 +458,7 @@ body.fs .shared-bar{display:none}
 </dialog>
 
 <section class="fatal" id="fatal" hidden><h2>This browser can’t run Spectra</h2><p></p><button class="btn primary" id="fatal-reload" hidden>Reload</button></section>
+<script src="./orbit.js" defer></script>
 <script type="module" src="./js/main.js"></script>
 
 </body></html>
