@@ -994,18 +994,33 @@ const defs = [
         type: 'soundspots',
         col: 0,
         row: 0,
-        p: { src: 0, color: '#ffd9a8', size: 0.8, dots: 9, linger: 1.8, max: 14, pitchy: 0.5 },
+        p: { src: 0, color: '#ffd9a8', size: 0.45, dots: 12, linger: 2.6, max: 22, pitchy: 0.5 },
       },
-      // The web is what carries the look, so it leads: short strands in violet and red with the long chords
-      // left grey, close to the preset. The old settings pushed Link distance to 0.3, which joins everything
-      // to everything and collapses the web into one solid lump.
+      // The web is what carries the look, so it leads. Link distance decides whether it is a web at all: the
+      // old 0.3 joined every point to every other and gave one solid lump, while pulling it right down gave a
+      // separate little ball of thread on each spot. At 0.2, with the spots small and numerous, the strands
+      // reach between spots and the whole frame becomes one web with knots in it. Red at the top fading to
+      // violet at the bottom, and the long chords left pale, so it is not a single colour.
       {
         k: 'px',
         type: 'plexus',
         col: 1,
         row: -0.1,
         in: ['ss'],
-        p: { ...pre('plexus', 'Glowing web'), thr: 0.34, count: 420, dist: 0.12, long: 26, alpha: 0.2, gain: 1.3 },
+        p: {
+          ...pre('plexus', 'Glowing web'),
+          thr: 0.25,
+          count: 700,
+          dist: 0.2,
+          long: 40,
+          alpha: 0.22,
+          gain: 1.3,
+          max: 10,
+          cmode: 2,
+          color: '#ff3b6b',
+          color2: '#7a5bff',
+          lcolor: '#9aa6c8',
+        },
       },
       // Many small measuring boxes a long way back, rather than a few big ones across the middle: pulled back
       // with Zoom, spread wider than the subject, and faint enough to read as structure behind the web.
@@ -1022,15 +1037,15 @@ const defs = [
           thr: 0.15,
           dim: 0,
           spread: 0.42,
-          field: 220,
-          slab: 0.05,
+          field: 260,
+          slab: 0.03,
           alpha: 0.07,
-          fog: 0.98,
+          fog: 0.85,
           lw: 0.45,
           dot: 1,
-          lead: 0.1,
-          gain: 0.7,
-          glow: 0.2,
+          lead: 0.18,
+          gain: 0.5,
+          glow: 0.1,
           labels: false,
           echo: 1,
           echod: 0.08,
@@ -1063,7 +1078,7 @@ const defs = [
       { k: 'c2', type: 'composite', col: 3, row: 1.2, in: ['c1', 'lb'], p: { mode: 1, amount: 1 } },
       // The spots themselves, which until now never reached the screen: the sound made the web move but you
       // could not see the light it was moving to.
-      { k: 'c3', type: 'composite', col: 4, row: 1.2, in: ['c2', 'ss'], p: { mode: 1, amount: 0.5 } },
+      { k: 'c3', type: 'composite', col: 4, row: 1.2, in: ['c2', 'ss'], p: { mode: 1, amount: 0.25 } },
       { k: 'bl', type: 'bloom', col: 5, row: 1.2, in: ['c3'], p: { thr: 0.5, radius: 14, amount: 0.55 } },
       { k: 'out', type: 'output', col: 6, row: 1.2, in: ['bl'] },
     ],
