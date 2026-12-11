@@ -391,7 +391,24 @@ add({
 // patch from frame to frame rather than being redrawn from scratch, so boxes glide when the patches move, fade in
 // when a new one appears and fade out when one goes, instead of flickering on and off.
 const MARK_COLS = ['#ff5fd2', '#7dffc2', '#ffb46a', '#7fb8ff'];
-function trackMarks(s, comps, asp, k) {
+// the colour under the middle of a patch, brightened so its brightest channel is full, since a dim patch should
+// still give a clearly coloured box
+function patchColour(g, cx, cy) {
+  const { buf, gw, gh } = g,
+    x0 = Math.round(cx * gw),
+    y0 = Math.round(cy * gh),
+    sum = [0, 0, 0];
+  for (let dy = -1; dy <= 1; dy++)
+    for (let dx = -1; dx <= 1; dx++) {
+      const x = Math.min(gw - 1, Math.max(0, x0 + dx)),
+        y = Math.min(gh - 1, Math.max(0, y0 + dy)),
+        i = ((gh - 1 - y) * gw + x) * 4;
+      for (let j = 0; j < 3; j++) sum[j] += buf[i + j];
+    }
+  const top = Math.max(...sum);
+  return top > 0 ? sum.map(v => (v / top) * 255) : null;
+}
+function trackMarks(s, comps, asp, k, g) {
   s.marks = s.marks || [];
   s.mid = s.mid || 0;
   for (const m of s.marks) m.hit = false;
@@ -407,13 +424,15 @@ function trackMarks(s, comps, asp, k) {
       const d = Math.hypot((m.cx - cx) * asp, m.cy - cy);
       if (d < bd) ((bd = d), (best = m));
     }
+    const rgb = g && patchColour(g, cx, cy);
     if (best) {
       best.cx += (cx - best.cx) * k;
       best.cy += (cy - best.cy) * k;
       best.sz += (sz - best.sz) * k;
+      if (rgb) best.rgb = best.rgb ? best.rgb.map((v, j) => v + (rgb[j] - v) * k) : rgb;
       best.a = Math.min(1, best.a + 0.25);
       best.hit = true;
-    } else s.marks.push({ cx, cy, sz, a: 0.25, hit: true, id: s.mid++ });
+    } else s.marks.push({ cx, cy, sz, rgb, a: 0.25, hit: true, id: s.mid++ });
   }
   for (const m of s.marks) if (!m.hit) m.a -= 0.08;
   s.marks = s.marks.filter(m => m.a > 0);
@@ -429,7 +448,12 @@ function drawMarks(ctx, s, P, OW, OH, t) {
   // where numbers have gone already: two patches side by side would otherwise print one number over the other
   const said = [];
   for (const m of s.marks) {
-    const hex = P.mixed ? [P.color, ...MARK_COLS][m.id % 5] : P.color,
+    const hex =
+        P.pcol && m.rgb
+          ? '#' + m.rgb.map(v => Math.round(v).toString(16).padStart(2, '0')).join('')
+          : P.mixed
+            ? [P.color, ...MARK_COLS][m.id % 5]
+            : P.color,
       col = a => rgba(hex, a * P.alpha * m.a),
       // small and square whatever the patch's shape, the way a tracker marks a point rather than outlines a thing
       half = Math.min(OH * 0.026, Math.max(OH * 0.01, (m.sz / 3 + P.pad) * OH)),
@@ -503,6 +527,7 @@ void main(){ vec3 c=T0(vUv)*p_dim; vec4 ov=texture(uOv,vUv); c+=glw(vUv)*p_glow;
     R('glow', 'Glow', 0, 2, 0.3),
     S('mode', 'Boxes go', ['Stacked on the main shape', 'One on each bright spot'], 0),
     B('mixed', 'Mixed colours', false),
+    B('pcol', 'Colour from the picture', false),
   ],
   presets: [
     { n: 'Scan bloom', p: {} },
@@ -532,7 +557,7 @@ void main(){ vec3 c=T0(vUv)*p_dim; vec4 ov=texture(uOv,vUv); c+=glw(vUv)*p_glow;
           mask[y * gw + x] = (P.find < 0.5 ? v > P.thr : Math.abs(v - mean) > P.thr * 0.8) ? 1 : 0;
         }
       const comps = components(mask, gw, gh, spots ? 2 : 6).sort((a, b) => b.n - a.n);
-      if (spots) trackMarks(s, comps.slice(0, Math.round(P.boxes)), asp, 1 - P.smooth);
+      if (spots) trackMarks(s, comps.slice(0, Math.round(P.boxes)), asp, 1 - P.smooth, g);
       const big = comps[0];
       if (big && !spots) {
         const tb = { x0: big.x, x1: big.x + big.w, y0: big.y, y1: big.y + big.h };

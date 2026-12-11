@@ -987,20 +987,37 @@ const defs = [
   // and the three nodes that lock onto bright parts jump to each new spot.
   {
     name: 'Birdsong spots',
-    note: 'The sound decides where things appear. Every burst of bird song drops a spot of light (higher pitch sits higher), a web of lines strings itself across it and a small numbered box tracks each spot, against a faint grid of wire boxes further back. Set Sound spots to Microphone or the video’s sound for real birds.',
+    note: 'The sound decides where things appear. Every note of the bird song drops a spot of light, higher notes higher up and each note its own colour, and the whole cloud slowly turns in 3D. A web of lines strings itself across the spots and a small numbered box tracks each one, against a faint grid of wire boxes further back. Set Sound spots to Microphone or the video’s sound for real birds.',
     nodes: [
+      // Each note lands at a height set by its pitch and takes a colour from it, and the cloud of spots turns
+      // slowly in 3D, so the notes bounce around a shape that keeps changing angle. The pitch range is narrowed to
+      // where bird song actually sits, so high and low notes land far apart instead of bunched in the middle.
       {
         k: 'ss',
         type: 'soundspots',
         col: 0,
         row: 0,
-        p: { src: 0, color: '#ffd9a8', size: 0.45, dots: 12, linger: 2.6, max: 22, pitchy: 0.5 },
+        p: {
+          src: 0,
+          color: '#ffd9a8',
+          size: 0.45,
+          dots: 12,
+          linger: 2.6,
+          max: 22,
+          pitchy: 0.85,
+          lo: 2500,
+          hi: 7000,
+          turn3d: 0.5,
+          depth3d: 0.8,
+          pcolor: true,
+        },
       },
       // The web is what carries the look, so it leads. Link distance decides whether it is a web at all: the
       // old 0.3 joined every point to every other and gave one solid lump, while pulling it right down gave a
       // separate little ball of thread on each spot. At 0.2, with the spots small and numerous, the strands
-      // reach between spots and the whole frame becomes one web with knots in it. Red at the top fading to
-      // violet at the bottom, and the long chords left pale, so it is not a single colour.
+      // reach between spots and the whole frame becomes one web with knots in it. Each strand takes the colour
+      // of the note it starts from, with the long chords left pale. Those colours are read off the picture as
+      // they are, and the edge of a glow is dim, so the web needs more gain than a single-colour one.
       {
         k: 'px',
         type: 'plexus',
@@ -1014,11 +1031,9 @@ const defs = [
           dist: 0.2,
           long: 40,
           alpha: 0.22,
-          gain: 1.3,
+          gain: 2.2,
           max: 10,
-          cmode: 2,
-          color: '#ff3b6b',
-          color2: '#7a5bff',
+          cmode: 4,
           lcolor: '#9aa6c8',
         },
       },
@@ -1073,6 +1088,7 @@ const defs = [
           depth: 0.12,
           color: '#e9e4ff',
           mixed: true,
+          pcol: true,
           alpha: 0.75,
           glow: 0.3,
           smooth: 0.6,
