@@ -1125,6 +1125,30 @@ async function page(b, url, opts = {}) {
       const run = await state();
       ok(run && !run.paused, 'one tap anywhere starts it');
       ok(run && run.ct > 0, `and it keeps running (clock at ${run ? run.ct.toFixed(2) : '?'}s)`);
+      // Choosing "The video's own sound" on Sound spots used to change nothing: listening only started from a
+      // separate button, so the node sat silent beside a playing bird video and looked broken. The menu choice
+      // alone has to start it.
+      const ss = await p.evaluate(() => {
+        const g = window.__flux.graph,
+          n = g.add('soundspots', { x: 200, y: 260 });
+        window.__flux.editor.sync();
+        window.__flux.editor.select(n.id);
+        return n.id;
+      });
+      await p
+        .locator('select', { has: p.locator('option', { hasText: 'The video’s own sound' }) })
+        .first()
+        .selectOption({ label: 'The video’s own sound' });
+      await p.waitForFunction(() => window.__flux.inputs.footOn, null, { timeout: 5000 }).catch(() => {});
+      const heard = await p.evaluate(
+        ([id, mid]) => ({
+          on: !!window.__flux.inputs.footOn,
+          unmuted: window.__flux.inputs.media.get(mid)?.el.muted === false,
+          src: window.__flux.graph.nodes.get(id).params.src,
+        }),
+        [ss, mid],
+      );
+      ok(heard.on && heard.unmuted && heard.src === 3, 'choosing The video’s own sound from the menu starts listening, no extra button');
       ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
       await p.ctx.close();
     }

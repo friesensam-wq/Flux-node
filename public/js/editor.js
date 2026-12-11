@@ -1479,6 +1479,17 @@ export class Editor {
           onchange: () => {
             set(+sel.value);
             commit();
+            // Picking Microphone or The video's own sound used to change nothing on its own: the listening only
+            // started from a separate button above, so the node sat silent and looked broken. Run that button's
+            // action here instead. Choosing from the menu is itself the tap a browser wants before it will open
+            // the microphone or play a video's sound, and the action is a no-op if it is already on.
+            if (p.k === 'src') {
+              const d = NODE_TYPES[n.type],
+                has = id => (d.actions || []).some(a => a.id === id),
+                v = +sel.value,
+                act = v === (d.micSrc ?? 1) && has('mic') ? 'mic' : v === 3 && has('footsound') ? 'footsound' : null;
+              if (act) this.cb.action?.(n, act);
+            }
           },
         },
         p.opts.map((o, i) => h('option', { value: i, text: o })),
