@@ -987,7 +987,7 @@ const defs = [
   // and the three nodes that lock onto bright parts jump to each new spot.
   {
     name: 'Birdsong spots',
-    note: 'The sound decides where things appear. Every burst of bird song drops a spot of light (higher pitch sits higher), a web of lines strings itself across it and amber boxes measure it, against a faint grid of wire boxes further back. Set Sound spots to Microphone or the video’s sound for real birds.',
+    note: 'The sound decides where things appear. Every burst of bird song drops a spot of light (higher pitch sits higher), a web of lines strings itself across it and a small numbered box tracks each spot, against a faint grid of wire boxes further back. Set Sound spots to Microphone or the video’s sound for real birds.',
     nodes: [
       {
         k: 'ss',
@@ -1051,8 +1051,9 @@ const defs = [
           echod: 0.08,
         },
       },
-      // Two amber boxes on the loudest spot, as an accent. No corner numbers and no object name: the readouts
-      // were the first thing you saw, and a measuring overlay that shouts drowns the thing it is measuring.
+      // A small box on each spot, each in its own colour with its own little number, the way a tracker follows
+      // several things at once. Small on purpose: the first version of this Look put three big boxes with big
+      // numbers across the middle, and the readouts were the first thing you saw.
       {
         k: 'lb',
         type: 'linkboxes',
@@ -1060,18 +1061,21 @@ const defs = [
         row: 2.6,
         in: ['ss'],
         p: {
-          boxes: 2,
-          find: 1,
+          mode: 1,
+          boxes: 9,
+          find: 0,
           thr: 0.3,
           dim: 0,
-          label: 0,
+          label: 1,
+          txt: 0.013,
           name: '',
-          pad: 0,
-          depth: 0.15,
-          color: '#ffb46a',
-          alpha: 0.4,
-          glow: 0.2,
-          smooth: 0.7,
+          pad: 0.005,
+          depth: 0.12,
+          color: '#e9e4ff',
+          mixed: true,
+          alpha: 0.75,
+          glow: 0.3,
+          smooth: 0.6,
         },
       },
       { k: 'c1', type: 'composite', col: 2, row: 0.6, in: ['px', 'wl'], p: { mode: 1, amount: 1 } },

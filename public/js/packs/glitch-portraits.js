@@ -386,6 +386,91 @@ add({
 }`,
 });
 
+// ------------------------------------------------------------------ one small box on each bright spot
+// The Tracker mode of Linked 3D boxes. Each bright patch gets its own little box, and a box keeps following the same
+// patch from frame to frame rather than being redrawn from scratch, so boxes glide when the patches move, fade in
+// when a new one appears and fade out when one goes, instead of flickering on and off.
+const MARK_COLS = ['#ff5fd2', '#7dffc2', '#ffb46a', '#7fb8ff'];
+function trackMarks(s, comps, asp, k) {
+  s.marks = s.marks || [];
+  s.mid = s.mid || 0;
+  for (const m of s.marks) m.hit = false;
+  for (const q of comps) {
+    const cx = q.x + q.w / 2,
+      cy = q.y + q.h / 2,
+      sz = Math.max(q.w * asp, q.h);
+    // the nearest box not yet claimed this frame, if it is close enough to be the same patch
+    let best = null,
+      bd = 0.12;
+    for (const m of s.marks) {
+      if (m.hit) continue;
+      const d = Math.hypot((m.cx - cx) * asp, m.cy - cy);
+      if (d < bd) ((bd = d), (best = m));
+    }
+    if (best) {
+      best.cx += (cx - best.cx) * k;
+      best.cy += (cy - best.cy) * k;
+      best.sz += (sz - best.sz) * k;
+      best.a = Math.min(1, best.a + 0.25);
+      best.hit = true;
+    } else s.marks.push({ cx, cy, sz, a: 0.25, hit: true, id: s.mid++ });
+  }
+  for (const m of s.marks) if (!m.hit) m.a -= 0.08;
+  s.marks = s.marks.filter(m => m.a > 0);
+}
+function drawMarks(ctx, s, P, OW, OH, t) {
+  if (!s.marks) return;
+  const fs = Math.max(9, Math.round(OH * P.txt)),
+    ang = ((P.turn + Math.sin(t * 0.5) * P.sway) * Math.PI) / 180,
+    m0 = Math.max(2, OH / 360);
+  ctx.font = `${fs}px ui-monospace,Menlo,Consolas,monospace`;
+  ctx.textBaseline = 'alphabetic';
+  ctx.lineWidth = Math.max(1, OH / 900);
+  // where numbers have gone already: two patches side by side would otherwise print one number over the other
+  const said = [];
+  for (const m of s.marks) {
+    const hex = P.mixed ? [P.color, ...MARK_COLS][m.id % 5] : P.color,
+      col = a => rgba(hex, a * P.alpha * m.a),
+      // small and square whatever the patch's shape, the way a tracker marks a point rather than outlines a thing
+      half = Math.min(OH * 0.026, Math.max(OH * 0.01, (m.sz / 3 + P.pad) * OH)),
+      x = m.cx * OW,
+      y = m.cy * OH,
+      D = P.depth * half * 2,
+      off = [Math.sin(ang) * D, -Math.cos(ang) * D * 0.35];
+    const f = [
+      [x - half, y - half],
+      [x + half, y - half],
+      [x + half, y + half],
+      [x - half, y + half],
+    ];
+    const b = f.map(([px, py]) => [px + off[0], py + off[1]]);
+    ctx.strokeStyle = col(1);
+    ctx.beginPath();
+    ctx.moveTo(...f[0]);
+    for (const p of f.slice(1)) ctx.lineTo(...p);
+    ctx.closePath();
+    ctx.stroke();
+    if (D > 0.5) {
+      ctx.strokeStyle = col(0.45);
+      ctx.beginPath();
+      ctx.moveTo(...b[0]);
+      for (const p of b.slice(1)) ctx.lineTo(...p);
+      ctx.closePath();
+      for (let k = 0; k < 4; k++) (ctx.moveTo(...f[k]), ctx.lineTo(...b[k]));
+      ctx.stroke();
+    }
+    ctx.fillStyle = col(1);
+    ctx.fillRect(x - m0 / 2, y - m0 / 2, m0, m0);
+    const tx = x - half,
+      ty = y - half - fs * 0.35;
+    if (P.label && !said.some(([ax, ay]) => Math.abs(ax - tx) < fs * 2.6 && Math.abs(ay - ty) < fs * 1.2)) {
+      said.push([tx, ty]);
+      const v = P.label === 1 ? (1 - m.cy).toFixed(2) : `${Math.round(m.sz * 100)}cm`;
+      ctx.fillText(v, tx, ty);
+    }
+  }
+}
+
 // ------------------------------------------------------------------ linked 3D boxes (scan bloom screenshot)
 // A few tall wireframe boxes stacked on the subject and joined to each other, with readout numbers at the corners.
 add({
@@ -394,14 +479,14 @@ add({
   cat: 'detect',
   costly: true,
   inputs: 1,
-  desc: 'Finds the main shape and stacks a few 3D wireframe boxes on it, joined corner to corner, with small square markers and measurement numbers at the corners and an object name. Few boxes, all connected, gently turning in 3D.',
+  desc: 'Finds the main shape and stacks a few 3D wireframe boxes on it, joined corner to corner, with small square markers and measurement numbers at the corners and an object name. Few boxes, all connected, gently turning in 3D. Or set Boxes go to One on each bright spot for a small box on every bright patch, each with its own number, like a tracker following several things at once.',
   frags: {
     main: `uniform sampler2D uOv;
 vec3 glw(vec2 uv){ vec3 s=vec3(0.); for(int i=0;i<10;i++){ float a=float(i)*.628; vec4 q=texture(uOv,uv+vec2(cos(a)/uAspect,sin(a))*.003); s+=q.rgb*q.a; } return s/10.; }
 void main(){ vec3 c=T0(vUv)*p_dim; vec4 ov=texture(uOv,vUv); c+=glw(vUv)*p_glow; c=mix(c,ov.rgb,ov.a); fragColor=vec4(c,1.); }`,
   },
   params: [
-    R('boxes', 'Boxes', 1, 5, 3, 1),
+    R('boxes', 'Boxes', 1, 12, 3, 1),
     S('find', 'Find', ['Bright parts', 'Whatever stands out'], 1),
     R('thr', 'What counts as the shape', 0, 1, 0.22),
     R('pad', 'Box padding', 0, 0.3, 0.04),
@@ -416,17 +501,21 @@ void main(){ vec3 c=T0(vUv)*p_dim; vec4 ov=texture(uOv,vUv); c+=glw(vUv)*p_glow;
     R('txt', 'Text size', 0.008, 0.04, 0.018, 0.001),
     R('dim', 'Picture brightness', 0, 1.2, 1),
     R('glow', 'Glow', 0, 2, 0.3),
+    S('mode', 'Boxes go', ['Stacked on the main shape', 'One on each bright spot'], 0),
+    B('mixed', 'Mixed colours', false),
   ],
   presets: [
     { n: 'Scan bloom', p: {} },
     { n: 'Single box', p: { boxes: 1, depth: 0.3 } },
     { n: 'Tall stack', p: { boxes: 5, depth: 0.15, sway: 18 } },
+    { n: 'Tracker', p: { mode: 1, boxes: 9, find: 0, thr: 0.3, pad: 0.01, depth: 0.12, mixed: true, txt: 0.014, name: '', smooth: 0.6 } },
   ],
   render(c) {
     const s = c.state,
       P = c.P,
       asp = c.aspect;
-    const g = lumaGrid(c, 64);
+    const spots = P.mode >= 0.5;
+    const g = lumaGrid(c, spots ? 96 : 64);
     if (g) {
       // bounding box of the shape, robust to a few stray pixels
       const { L, gw, gh } = g,
@@ -442,8 +531,10 @@ void main(){ vec3 c=T0(vUv)*p_dim; vec4 ov=texture(uOv,vUv); c+=glw(vUv)*p_glow;
           const v = L[y * gw + x];
           mask[y * gw + x] = (P.find < 0.5 ? v > P.thr : Math.abs(v - mean) > P.thr * 0.8) ? 1 : 0;
         }
-      const big = components(mask, gw, gh, 6).sort((a, b) => b.n - a.n)[0];
-      if (big) {
+      const comps = components(mask, gw, gh, spots ? 2 : 6).sort((a, b) => b.n - a.n);
+      if (spots) trackMarks(s, comps.slice(0, Math.round(P.boxes)), asp, 1 - P.smooth);
+      const big = comps[0];
+      if (big && !spots) {
         const tb = { x0: big.x, x1: big.x + big.w, y0: big.y, y1: big.y + big.h };
         if (!s.bb) s.bb = tb;
         const k = 1 - P.smooth;
@@ -456,7 +547,8 @@ void main(){ vec3 c=T0(vUv)*p_dim; vec4 ov=texture(uOv,vUv); c+=glw(vUv)*p_glow;
     if (s.cv.width !== OW || s.cv.height !== OH) ((s.cv.width = OW), (s.cv.height = OH));
     const ctx = s.cv.getContext('2d');
     ctx.clearRect(0, 0, OW, OH);
-    if (s.bb) {
+    if (spots) drawMarks(ctx, s, P, OW, OH, c.t);
+    else if (s.bb) {
       const bb = s.bb,
         n = Math.round(P.boxes),
         pad = P.pad,
