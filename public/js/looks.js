@@ -1347,6 +1347,24 @@ const defs = [
   },
 ];
 
+// Birdsong split screen: the same web and tracker boxes as Birdsong spots, with the footage that sings them in
+// its own panel underneath, the way the bird-song clip it comes from is laid out. The visual and the bird are
+// tied together by sound, not by position: the web stays on black above and every chirp drops a box.
+{
+  const i = defs.findIndex(d => d.name === 'Birdsong spots'),
+    bird = defs[i].nodes.filter(n => n.k !== 'out');
+  defs.splice(i + 1, 0, {
+    name: 'Birdsong split screen',
+    note: 'Birdsong spots above, your footage below, like the original bird-song clip. Load your bird video into Footage and set Sound spots to The video’s own sound, and each chirp drops a spot, a strand of web and a small tracker box in the top panel. Until then it runs on the demo bird song over a stand-in scene.',
+    nodes: [
+      ...bird,
+      { k: 'ft', type: 'media', col: 5, row: 3, p: { scene: 0 } },
+      { k: 'sp', type: 'splitscreen', col: 6, row: 1.2, in: ['bl', 'ft'], p: { dir: 0, split: 0.55, line: 2, lcol: '#ffffff' } },
+      { k: 'out', type: 'output', col: 7, row: 1.2, in: ['sp'] },
+    ],
+  });
+}
+
 export const LOOKS = defs.map(d => ({
   name: d.name,
   note: d.note,

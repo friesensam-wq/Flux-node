@@ -156,6 +156,54 @@ void main(){
 }`,
 });
 
+// Two pictures in one frame, each in its own panel, like a music video that shows the effect above and the
+// footage that drives it below. Each picture is fitted into its panel rather than cut off by a wipe, and the
+// slider picks which part of it shows when it has to be cropped.
+add({
+  type: 'splitscreen',
+  label: 'Split screen',
+  cat: 'fx',
+  inputs: 2,
+  inputNames: ['top / left', 'bottom / right'],
+  desc: 'Shows two pictures in one frame, one above the other or side by side, each fitted into its own panel. Use it to put an effect above the footage that drives it, like a bird-song clip with the visual on top and the bird underneath.',
+  params: [
+    S('dir', 'Layout', ['Top and bottom', 'Side by side'], 0),
+    R('split', 'Where it splits', 0.2, 0.8, 0.5),
+    S('fit', 'Fit each picture', ['Fill its panel (crops)', 'Whole picture (bars)'], 0),
+    W(R('focus1', 'First picture: part shown', 0, 1, 0.5), { fit: [0] }),
+    W(R('focus2', 'Second picture: part shown', 0, 1, 0.5), { fit: [0] }),
+    R('line', 'Divider', 0, 8, 2, 0.5, ' px'),
+    C('lcol', 'Divider colour', '#ffffff'),
+  ],
+  frag: `
+// where in a full-frame picture to look for point q (0..1 across the panel), the panel being k times as long as
+// the frame along the split (k < 1)
+vec2 panelUv(vec2 q, float k, bool across, float focus){
+  if(p_fit<.5){ // fill: keep all of the long side, crop the short one around focus
+    if(across) return vec2(q.x, mix(1.-k*.5, k*.5, focus)+(q.y-.5)*k); // focus 0 = the top of the picture
+    return vec2(mix(k*.5, 1.-k*.5, focus)+(q.x-.5)*k, q.y);
+  }
+  // whole picture: shrink it to fit, with bars either side
+  if(across) return vec2((q.x-.5)/k+.5, q.y);
+  return vec2(q.x, (q.y-.5)/k+.5);
+}
+void main(){
+  bool tb=p_dir<.5;
+  // GL's v runs upwards, so the first picture's panel is the upper one: above the split line
+  float s=tb?1.-p_split:p_split, along=tb?vUv.y:vUv.x;
+  bool first=tb?along>=s:along<s;
+  float lo=first?(tb?s:0.):(tb?0.:s), len=first?(tb?1.-s:s):(tb?s:1.-s);
+  vec2 q=tb?vec2(vUv.x,(along-lo)/len):vec2((along-lo)/len,vUv.y);
+  vec2 uv=panelUv(q, len, tb, first?p_focus1:p_focus2);
+  bool has=first?true:uHas.y>.5;
+  vec3 c=vec3(0.);
+  if(has && all(greaterThanEqual(uv,vec2(0.))) && all(lessThanEqual(uv,vec2(1.)))) c=first?T0(uv):texture(uIn1,uv).rgb;
+  float px=abs(along-s)*(tb?uRes.y:uRes.x);
+  if(p_line>0.) c=mix(c,p_lcol,1.-smoothstep(p_line*.5-.5,p_line*.5+.5,px));
+  fragColor=vec4(c,1.);
+}`,
+});
+
 add({
   type: 'emboss',
   label: 'Emboss',

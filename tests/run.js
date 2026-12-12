@@ -97,6 +97,22 @@ async function page(b, url, opts = {}) {
           }
           if (f.runner.errors.size) bad.push(type);
         }
+        // Split screen: the first picture goes in the top panel and the second underneath, each filling its panel
+        {
+          for (const id of [...f.graph.nodes.keys()]) f.graph.remove(id);
+          const red = f.graph.add('constcolor', { params: { color: '#ff0000' } }),
+            blue = f.graph.add('constcolor', { params: { color: '#0000ff' } }),
+            sp = f.graph.add('splitscreen', { params: { line: 0 } }),
+            out = f.graph.add('output');
+          f.graph.connect(red.id, sp.id, 0);
+          f.graph.connect(blue.id, sp.id, 1);
+          f.graph.connect(sp.id, out.id, 0);
+          for (let i = 0; i < 3; i++) f.runner.frame(1 / 30, new Set());
+          const px = f.runner.eng.readSmall(f.runner.res.get(sp.id), 4, 4, {});
+          // GL rows run bottom-up: row 3 is the top of the frame
+          const at = row => [px[(row * 4 + 1) * 4], px[(row * 4 + 1) * 4 + 2]];
+          window.__split = { top: at(3), bottom: at(0) };
+        }
         // signals: evaluate each one
         for (const [type, def] of Object.entries(NODE_TYPES)) {
           if (def.cat !== 'mod') continue;
@@ -139,13 +155,18 @@ async function page(b, url, opts = {}) {
           }
           if (!okAll) sigBad.push(type);
         }
-        return { n, bad, nSig: Object.values(NODE_TYPES).filter(d => d.cat === 'chop').length, sigBad };
+        return { n, bad, nSig: Object.values(NODE_TYPES).filter(d => d.cat === 'chop').length, sigBad, split: window.__split };
       });
       ok(res.bad.length === 0, `${res.n} node types checked` + (res.bad.length ? `, broken: ${res.bad.join(', ')}` : ''));
       ok(
         res.sigBad.length === 0,
         `all ${res.nSig} signal tools hold a real number, frame after frame` +
           (res.sigBad.length ? `, broken: ${res.sigBad.join(', ')}` : ''),
+      );
+      const sp = res.split;
+      ok(
+        sp.top[0] > 200 && sp.top[1] < 50 && sp.bottom[0] < 50 && sp.bottom[1] > 200,
+        `Split screen puts the first picture on top and the second underneath (top ${sp.top}, bottom ${sp.bottom})`,
       );
       ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
       await p.ctx.close();
