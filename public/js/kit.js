@@ -64,21 +64,21 @@ export const hueShift = (hex, turns) => {
 };
 
 export const CATS = {
-  src: { label: 'Sources', color: '#3fe0c0' },
-  gen: { label: 'Generators', color: '#52d6ff' },
-  fx: { label: 'Effects', color: '#7f9cff' },
-  glitch: { label: 'Glitch & data', color: '#ff8f5a' },
-  detect: { label: 'Tracking overlays', color: '#ff5fa3' },
-  sim: { label: 'Organic & fluid', color: '#6be08a' },
-  d3: { label: '3D', color: '#c28bff' },
-  popsys: { label: 'Particles · System', color: '#ff9b3d' },
-  popemit: { label: 'Particles · Emitters', color: '#ffb347' },
-  popforce: { label: 'Particles · Forces', color: '#ff8a2a' },
-  popshade: { label: 'Particles · Shading', color: '#ffc56b' },
-  poprender: { label: 'Particles · Render', color: '#ff7a1f' },
-  mod: { label: 'Signals', color: '#ffd24a' },
-  chop: { label: 'Signal tools (CHOPs)', color: '#ffad42' },
-  out: { label: 'Output', color: '#f4f6ff' },
+  src: { label: 'Sources', color: '#3DDC97' },
+  gen: { label: 'Generators', color: '#59C9F5' },
+  fx: { label: 'Effects', color: '#8FA2FF' },
+  glitch: { label: 'Glitch & data', color: '#FF9A52' },
+  detect: { label: 'Tracking overlays', color: '#FF7EB6' },
+  sim: { label: 'Organic & fluid', color: '#A8E85A' },
+  d3: { label: '3D', color: '#C4A1FF' },
+  popsys: { label: 'Particles · System', color: '#FFAE42' },
+  popemit: { label: 'Particles · Emitters', color: '#FFC15E' },
+  popforce: { label: 'Particles · Forces', color: '#FF9A3C' },
+  popshade: { label: 'Particles · Shading', color: '#FFD27A' },
+  poprender: { label: 'Particles · Render', color: '#FF8A24' },
+  mod: { label: 'Signals', color: '#FFE14D' },
+  chop: { label: 'Signal tools (CHOPs)', color: '#E8B84A' },
+  out: { label: 'Output', color: '#FFFFFF' },
 };
 
 // Both kinds of signal node: sources ('mod') and the tools that reshape a signal ('chop', like TouchDesigner's CHOPs).
