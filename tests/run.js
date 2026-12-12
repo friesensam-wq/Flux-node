@@ -1019,6 +1019,19 @@ async function page(b, url, opts = {}) {
         const pops = NODE_LIST.filter(d => /^pop/.test(d.cat));
         return {
           refused: g.whyNot(med.id, lone.id, 0),
+          // tap-to-connect (how phones wire) must give the same reason, not blame a loop
+          tapSays: await (async () => {
+            const e = window.__flux.editor;
+            e.view.x = 0;
+            e.view.y = 0;
+            e.view.k = 0.6;
+            e.applyView();
+            e.arm(med);
+            const rc = document.querySelector(`.node[data-id="${lone.id}"]`).getBoundingClientRect();
+            e.finishArmed(rc.left + rc.width / 2, rc.top + 12);
+            await new Promise(r => setTimeout(r, 50));
+            return document.querySelector('#toast')?.textContent || '';
+          })(),
           picOk: g.whyNot(med.id, ren.id, 1),
           popOk: g.whyNot(sys.id, fed.id, 0),
           lone: lone.id,
@@ -1029,6 +1042,10 @@ async function page(b, url, opts = {}) {
         };
       });
       ok(/takes particles/.test(r.refused || ''), 'a picture cannot be plugged into a particles port');
+      ok(
+        /takes particles/.test(r.tapSays) && !/loop/.test(r.tapSays),
+        'tapping a picture onto a particle node explains why, instead of blaming a loop',
+      );
       ok(r.picOk === null, 'a picture still goes into a picture port');
       ok(r.popOk === null, 'particles still go into a particles port');
       ok(r.marked, `all ${r.pops} particle nodes know which of their ports take particles`);

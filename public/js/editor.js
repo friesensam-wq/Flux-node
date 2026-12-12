@@ -754,7 +754,9 @@ export class Editor {
       this.refreshAll();
       this.cb.commit('Connect');
       this.cb.toast?.('Connected.', 1200);
-    } else this.cb.toast?.('That would make a loop. Connect to a node further downstream instead.');
+      // Tap-to-connect used to blame a loop for every refusal, so a picture tapped onto a particle
+      // node said "That would make a loop" and gave no clue what to do. Ask the graph for the real reason.
+    } else this.cb.toast?.(this.graph.whyNot(src.id, dst.id, +inP.dataset.slot), 5000);
   }
   updateTemp(e) {
     const d = this.drag;

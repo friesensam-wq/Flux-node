@@ -203,7 +203,7 @@ export class Graph {
     // so a whole chain drew the identical spray and looked as though none of it did anything.
     const pin = NODE_TYPES[b.type]?.popIn;
     if (pin?.includes(slot) && !makesParticles(a.type))
-      return 'That port takes particles, not a picture. Plug a Particle system or a spawn node in here; to colour particles from a picture, use the node’s own picture port.';
+      return 'That port takes particles, not a picture. To turn a picture into particles, wire it into a Picture emitter (Particles · Emitters) and the emitter into this node. Particles can feed effects, but effects can’t feed particles directly.';
     return null;
   }
   connect(src, dst, slot) {
