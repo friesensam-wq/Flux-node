@@ -122,7 +122,7 @@ export function boundsOf(pos) {
 
 // A grid of (nu+1) x (nv+1) points from f(u, v) -> [x, y, z, nx, ny, nz], split into triangles with the
 // diagonal of every quad left out of the wireframe.
-function sheet(nu, nv, f, out, u0 = 0, u1 = 1, v0 = 0, v1 = 1) {
+export function sheet(nu, nv, f, out, u0 = 0, u1 = 1, v0 = 0, v1 = 1) {
   const base = out.pos.length / 3;
   for (let j = 0; j <= nv; j++)
     for (let i = 0; i <= nu; i++) {
@@ -144,8 +144,8 @@ function sheet(nu, nv, f, out, u0 = 0, u1 = 1, v0 = 0, v1 = 1) {
       out.em.push(0b011, 0b110);
     }
 }
-const acc = () => ({ pos: [], nrm: [], uv: [], idx: [], em: [] });
-const finish = o =>
+export const acc = () => ({ pos: [], nrm: [], uv: [], idx: [], em: [] });
+export const finish = o =>
   makeMesh(new Float32Array(o.pos), new Float32Array(o.nrm), new Float32Array(o.uv), new Uint32Array(o.idx), new Uint8Array(o.em));
 const TAU = Math.PI * 2;
 
@@ -307,15 +307,13 @@ export function spiralCurve(r, turns, h, n, shrink) {
   }
   return makeCurve(p, false);
 }
-// A curve made solid: a thin tube following it, so it lights and shades like any other object.
-export function tubeAlong(curve, radius, sides = 6) {
+// A frame at every point of a curve (and once more at the start, for a closed one): the point p, the way
+// on t, and two sideways directions n and b that roll along without twisting.
+export function curveFrames(curve) {
   const P = curve.pts,
-    m = P.length / 3;
-  if (m < 2) return null;
-  const o = acc(),
+    m = P.length / 3,
     at = i => [P[i * 3], P[i * 3 + 1], P[i * 3 + 2]],
     rows = curve.closed ? m : m - 1;
-  // a frame that rolls along the curve without twisting
   const tang = i => {
     const a = at(curve.closed ? (i - 1 + m) % m : Math.max(0, i - 1)),
       b = at(curve.closed ? (i + 1) % m : Math.min(m - 1, i + 1));
@@ -334,9 +332,20 @@ export function tubeAlong(curve, radius, sides = 6) {
     const l = Math.hypot(...n) || 1;
     n = n.map(v => v / l);
     const b = [t[1] * n[2] - t[2] * n[1], t[2] * n[0] - t[0] * n[2], t[0] * n[1] - t[1] * n[0]];
-    frames.push({ p: at(i % m), n, b });
+    frames.push({ p: at(i % m), t, n, b });
     nrm = n;
   }
+  return frames;
+}
+// A curve made solid: a thin tube following it, so it lights and shades like any other object.
+export function tubeAlong(curve, radius, sides = 6) {
+  const P = curve.pts,
+    m = P.length / 3;
+  if (m < 2) return null;
+  const o = acc(),
+    at = i => [P[i * 3], P[i * 3 + 1], P[i * 3 + 2]],
+    rows = curve.closed ? m : m - 1;
+  const frames = curveFrames(curve);
   sheet(
     sides,
     rows,
@@ -356,8 +365,39 @@ export function tubeAlong(curve, radius, sides = 6) {
 }
 
 // ---------------------------------------------------------------- reworking meshes
-export function computeNormals(pos, idx) {
-  const nrm = new Float32Array(pos.length);
+// Which points are really one point: the same place and, unless byPlace, facing the same way. A sphere's seam
+// and poles are made of several copies of one point; summing their normals together keeps a reshaped
+// sphere from showing a crease down its seam, while a box's corners (same place, facing apart) stay sharp.
+export function weldOf(mesh, byPlace = false) {
+  const key = byPlace ? 'weldP' : 'weld';
+  if (mesh[key]) return mesh[key];
+  const P = mesh.pos,
+    N = mesh.nrm,
+    n = P.length / 3,
+    g = new Int32Array(n),
+    seen = new Map();
+  let groups = 0;
+  for (let i = 0; i < n; i++) {
+    const k = Math.round(P[i * 3] * 1e4) + ',' + Math.round(P[i * 3 + 1] * 1e4) + ',' + Math.round(P[i * 3 + 2] * 1e4);
+    let list = seen.get(k);
+    if (!list) seen.set(k, (list = []));
+    let found = -1;
+    for (const j of list)
+      if (byPlace || N[i * 3] * N[j * 3] + N[i * 3 + 1] * N[j * 3 + 1] + N[i * 3 + 2] * N[j * 3 + 2] > 0.5) {
+        found = g[j];
+        break;
+      }
+    if (found < 0) {
+      found = groups++;
+      list.push(i);
+    }
+    g[i] = found;
+  }
+  return (mesh[key] = { g, groups });
+}
+// each point's sum of the (area-weighted) normals of the triangles round it
+function faceSums(pos, idx) {
+  const acc = new Float32Array(pos.length);
   for (let i = 0; i < idx.length; i += 3) {
     const a = idx[i] * 3,
       b = idx[i + 1] * 3,
@@ -372,22 +412,42 @@ export function computeNormals(pos, idx) {
       fy = uz * vx - ux * vz,
       fz = ux * vy - uy * vx;
     for (const k of [a, b, c]) {
-      nrm[k] += fx;
-      nrm[k + 1] += fy;
-      nrm[k + 2] += fz;
+      acc[k] += fx;
+      acc[k + 1] += fy;
+      acc[k + 2] += fz;
     }
   }
-  for (let i = 0; i < nrm.length; i += 3) {
-    const l = Math.hypot(nrm[i], nrm[i + 1], nrm[i + 2]) || 1;
-    nrm[i] /= l;
-    nrm[i + 1] /= l;
-    nrm[i + 2] /= l;
+  return acc;
+}
+export function computeNormals(pos, idx, weld = null) {
+  const acc = faceSums(pos, idx),
+    n = pos.length / 3;
+  let sum = acc,
+    at = i => i * 3;
+  if (weld) {
+    sum = new Float32Array(weld.groups * 3);
+    for (let i = 0; i < n; i++) {
+      const q = weld.g[i] * 3;
+      sum[q] += acc[i * 3];
+      sum[q + 1] += acc[i * 3 + 1];
+      sum[q + 2] += acc[i * 3 + 2];
+    }
+    at = i => weld.g[i] * 3;
   }
-  return nrm;
+  const out = new Float32Array(pos.length);
+  for (let i = 0; i < n; i++) {
+    const q = at(i),
+      l = Math.hypot(sum[q], sum[q + 1], sum[q + 2]) || 1;
+    out[i * 3] = sum[q] / l;
+    out[i * 3 + 1] = sum[q + 1] / l;
+    out[i * 3 + 2] = sum[q + 2] / l;
+  }
+  return out;
 }
 // The same triangles with new point positions (and fresh normals), keeping UVs and the wireframe's edge mask.
-export function reshape(mesh, pos) {
-  return { ...mesh, pos, nrm: computeNormals(pos, mesh.idx), id: newId(), bounds: boundsOf(pos) };
+export function reshape(mesh, pos, slot) {
+  const weld = weldOf(mesh);
+  return { ...mesh, pos, nrm: computeNormals(pos, mesh.idx, weld), weld, id: newId(), bounds: boundsOf(pos), slot };
 }
 // Bake an item's placement into its points, so a tool that bends or twists works in the scene's own space.
 export function baked(item) {

@@ -34,8 +34,10 @@ function attr(gl, loc, b, size) {
   gl.enableVertexAttribArray(loc);
   gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0);
 }
+// A mesh a tool remakes every frame (a twist that keeps winding, noise that moves) carries a `slot`: the
+// same GPU buffers are then refilled in place, instead of a new set made each frame and kept for seconds.
 function meshGPU(gl, m) {
-  return gpu(m, () => {
+  const g = gpu(m.slot || m, () => {
     const vao = gl.createVertexArray();
     gl.bindVertexArray(vao);
     const b = [buf(gl, m.pos), buf(gl, m.nrm), buf(gl, m.uv)];
@@ -44,13 +46,36 @@ function meshGPU(gl, m) {
     attr(gl, 2, b[2], 2);
     const ib = buf(gl, m.idx, gl.ELEMENT_ARRAY_BUFFER);
     gl.bindVertexArray(null);
-    return { vao, count: m.idx.length, n: m.n, free: gl => (gl.deleteVertexArray(vao), [...b, ib].forEach(x => gl.deleteBuffer(x))) };
+    return {
+      vao,
+      b,
+      ib,
+      src: m,
+      count: m.idx.length,
+      n: m.n,
+      free: gl => (gl.deleteVertexArray(vao), [...b, ib].forEach(x => gl.deleteBuffer(x))),
+    };
   });
+  if (g.src !== m) {
+    const fill = (target, b, data) => (gl.bindBuffer(target, b), gl.bufferData(target, data, gl.DYNAMIC_DRAW));
+    gl.bindVertexArray(null);
+    fill(gl.ARRAY_BUFFER, g.b[0], m.pos);
+    fill(gl.ARRAY_BUFFER, g.b[1], m.nrm);
+    fill(gl.ARRAY_BUFFER, g.b[2], m.uv);
+    if (g.src.idx !== m.idx) (gl.bindVertexArray(g.vao), fill(gl.ELEMENT_ARRAY_BUFFER, g.ib, m.idx), gl.bindVertexArray(null));
+    g.src = m;
+    g.count = m.idx.length;
+    g.n = m.n;
+  }
+  return g;
 }
 // The wireframe needs each triangle's own three corners (so each can carry "which corner am I"), so it gets an
 // unshared copy of the mesh with that and the triangle's edge mask attached.
 function wireGPU(gl, m) {
-  return gpu('w' + m.id, () => {
+  const key = 'w' + (m.slot || m.id),
+    old = CACHE.get(key);
+  if (old && old.src !== m) (old.free(gl), CACHE.delete(key));
+  return gpu(key, () => {
     const T = m.t,
       P = new Float32Array(T * 9),
       N = new Float32Array(T * 9),
@@ -76,14 +101,21 @@ function wireGPU(gl, m) {
     attr(gl, 3, b[3], 3);
     attr(gl, 4, b[4], 1);
     gl.bindVertexArray(null);
-    return { vao, count: T * 3, free: gl => (gl.deleteVertexArray(vao), b.forEach(x => gl.deleteBuffer(x))) };
+    return { vao, src: m, count: T * 3, free: gl => (gl.deleteVertexArray(vao), b.forEach(x => gl.deleteBuffer(x))) };
   });
 }
-function instGPU(gl, arr) {
-  return gpu(arr, () => {
+// per-copy placements and colours: refilled in place when the node that makes them says which slot they are
+function instGPU(gl, arr, slot) {
+  const g = gpu(slot || arr, () => {
     const b = buf(gl, arr);
-    return { b, free: gl => gl.deleteBuffer(b) };
+    return { b, src: arr, free: gl => gl.deleteBuffer(b) };
   });
+  if (g.src !== arr) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, g.b);
+    gl.bufferData(gl.ARRAY_BUFFER, arr, gl.DYNAMIC_DRAW);
+    g.src = arr;
+  }
+  return g;
 }
 // tubes for curves, made once per curve and thickness
 const TUBES = new Map();
@@ -92,7 +124,9 @@ function curveMesh(curve, r) {
   let t = TUBES.get(k);
   if (!t) {
     if (TUBES.size > 200) TUBES.clear();
-    TUBES.set(k, (t = tubeAlong(curve, r, 6)));
+    t = tubeAlong(curve, r, 6);
+    if (t && curve.slot) t.slot = 't' + curve.slot;
+    TUBES.set(k, t);
   }
   return t;
 }
@@ -429,7 +463,7 @@ export function drawScene(c, scene, o) {
       let count = 0;
       if (it.inst) {
         count = it.inst.length / 16;
-        const ib = instGPU(gl, it.inst);
+        const ib = instGPU(gl, it.inst, it.slot && it.slot + ':i');
         gl.bindBuffer(gl.ARRAY_BUFFER, ib.b);
         for (let k = 0; k < 4; k++) {
           gl.enableVertexAttribArray(5 + k);
@@ -437,7 +471,7 @@ export function drawScene(c, scene, o) {
           gl.vertexAttribDivisor(5 + k, 1);
         }
         if (it.icol) {
-          const cb = instGPU(gl, it.icol);
+          const cb = instGPU(gl, it.icol, it.slot && it.slot + ':c');
           gl.bindBuffer(gl.ARRAY_BUFFER, cb.b);
           gl.enableVertexAttribArray(9);
           gl.vertexAttribPointer(9, 3, gl.FLOAT, false, 0, 0);

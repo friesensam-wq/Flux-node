@@ -152,13 +152,48 @@ async function page(b, url, opts = {}) {
           for (let i = 0; i < 4; i++) f.runner.frame(1 / 30, new Set());
           const px = f.runner.eng.readSmall(f.runner.res.get(ren.id), 9, 9, {});
           const at = (x, y) => [0, 1, 2].map(k => px[(y * 9 + x) * 4 + k]);
+          const refused = g.whyNot(pic.id, ren.id, 0),
+            picOk = !g.whyNot(pic.id, mat.id, 1);
+          // the tools: copies land on every point of a 5 x 5 grid, two subdivisions make 16 triangles of each,
+          // and pushing out a box's six faces gives each a lid and four walls
+          for (const id of [...g.nodes.keys()]) if (id !== out.id) g.remove(id);
+          const bx = g.add('g3box'),
+            gr = g.add('g3grid', { params: { nx: 4, ny: 4 } }),
+            cp = g.add('g3copy'),
+            sd = g.add('g3subdiv', { params: { levels: 2, round: false } }),
+            ex = g.add('g3extrude'),
+            tw = g.add('g3twist'),
+            sw = g.add('g3sweep'),
+            sp = g.add('g3spiral'),
+            m3 = g.add('g3merge'),
+            r3 = g.add('g3render');
+          g.connect(bx.id, cp.id, 0);
+          g.connect(gr.id, cp.id, 1);
+          g.connect(bx.id, sd.id, 0);
+          g.connect(bx.id, ex.id, 0);
+          g.connect(cp.id, tw.id, 0);
+          g.connect(sp.id, sw.id, 0);
+          [tw, sd, ex, sw].forEach((n, i) => g.connect(n.id, m3.id, i));
+          g.connect(m3.id, r3.id, 0);
+          g.connect(r3.id, out.id, 0);
+          while (gl.getError()) {}
+          for (let i = 0; i < 4; i++) f.runner.frame(1 / 30, new Set());
+          const geoOf = n => f.runner.res.get(n.id)?.geo?.items[0];
+          const tools = {
+            copies: geoOf(tw)?.inst?.length / 16,
+            subTris: geoOf(sd)?.mesh?.t,
+            extTris: geoOf(ex)?.mesh?.t,
+            swept: !!geoOf(sw)?.mesh,
+            glErr: gl.getError(),
+          };
           window.__g3 = {
+            tools,
             wired,
             glErr,
             mid: at(4, 4),
             corner: at(0, 8),
-            refused: g.whyNot(pic.id, ren.id, 0),
-            picOk: !g.whyNot(pic.id, mat.id, 1),
+            refused,
+            picOk,
           };
         }
         // signals: evaluate each one
@@ -231,6 +266,11 @@ async function page(b, url, opts = {}) {
       ok(
         g3.mid[0] > 90 && g3.mid[1] < g3.mid[0] * 0.5 && g3.corner.every(v => v < 20),
         `3D build: a red sphere renders red in the middle of a black frame (middle ${g3.mid}, corner ${g3.corner})`,
+      );
+      const tl = g3.tools;
+      ok(
+        tl.copies === 25 && tl.subTris === 192 && tl.extTris === 60 && tl.swept && tl.glErr === 0,
+        `3D tools: Copy, Subdivide, Extrude, Twist and Sweep build what they should (${JSON.stringify(tl)})`,
       );
       ok(
         /3D objects/.test(g3.refused || '') && g3.picOk,

@@ -31,6 +31,7 @@ import { MIDI_NODES } from './packs/midi-in.js';
 import { BLOCK_NODES } from './packs/blocks.js';
 import { POP_NODES } from './pops/index.js';
 import { BUILD3D_NODES } from './packs/build-3d.js';
+import { BUILD3D_TOOLS } from './packs/build-3d-tools.js';
 export { R, S, C, B, T, G, CATS, HEADER, WRAPS, paramDecls, composeFrag, BLEND_MODES };
 
 const GLSL_BLUR = hv => `
@@ -1097,6 +1098,7 @@ for (const d of MIDI_NODES) add(d);
 for (const d of BLOCK_NODES) add(d);
 for (const d of POP_NODES) add(d);
 for (const d of BUILD3D_NODES) add(d);
+for (const d of BUILD3D_TOOLS) add(d);
 
 // Every plain generator gets an optional picture port: plug footage in and the generator can blend with it, warp it or mask it.
 for (const d of defs)
