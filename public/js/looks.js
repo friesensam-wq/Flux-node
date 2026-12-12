@@ -1365,6 +1365,63 @@ const defs = [
   });
 }
 
+// Two Looks built only from the 3D build shelf, to show it working as separate pieces wired together
+defs.push(
+  {
+    name: 'Pulse sculpture',
+    note: 'Built from 3D build pieces: a sphere with every face pushed out and pulsing, a golden spiral swept round it, a sun and a circling camera, rendered with shadows, glow and depth blur. Open any piece to change it: swap the Sphere for your own 3D model, or the Material for glass.',
+    nodes: [
+      { k: 'sp', type: 'g3sphere', col: 0, row: 0, p: { r: 0.9, seg: 22 } },
+      { k: 'ex', type: 'g3extrude', col: 1, row: 0, in: ['sp'], p: { depth: 0.32, vary: 0.8, inset: 0.3, speed: 0.35 } },
+      { k: 'm1', type: 'g3mat', col: 2, row: 0, in: ['ex'], p: { kind: 0, col: '#e9ecf2', rough: 0.18, metal: 1 } },
+      { k: 'sl', type: 'g3spiral', col: 0, row: 1.2, p: { r: 1.75, turns: 3, h: 2.6, n: 300 } },
+      { k: 'sw', type: 'g3sweep', col: 1, row: 1.2, in: ['sl'], p: { width: 0.07, taper: 0.7 } },
+      { k: 'm2', type: 'g3mat', col: 2, row: 1.2, in: ['sw'], p: { kind: 0, col: '#ffcb6b', rough: 0.22, metal: 1 } },
+      { k: 'mg', type: 'g3merge', col: 3, row: 0.6, in: ['m1', 'm2'] },
+      { k: 'li', type: 'g3light', col: 4, row: 0.6, in: ['mg'], p: { kind: 0, col: '#fff1dc', power: 3, turn: -40, height: 55 } },
+      { k: 'ca', type: 'g3cam', col: 5, row: 0.6, in: ['li'], p: { move: 0, speed: 8, height: 14, dist: 6.4, lens: 38 } },
+      { k: 'rn', type: 'g3render', col: 6, row: 0.6, in: ['ca'], p: { glow: 0.6, dof: 0.25, ao: 0.9, vig: 0.35 } },
+      { k: 'out', type: 'output', col: 7, row: 0.6, in: ['rn'] },
+    ],
+  },
+  {
+    name: 'Cube field',
+    note: 'Built from 3D build pieces: a box copied onto every point of a grid, each copy a random mix of two colours, rolled by moving noise and lit by a low sun. Change the Grid for a Sphere or a Spiral to copy onto that instead.',
+    nodes: [
+      { k: 'bx', type: 'g3box', col: 0, row: 0, p: { w: 1, h: 1, d: 1 } },
+      { k: 'm1', type: 'g3mat', col: 1, row: 0, in: ['bx'], p: { kind: 0, col: '#ffffff', rough: 0.35 } },
+      { k: 'gr', type: 'g3grid', col: 1, row: 1.2, p: { w: 7, l: 7, nx: 18, ny: 18 } },
+      {
+        k: 'cp',
+        type: 'g3copy',
+        col: 2,
+        row: 0.6,
+        in: ['m1', 'gr'],
+        p: { align: 0, size: 0.3, vsize: 0.3, colour: 2, ca: '#5cf2ff', cb: '#ff4fb0' },
+      },
+      { k: 'nz', type: 'g3noise', col: 3, row: 0.6, in: ['cp'], p: { amount: 0.6, size: 1.8, speed: 0.4, mode: 1 } },
+      {
+        k: 'li',
+        type: 'g3light',
+        col: 4,
+        row: 0.6,
+        in: ['nz'],
+        p: { kind: 0, col: '#ffe2c0', power: 3.2, turn: 60, height: 28, shsoft: 0.6 },
+      },
+      {
+        k: 'ca',
+        type: 'g3cam',
+        col: 5,
+        row: 0.6,
+        in: ['li'],
+        p: { move: 1, turn: 20, swing: 50, speed: 8, height: 32, dist: 8.5, lens: 40 },
+      },
+      { k: 'rn', type: 'g3render', col: 6, row: 0.6, in: ['ca'], p: { floor: false, glow: 0.35, ao: 1, fog: 0.15 } },
+      { k: 'out', type: 'output', col: 7, row: 0.6, in: ['rn'] },
+    ],
+  },
+);
+
 export const LOOKS = defs.map(d => ({
   name: d.name,
   note: d.note,

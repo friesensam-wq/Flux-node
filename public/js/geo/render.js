@@ -381,8 +381,11 @@ export function drawScene(c, scene, o) {
     eye = [tgt[0] + Math.sin(yaw) * Math.cos(pit) * r, tgt[1] + Math.sin(pit) * r, tgt[2] + Math.cos(yaw) * Math.cos(pit) * r];
   }
   const dist = Math.hypot(eye[0] - tgt[0], eye[1] - tgt[1], eye[2] - tgt[2]);
-  const fov = ((cam.fov || 40) * Math.PI) / 180,
-    a = out.w / out.h;
+  const a = out.w / out.h;
+  // A Camera node's lens is how much it takes in across the narrow side of the screen, so a project framed on
+  // a wide screen keeps its framing on a tall phone instead of cutting off the sides.
+  let fov = ((cam.fov || 40) * Math.PI) / 180;
+  if (scene.cam && a < 1) fov = Math.min(2.8, 2 * Math.atan(Math.tan(fov / 2) / a));
   const near = Math.max(0.01, (dist - b.r * 2) * 0.3, dist * 0.01),
     far = dist + b.r * 6 + 30;
   const view = lookAt(eye, tgt, cam.up || [0, 1, 0]),
