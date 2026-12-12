@@ -152,6 +152,17 @@ async function page(b, url, opts = {}) {
           for (let i = 0; i < 4; i++) f.runner.frame(1 / 30, new Set());
           const px = f.runner.eng.readSmall(f.runner.res.get(ren.id), 9, 9, {});
           const at = (x, y) => [0, 1, 2].map(k => px[(y * 9 + x) * 4 + k]);
+          // models: an OBJ with a square base and four sides reads as six triangles, sized to fit; an FBX says what to do
+          const { parseModel } = await import('./js/geo/models.js');
+          const obj = await parseModel(
+            new File(['v -1 0 -1\nv 1 0 -1\nv 1 0 1\nv -1 0 1\nv 0 3 0\nf 1 2 3 4\nf 1 5 2\nf 2 5 3\nf 3 5 4\nf 4 5 1\n'], 'p.obj'),
+          );
+          const fbx = await parseModel(new File(['x'], 'm.fbx')).then(
+            () => '',
+            e => e.message,
+          );
+          const ob = obj.parts[0].mesh.bounds;
+          const model = { tris: obj.parts[0].mesh.t, tall: +(ob.hi[1] - ob.lo[1]).toFixed(3), fbx };
           const refused = g.whyNot(pic.id, ren.id, 0),
             picOk = !g.whyNot(pic.id, mat.id, 1);
           // the tools: copies land on every point of a 5 x 5 grid, two subdivisions make 16 triangles of each,
@@ -187,6 +198,7 @@ async function page(b, url, opts = {}) {
             glErr: gl.getError(),
           };
           window.__g3 = {
+            model,
             tools,
             wired,
             glErr,
@@ -271,6 +283,10 @@ async function page(b, url, opts = {}) {
       ok(
         tl.copies === 25 && tl.subTris === 192 && tl.extTris === 60 && tl.swept && tl.glErr === 0,
         `3D tools: Copy, Subdivide, Extrude, Twist and Sweep build what they should (${JSON.stringify(tl)})`,
+      );
+      ok(
+        g3.model.tris === 6 && g3.model.tall === 2 && /GLB/.test(g3.model.fbx),
+        `3D model: an OBJ is read and sized to fit, and an FBX explains how to export a GLB (${JSON.stringify(g3.model).slice(0, 80)})`,
       );
       ok(
         /3D objects/.test(g3.refused || '') && g3.picOk,

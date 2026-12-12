@@ -809,7 +809,7 @@ export class Editor {
       d.type !== 'output' &&
       (!d.inBlock || (this.blockHost && !opts.pick)) &&
       // footage and scans are kept per project, so they stay on the main graph
-      !(this.blockHost && d.actions?.some(a => a.id === 'load' || a.id === 'loadscan')) &&
+      !(this.blockHost && d.actions?.some(a => a.id === 'load' || a.id === 'loadscan' || a.id === 'loadmodel')) &&
       (opts.pick
         ? !isSigDef(d) && d.inputs > 0 && !d.noAddon
         : !from || (isMod(from) ? isSigDef(d) && d.inputs > 0 : !isSigDef(d) && d.inputs > 0));

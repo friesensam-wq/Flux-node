@@ -19,11 +19,14 @@ import {
   circleCurve,
   lineCurve,
   spiralCurve,
+  makeCurve,
+  tubeAlong,
   emptyScene,
   mergeScenes,
   sceneOf,
 } from '../geo/core.js';
 import { drawScene, GPASS } from '../geo/render.js';
+import { MODELS } from '../geo/models.js';
 
 export const BUILD3D_NODES = [];
 // every one of these keeps a shadow map, and Render 3D its scene targets too: hand them all back when the node goes
@@ -156,6 +159,80 @@ shape(
   P => spiralCurve(P.r, P.turns, P.h, Math.round(P.n), P.shrink),
   true,
 );
+
+// ---------------------------------------------------------------- your own model
+// a torus knot stands in until a model is loaded
+let KNOT = null;
+function knot() {
+  if (KNOT) return KNOT;
+  const p = [];
+  for (let i = 0; i < 400; i++) {
+    const a = (i / 400) * Math.PI * 2,
+      r = 0.62 + 0.28 * Math.cos(3 * a);
+    p.push(r * Math.cos(2 * a), 0.28 * Math.sin(3 * a), r * Math.sin(2 * a));
+  }
+  return (KNOT = tubeAlong(makeCurve(p, true), 0.17, 18));
+}
+// the model's own pictures, made into GL textures once per loaded model
+function modelTextures(c, model) {
+  const s = c.state,
+    gl = c.eng.gl;
+  if (s.texVer === model.ver) return s.tex;
+  for (const t of s.tex || []) if (t) gl.deleteTexture(t);
+  s.texVer = model.ver;
+  s.tex = model.parts.map(pt => {
+    if (!pt.img) return null;
+    const t = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, pt.img);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+    return t;
+  });
+  return s.tex;
+}
+add({
+  type: 'g3model',
+  label: '3D model',
+  desc: 'Your own 3D model: a .glb or .gltf (from Blender, Polycam, Sketchfab and most 3D apps, with its colours and pictures), an .obj or an .stl. It is centred and sized to fit, ready to light, reshape, copy or render. FBX can’t be read in a browser; export a GLB instead. Shows a knot until you load one.',
+  actions: [
+    { id: 'loadmodel', label: 'Load a 3D model (.glb, .gltf, .obj, .stl)…' },
+    { id: 'demomodel', label: 'Go back to the knot' },
+  ],
+  params: [
+    R('size', 'Size', 0.05, 6, 1),
+    B('own', 'Use its own colours and pictures', true),
+    C('col', 'Colour (when not its own)', '#c4c8d0'),
+    R('rough', 'Roughness (when not its own)', 0, 1, 0.4),
+  ],
+  render(c) {
+    const P = c.P,
+      model = MODELS.get(c.node.id),
+      xf = compose([0, 0, 0], [0, 0, 0], [P.size, P.size, P.size]);
+    let items;
+    if (!model) items = [{ mesh: knot(), xf, mat: shapeMat(P) }];
+    else {
+      const tex = modelTextures(c, model);
+      items = model.parts.map((pt, i) => ({
+        mesh: pt.mesh,
+        xf,
+        mat: P.own
+          ? { kind: 0, col: pt.col, rough: pt.rough, metal: pt.metal, emit: 0, tex: tex[i] }
+          : { kind: 0, col: hexRGB(P.col), rough: P.rough, metal: 0, emit: 0 },
+      }));
+    }
+    show(c, { ...emptyScene(), items });
+  },
+  dispose(st, e) {
+    dispose(st, e);
+    for (const t of st.tex || []) if (t) e.gl.deleteTexture(t);
+    st.tex = null;
+  },
+});
 
 // ---------------------------------------------------------------- placing and joining
 add({

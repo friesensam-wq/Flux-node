@@ -1,4 +1,5 @@
 import { SCANS, parseScan, spacingOf } from './scan.js';
+import { MODELS, parseModel } from './geo/models.js';
 import { putFile, getFile, delFile, allKeys, newKey } from './store.js';
 import { popStatusVer } from './pops/core.js';
 import { Engine } from './engine.js';
@@ -277,6 +278,9 @@ async function restoreFiles() {
       if (rec.kind === 'media') {
         await inputs.loadFile(n.id, new File([rec.blob], rec.name, { type: rec.blob.type }));
         count++;
+      } else if (rec.kind === 'model') {
+        MODELS.set(n.id, await parseModel(new File([rec.blob], rec.name)));
+        count++;
       } else if (rec.kind === 'scan') {
         const sc = { ...rec.scan, ver: Date.now() + count };
         // a scan saved on this device before point spacing was measured: measure it now, once
@@ -364,6 +368,34 @@ scanPick.addEventListener('change', async () => {
     toast(e.message || 'Could not read that file.');
   }
 });
+// 3D models for the 3D model node (3D build). The picker is made here rather than in the page, like the others
+// it is hidden, and it lets FBX be chosen so that the node can explain why it can't be read.
+const modelPick = Object.assign(document.createElement('input'), { type: 'file', accept: '.glb,.gltf,.obj,.stl,.fbx', hidden: true });
+document.body.append(modelPick);
+let modelFor = null;
+modelPick.addEventListener('change', async () => {
+  const f = modelPick.files[0];
+  modelPick.value = '';
+  if (!f || modelFor == null) return;
+  const n = graph.nodes.get(modelFor);
+  modelFor = null;
+  if (!n) return;
+  toast('Reading ' + f.name + '…');
+  try {
+    await new Promise(r => setTimeout(r, 30));
+    const m = await parseModel(f);
+    MODELS.set(n.id, m);
+    const tris = m.parts.reduce((s, p) => s + p.mesh.t, 0);
+    const kept = await keepFile(n, { kind: 'model', name: f.name, blob: f });
+    commit();
+    toast(
+      `Loaded ${m.name} (${tris >= 1000 ? Math.round(tris / 1000) + 'k' : tris} triangles). ` +
+        (kept ? 'It’s kept on this device.' : 'It was too big to keep, so load it again after a reload.'),
+    );
+  } catch (e) {
+    toast(e.message || 'Could not read that file.', 6000);
+  }
+});
 // "Upload 3D scan" buttons: reuse the scan node if there is one, otherwise add one wired to the output, then open the file picker
 function uploadScan() {
   let n = [...graph.nodes.values()].find(q => q.type === 'scan3d');
@@ -383,6 +415,14 @@ async function handleAction(n, id) {
     if (id === 'loadscan') {
       scanFor = n.id;
       scanPick.click();
+    } else if (id === 'loadmodel') {
+      modelFor = n.id;
+      modelPick.click();
+    } else if (id === 'demomodel') {
+      MODELS.delete(n.id);
+      forgetFile(n.id);
+      commit();
+      toast('Back to the knot.');
     } else if (id === 'demoscan') {
       SCANS.delete(n.id);
       forgetFile(n.id);
