@@ -370,6 +370,10 @@ body.fs .shared-bar{display:none}
     <section class="graph" id="graph" aria-label="Node graph" tabindex="0">
       <div class="world" id="world"><svg id="cables" aria-hidden="true"></svg><div id="nodes"></div></div>
       <nav class="crumbs" id="crumbs" aria-label="Where you are" hidden></nav>
+      <div class="map-status" role="group" aria-label="Node map status">
+        <div class="ms-text"><span class="ms-title">Node map</span><span class="ms-stats"><b id="ms-ops">00</b> ops · <b id="ms-fps">--</b> fps</span></div>
+        <button class="ms-play" id="ms-play" aria-pressed="false" aria-label="Pause" title="Pause or play (Space)"><svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14"/></svg><svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l13-7.5z"/></svg></button>
+      </div>
       <div class="graph-tools" role="group" aria-label="Graph view">
         <button class="icon-btn" id="zoom-out" aria-label="Zoom out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
         <button class="icon-btn" id="zoom-in" aria-label="Zoom in"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
