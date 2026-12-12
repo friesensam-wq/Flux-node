@@ -163,8 +163,9 @@ void main(){ vec3 L=texture(uL,vUv).rgb; vec3 pic=uHas.x>.5?T0(vUv)*p_pic:vec3(0
       P = c.P,
       rad = Math.PI / 180;
     const L = c.tmp('lines');
-    gl.bindFramebuffer(gl.FRAMEBUFFER, L.fbo);
-    gl.viewport(0, 0, L.w, L.h);
+    // Thousands of thin threads, each one a single sample per pixel, came out as stair-stepped wire.
+    // Draw them into four samples a pixel and fold those back in before the threads are composited.
+    e.aa(L);
     gl.disable(gl.SCISSOR_TEST);
     gl.clearColor(0, 0, 0, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
@@ -215,6 +216,7 @@ void main(){ vec3 L=texture(uL,vUv).rgb; vec3 pic=uHas.x>.5?T0(vUv)*p_pic:vec3(0
       }
       gl.disable(gl.BLEND);
     }
+    e.aaDone(L);
     c.run('main', c.out, {}, { uL: L.tex });
   },
 });

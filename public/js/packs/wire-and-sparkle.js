@@ -570,8 +570,13 @@ void main(){ vec3 c=texture(uA,vUv).rgb+texture(uB,vUv).rgb+glow(vUv)*p_glow; fr
     // wire edges and corner points
     const pl = e.program('wireboxes:lines', { vert: WB_LINE_VERT, frag: WB_LINE_FRAG });
     if (pl) {
-      gl.bindFramebuffer(gl.FRAMEBUFFER, lines.fbo);
-      gl.viewport(0, 0, lines.w, lines.h);
+      // The wire edges turn in 3D, so nearly every one is a shade off straight and climbed in steps at one
+      // sample a pixel. Draw them with four and fold those back in. The sample buffer keeps last frame's
+      // wires, so it is cleared here; lines itself was already cleared above for the early returns.
+      // (The pictures inside the boxes are left alone: their edges sit under these wires.)
+      e.aa(lines);
+      gl.clearColor(0, 0, 0, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT);
       gl.useProgram(pl.prog);
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.ONE, gl.ONE);
@@ -582,6 +587,7 @@ void main(){ vec3 c=texture(uA,vUv).rgb+texture(uB,vUv).rgb+glow(vUv)*p_glow; fr
         gl.drawArrays(gl.POINTS, 0, n * 8);
       }
       gl.disable(gl.BLEND);
+      e.aaDone(lines);
     }
     c.run('main', c.out, {}, { uA: scene.tex, uB: lines.tex });
   },
