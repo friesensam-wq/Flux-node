@@ -71,6 +71,7 @@ export const CATS = {
   detect: { label: 'Tracking overlays', color: '#FF7EB6' },
   sim: { label: 'Organic & fluid', color: '#A8E85A' },
   d3: { label: '3D', color: '#C4A1FF' },
+  geo: { label: '3D build', color: '#7FE3D2' },
   popsys: { label: 'Particles · System', color: '#FFAE42' },
   popemit: { label: 'Particles · Emitters', color: '#FFC15E' },
   popforce: { label: 'Particles · Forces', color: '#FF9A3C' },

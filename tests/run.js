@@ -113,6 +113,54 @@ async function page(b, url, opts = {}) {
           const at = row => [px[(row * 4 + 1) * 4], px[(row * 4 + 1) * 4 + 2]];
           window.__split = { top: at(3), bottom: at(0) };
         }
+        // 3D build: a red sphere through a Material into Render 3D comes out red in the middle and black at the
+        // corner, a whole lit scene draws without a GL error, and a picture is refused by a 3D port
+        {
+          const g = f.graph,
+            gl = f.runner.eng.gl;
+          for (const id of [...g.nodes.keys()]) g.remove(id);
+          const sph = g.add('g3sphere'),
+            mat = g.add('g3mat', { params: { col: '#ff0000', rough: 0.6 } }),
+            box = g.add('g3box'),
+            mv = g.add('g3xform', { params: { tx: 3 } }),
+            glass = g.add('g3mat', { params: { kind: 1 } }),
+            mg = g.add('g3merge'),
+            li = g.add('g3light', { params: { kind: 2 } }),
+            cam = g.add('g3cam', { params: { move: 2, turn: 0, height: 0, dist: 3, lens: 40 } }),
+            ren = g.add('g3render', { params: { bgmode: 0, bg: '#000000', floor: false, vig: 0, grain: 0, glow: 0 } }),
+            pic = g.add('constcolor'),
+            out = g.add('output');
+          g.connect(ren.id, out.id, 0);
+          const wired = [
+            g.connect(sph.id, mat.id, 0),
+            g.connect(box.id, glass.id, 0),
+            g.connect(glass.id, mv.id, 0),
+            g.connect(mat.id, mg.id, 0),
+            g.connect(mv.id, mg.id, 1),
+            g.connect(mg.id, li.id, 0),
+            g.connect(li.id, cam.id, 0),
+            g.connect(cam.id, ren.id, 0),
+          ].every(Boolean);
+          while (gl.getError()) {}
+          for (let i = 0; i < 4; i++) f.runner.frame(1 / 30, new Set());
+          const glErr = gl.getError();
+          // then the red sphere alone, lit by the studio set, seen square on
+          g.disconnect(ren.id, 0);
+          const c2 = g.add('g3cam', { params: { move: 2, turn: 0, height: 0, dist: 3, lens: 40 } });
+          g.connect(mat.id, c2.id, 0);
+          g.connect(c2.id, ren.id, 0);
+          for (let i = 0; i < 4; i++) f.runner.frame(1 / 30, new Set());
+          const px = f.runner.eng.readSmall(f.runner.res.get(ren.id), 9, 9, {});
+          const at = (x, y) => [0, 1, 2].map(k => px[(y * 9 + x) * 4 + k]);
+          window.__g3 = {
+            wired,
+            glErr,
+            mid: at(4, 4),
+            corner: at(0, 8),
+            refused: g.whyNot(pic.id, ren.id, 0),
+            picOk: !g.whyNot(pic.id, mat.id, 1),
+          };
+        }
         // signals: evaluate each one
         for (const [type, def] of Object.entries(NODE_TYPES)) {
           if (def.cat !== 'mod') continue;
@@ -155,7 +203,14 @@ async function page(b, url, opts = {}) {
           }
           if (!okAll) sigBad.push(type);
         }
-        return { n, bad, nSig: Object.values(NODE_TYPES).filter(d => d.cat === 'chop').length, sigBad, split: window.__split };
+        return {
+          n,
+          bad,
+          nSig: Object.values(NODE_TYPES).filter(d => d.cat === 'chop').length,
+          sigBad,
+          split: window.__split,
+          g3: window.__g3,
+        };
       });
       ok(res.bad.length === 0, `${res.n} node types checked` + (res.bad.length ? `, broken: ${res.bad.join(', ')}` : ''));
       ok(
@@ -167,6 +222,19 @@ async function page(b, url, opts = {}) {
       ok(
         sp.top[0] > 200 && sp.top[1] < 50 && sp.bottom[0] < 50 && sp.bottom[1] > 200,
         `Split screen puts the first picture on top and the second underneath (top ${sp.top}, bottom ${sp.bottom})`,
+      );
+      const g3 = res.g3;
+      ok(
+        g3.wired && g3.glErr === 0,
+        `3D build: shapes, material, glass, merge, light and camera wire up and render with no GL error (${g3.glErr})`,
+      );
+      ok(
+        g3.mid[0] > 90 && g3.mid[1] < g3.mid[0] * 0.5 && g3.corner.every(v => v < 20),
+        `3D build: a red sphere renders red in the middle of a black frame (middle ${g3.mid}, corner ${g3.corner})`,
+      );
+      ok(
+        /3D objects/.test(g3.refused || '') && g3.picOk,
+        '3D build: a picture is refused by a 3D port, and taken by a Material’s picture port',
       );
       ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
       await p.ctx.close();

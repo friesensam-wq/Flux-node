@@ -124,6 +124,8 @@ export const blockJSON = n => ({ exposed: (n.block?.exposed || []).map(e => ({ .
 const POP_OUT = new Set(['popsys', 'popemit', 'popforce', 'popshade', 'poprender']);
 const POP_WRAPPERS = new Set(['block', 'blockin', 'loopin', 'loopout', 'nullpic', 'cachepic']);
 const makesParticles = type => POP_OUT.has(NODE_TYPES[type]?.cat) || POP_WRAPPERS.has(type);
+// 3D build nodes hand each other a 3D scene; the wrappers pass whatever they are given straight on.
+const makesGeo = type => NODE_TYPES[type]?.cat === 'geo' || POP_WRAPPERS.has(type);
 
 export class Graph {
   constructor() {
@@ -204,6 +206,9 @@ export class Graph {
     const pin = NODE_TYPES[b.type]?.popIn;
     if (pin?.includes(slot) && !makesParticles(a.type))
       return 'That port takes particles, not a picture. To turn a picture into particles, wire it into a Picture emitter (Particles · Emitters) and the emitter into this node. Particles can feed effects, but effects can’t feed particles directly.';
+    const gin = NODE_TYPES[b.type]?.geoIn;
+    if (gin?.includes(slot) && !makesGeo(a.type))
+      return 'That port takes 3D objects, not a picture. Start from a 3D shape such as Sphere or Box (3D build). To show a picture on a 3D object, plug it into the second port of a Material node.';
     return null;
   }
   connect(src, dst, slot) {
