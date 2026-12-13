@@ -139,8 +139,8 @@ const state = {
 
 const flatCanvas = $('#flat');
 const globeCanvas = $('#globe');
-const SIZES = { small: [200, 250], normal: [300, 375], big: [420, 525] };
-let flatSize = store.get('flatSize2', 'normal');
+const SIZES = { small: [300, 375], normal: [420, 525], big: [600, 750] };
+let flatSize = store.get('flatSize3', 'normal');
 const flat = new Flat(flatCanvas, ...SIZES[flatSize]);
 let globe = null;
 let globeLoading = null;
@@ -309,11 +309,11 @@ const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 $('#save').onclick = () => {
   const w = world();
   if (!w) return;
-  const ok = store.set('save2.' + state.mode, { n: w.n, size: state.mode === 'flat' ? flatSize : globeSize, t: b64(w.t), m: b64(w.m), civ: { xp: w.civ.xp, era: w.civ.era } });
+  const ok = store.set('save3.' + state.mode, { n: w.n, size: state.mode === 'flat' ? flatSize : globeSize, t: b64(w.t), m: b64(w.m), civ: { xp: w.civ.xp, era: w.civ.era } });
   toast(ok ? 'World saved on this device' : 'Could not save here (storage is full or blocked)');
 };
 $('#load').onclick = () => {
-  const s = store.get('save2.' + state.mode, null);
+  const s = store.get('save3.' + state.mode, null);
   const w = world();
   if (!s || !w) return toast('Nothing saved yet');
   if (state.mode === 'flat' && s.size !== flatSize) setFlatSize(s.size, false);
@@ -351,17 +351,17 @@ function newPlanet(kind) {
 
 function setFlatSize(k, fresh = true) {
   flatSize = k;
-  store.set('flatSize2', k);
+  store.set('flatSize3', k);
   flat.resize(...SIZES[k]);
   fitFlat();
   undo.flat = [];
   if (fresh) flat.scene('garden');
 }
-const GLOBE_SIZES = { small: 48, normal: 96, big: 128 };
-let globeSize = store.get('globeSize2', 'normal');
+const GLOBE_SIZES = { small: 96, normal: 160, big: 224 };
+let globeSize = store.get('globeSize3', 'normal');
 function setGlobeSize(k, fresh = true) {
   globeSize = k;
-  store.set('globeSize2', k);
+  store.set('globeSize3', k);
   globe.build(GLOBE_SIZES[k]);
   undo.globe = [];
   if (fresh) newPlanet('people');

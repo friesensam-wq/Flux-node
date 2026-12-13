@@ -121,6 +121,11 @@ export const BUILT = tab(['CAMPFIRE', 'LOGWALL', 'THATCH', 'ADOBE', 'SNOWBLOCK',
 const WALL = tab(['LOGWALL', 'ADOBE', 'SNOWBLOCK', 'STONEWALL', 'BRICK', 'GLASS', 'METAL', 'FACTORY']);
 const FIRELIKE = tab(['FIRE', 'EMBER', 'LAVA', 'CAMPFIRE', 'FURNACE']);
 const FOODISH = tab(['BUSH', 'CROP', 'RABBIT', 'DEER', 'FISH', 'MUSHROOM']);
+// solids with no rule of their own (stone, ore, walls...): the step loops skip them
+const ACTIVE_SOLID = ['EMBER', 'CAMPFIRE', 'FURNACE', 'FACTORY', 'LAMP', 'ICE', 'METAL', 'CLONE', 'VOID', 'VIRUS', 'SNOWBLOCK'];
+export const INERT = new Uint8Array(EL.length);
+EL.forEach((e) => { if (e.kind === 'solid' && !ACTIVE_SOLID.includes(e.key)) INERT[e.id] = 1; });
+INERT[0] = 1;
 export const KINDS = { FLUID, LIQ, GASK, CRITTER, PLANT, BUILT };
 
 const {
@@ -489,7 +494,7 @@ export class World {
       if (a === EMPTY) continue;
       counts[a]++;
       if (a === FLOWER && this.nFlowers < 4096) this.flowers[this.nFlowers++] = i;
-      if (c[i] === tb) continue;
+      if (INERT[a] || c[i] === tb) continue;
       this.update(i, a);
     }
     this.endTick();
@@ -611,6 +616,11 @@ export class World {
 
   liquid(i, a) {
     const { t } = this;
+    if (this.m[i] >= 10 && a !== LAVA && a !== ACID) {
+      // settled: stay put unless the ground below has opened up
+      const d = this.dn(i);
+      if (d >= 0 && !this.sinks(a, t[d]) && rnd() < 0.94) return;
+    }
     const j = this.nb(i);
     if (j >= 0) {
       const tj = t[j];
@@ -661,10 +671,18 @@ export class World {
       }
     }
     const def = EL[a];
-    if (this.fall(i, a) >= 0) return;
-    if (this.slide(i, a) >= 0) return;
+    const m = this.m;
+    let p = this.fall(i, a);
+    if (p < 0) p = this.slide(i, a);
+    if (p >= 0) {
+      m[p] = 0; // it found somewhere lower to go
+      return;
+    }
+    // liquid that has only shuffled sideways for a while settles, so still pools and seas cost nothing
+    if (m[i] >= 10 && rnd() < 0.94) return;
     if (def.visc && rnd() < def.visc) return;
-    this.flow(i, a, def.flow);
+    const q = this.flow(i, a, def.flow);
+    if (q !== i && m[q] < 250) m[q]++;
   }
 
   gas(i, a) {

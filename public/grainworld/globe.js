@@ -5,7 +5,7 @@
 // simulates columns where something changed recently (quiet columns get a look one tick in eight), and draws the
 // planet in chunks, redrawing only chunks whose cells changed.
 import * as THREE from './three.module.min.js';
-import { World, EL, T, NT, KINDS, ERAS } from './engine.js';
+import { World, EL, T, NT, KINDS, ERAS, INERT } from './engine.js';
 
 const { LIQ, GASK, CRITTER } = KINDS;
 const ri = (n) => (Math.random() * n) | 0;
@@ -140,10 +140,10 @@ export class GlobeWorld extends World {
     chg.fill(0);
     const tb = this.tb;
     const fwd = this.tick & 1;
-    const lazy = this.tick & 7;
+    const lazy = this.tick & 15;
     for (let p = 0; p < C; p++) {
       const c = perm[fwd ? p : C - 1 - p];
-      if (!awake[c] && ((c + lazy) & 7) !== 0) continue;
+      if (!awake[c] && ((c + lazy) & 15) !== 0) continue;
       const base = c << SH;
       const hi = Math.min(LM, top[c] + 1);
       let nt = 0;
@@ -152,7 +152,7 @@ export class GlobeWorld extends World {
         const a = t[i];
         if (a === 0) continue;
         nt = k;
-        if (cc[i] === tb) continue;
+        if (INERT[a] || cc[i] === tb) continue;
         this.update(i, a);
       }
       if (top[c] > nt + 1) top[c] = nt + 1;
@@ -416,7 +416,7 @@ export class Globe {
     this.world = new GlobeWorld(N, 32, R);
     const w = this.world;
     // chunks: each face split into 4 x 4
-    const CD = 4, CS = Math.ceil(N / CD);
+    const CD = Math.max(4, Math.ceil(N / 24)), CS = Math.ceil(N / CD);
     this.chunkOf = new Uint16Array(w.C);
     this.chunks = Array.from({ length: 6 * CD * CD }, () => ({ cols: [], meshes: [null, null, null, null], dirty: true }));
     for (let f = 0; f < 6; f++)
@@ -427,6 +427,13 @@ export class Globe {
           this.chunkOf[c] = k;
           this.chunks[k].cols.push(c);
         }
+    for (const ch of this.chunks) {
+      let x = 0, y = 0, z = 0;
+      for (const c of ch.cols) x += w.dir[c * 3], y += w.dir[c * 3 + 1], z += w.dir[c * 3 + 2];
+      const l = Math.hypot(x, y, z) || 1;
+      ch.cx = x / l, ch.cy = y / l, ch.cz = z / l;
+    }
+    this.cursor = 0;
     const maxCells = CS * CS * w.L;
     this.scratchM = this.mats.map(() => new Float32Array(Math.min(maxCells, 200000) * 16));
     this.scratchC = this.mats.map(() => new Float32Array(Math.min(maxCells, 200000) * 3));
@@ -631,12 +638,28 @@ export class Globe {
     const near = 1 - Math.min(1, this.alt / (this.topR * 0.35));
     if (near > 0) this.camera.rotateX(near * 1.05);
     this.collectDirty();
-    // rebuild a limited number of chunks per frame, nearest the camera first
-    let budget = 24;
-    for (const ch of this.chunks) {
-      if (!ch.dirty) continue;
-      this.rebuildChunk(ch);
-      if (--budget <= 0) break;
+    // rebuild dirty chunks for a few ms a frame: the ones facing the camera first, taking turns so none starve
+    const cam = this.camera.position;
+    const cl = cam.length();
+    const cx = cam.x / cl, cy = cam.y / cl, cz = cam.z / cl;
+    const chunks = this.chunks, nc = chunks.length;
+    const t0 = performance.now();
+    let done = 0;
+    for (let pass = 0; pass < 2; pass++) {
+      for (let k = 0; k < nc; k++) {
+        const idx = (this.cursor + k) % nc;
+        const ch = chunks[idx];
+        if (!ch.dirty) continue;
+        const facing = ch.cx * cx + ch.cy * cy + ch.cz * cz > -0.1;
+        if (facing !== (pass === 0)) continue;
+        this.rebuildChunk(ch);
+        done++;
+        if (done >= 4 && performance.now() - t0 > 7) {
+          this.cursor = (idx + 1) % nc;
+          pass = 2;
+          break;
+        }
+      }
     }
     this.renderer.render(this.scene, this.camera);
   }
