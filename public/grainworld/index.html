@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Grainworld</title>
+<meta name="claude:search" content="Grainworld is a falling-sand sandbox game: pour sand, water, lava, seeds, ants, bees, fish and about forty other elements and watch them react, burn, freeze and grow. A Planet mode runs the same simulation on a small 3D globe you can spin, paint and terraform, with clouds, rain and a sun that brings day and night. Pixel art in a dark night-sky housing, in the spirit of classic powder and sand toys.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#12102a;--panel:#1c1940;--line:#2f2b5e;--ink:#f3eeff;--mute:#aaa4d8;--acc:#ffd23f;--leaf:#5cc84a;--sky:#4a9fea}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 "Pixelify Sans",ui-monospace,monospace;overflow-x:clip;-webkit-tap-highlight-color:transparent;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+button,select,input{font:inherit;color:inherit}
+header{display:flex;align-items:center;gap:12px;padding:10px 16px;flex-wrap:wrap}
+h1{font-size:34px;line-height:1.05;margin:0;font-weight:700;letter-spacing:.5px;display:flex;align-items:center;gap:10px}
+h1 i{display:inline-block;width:30px;height:30px;background:linear-gradient(#ffd23f 0 0) 6px 18px/18px 6px no-repeat,linear-gradient(#5cc84a 0 0) 12px 6px/6px 12px no-repeat,linear-gradient(#ff6fa8 0 0) 9px 0/12px 6px no-repeat,linear-gradient(#2d8fe0 0 0) 0 24px/30px 6px no-repeat;image-rendering:pixelated}
+.modes{display:flex;gap:4px;margin-left:auto;background:var(--panel);border:2px solid var(--line);padding:3px;border-radius:10px}
+.modes button{border:0;background:none;padding:8px 14px;min-height:40px;border-radius:7px;cursor:pointer;color:var(--mute)}
+.modes button[aria-selected=true]{background:var(--acc);color:#1a1530;font-weight:700}
+main{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;padding:0 16px 16px;max-width:1400px;margin:0 auto}
+#stage{position:relative;height:min(54vh,640px);min-height:300px;display:grid;place-items:center;background:#070818;border:2px solid var(--line);border-radius:12px;overflow:hidden}
+#flat{image-rendering:pixelated;touch-action:none;display:block;cursor:crosshair}
+#globe{position:absolute;inset:0;width:100%;height:100%;touch-action:none;display:none;cursor:crosshair}
+body[data-mode=globe] #globe{display:block}
+body[data-mode=globe] #flat{display:none}
+#loading,#toast{position:absolute;left:50%;transform:translateX(-50%);background:rgba(18,16,42,.92);border:2px solid var(--line);padding:8px 14px;border-radius:8px}
+#loading{top:45%}
+#toast{bottom:12px}
+.bar{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;font-size:14px;color:var(--mute);padding:6px 2px 0}
+.bar b{color:var(--ink);font-weight:600}
+#clock{margin-left:auto;color:var(--acc)}
+.side{display:flex;flex-direction:column;gap:12px}
+.tools{display:flex;flex-wrap:wrap;gap:6px}
+.btn,select{background:var(--panel);border:2px solid var(--line);border-radius:8px;min-height:44px;padding:6px 12px;cursor:pointer}
+select{padding-right:8px;font-size:16px}
+.btn[aria-pressed=true]{border-color:var(--acc);color:var(--acc)}
+.btn:hover,select:hover{border-color:#4a4590}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.tabs{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none}
+.tabs button{flex:none;border:0;border-bottom:3px solid transparent;background:none;padding:8px 10px;min-height:44px;cursor:pointer;color:var(--mute)}
+.tabs button[aria-selected=true]{color:var(--ink);border-color:var(--acc)}
+#palette{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:6px}
+.el{display:flex;flex-direction:column;align-items:center;gap:4px;padding:8px 4px 6px;background:var(--panel);border:2px solid var(--line);border-radius:8px;cursor:pointer;min-height:64px}
+.el canvas{width:28px;height:28px;image-rendering:pixelated}
+.el span{font-size:13px;line-height:1.1;text-align:center}
+.el[aria-pressed=true]{border-color:var(--acc);background:#2a2550;box-shadow:inset 0 0 0 2px rgba(255,210,63,.25)}
+.brush{display:flex;align-items:center;gap:10px}
+.brush input{flex:1;accent-color:var(--acc);height:32px}
+.info{background:var(--panel);border:2px solid var(--line);border-radius:8px;padding:10px 12px;font-size:15px}
+.info b{color:var(--acc);font-weight:600}
+.info p{margin:2px 0 0;color:var(--mute)}
+.help{font-size:13px;color:var(--mute);margin:0}
+label.sel{display:flex;flex-direction:column;font-size:13px;color:var(--mute);gap:2px}
+[hidden]{display:none!important}
+@media(min-width:960px){
+  main{grid-template-columns:minmax(0,1fr) 400px;align-items:start}
+  #stage{height:calc(100vh - 120px);max-height:none}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body data-mode="flat">
+<header>
+  <h1><i aria-hidden="true"></i>Grainworld</h1>
+  <div class="modes" role="tablist" aria-label="World type">
+    <button id="tabFlat" role="tab" aria-selected="true">Flat world</button>
+    <button id="tabGlobe" role="tab" aria-selected="false">Planet</button>
+  </div>
+</header>
+<main>
+  <section>
+    <div id="stage">
+      <canvas id="flat" aria-label="Flat world: touch and drag to place the chosen element"></canvas>
+      <canvas id="globe" aria-label="Planet: touch to place, two fingers to spin and zoom"></canvas>
+      <div id="loading" hidden>Building your planet…</div>
+      <div id="toast" hidden role="status"></div>
+    </div>
+    <div class="bar"><span id="stats"></span><span id="clock"></span></div>
+  </section>
+  <section class="side">
+    <div class="tabs" id="cats" role="tablist" aria-label="Element groups"></div>
+    <div id="palette"></div>
+    <div class="brush"><span>Brush</span><input id="size" type="range" min="0" max="12" step="1" aria-label="Brush size"><b id="sizeVal"></b></div>
+    <div class="info"><b id="chosen"></b><p id="desc"></p></div>
+    <div class="tools">
+      <button class="btn" id="pause" aria-pressed="false">Pause</button>
+      <button class="btn" id="undo">Undo</button>
+      <button class="btn" id="clear">Clear</button>
+      <select id="scene" aria-label="Start a new world"></select>
+      <select id="weather" aria-label="Weather">
+        <option value="clear">Clear skies</option>
+        <option value="rain">Rain</option>
+        <option value="snow">Snow</option>
+        <option value="storm">Thunderstorm</option>
+      </select>
+      <select id="speed" aria-label="Speed">
+        <option value="0.5">Slow</option>
+        <option value="1" selected>Normal speed</option>
+        <option value="2">Fast</option>
+        <option value="4">Very fast</option>
+      </select>
+      <button class="btn" id="daynight" aria-pressed="true">Day and night</button>
+      <select id="res" aria-label="World size">
+        <option value="small">Small world</option>
+        <option value="normal">Medium world</option>
+        <option value="big">Large world</option>
+      </select>
+      <button class="btn" id="save">Save</button>
+      <button class="btn" id="load">Load</button>
+      <span id="spinWrap" class="tools" hidden>
+        <button class="btn" id="spin" aria-pressed="false">Finger paints</button>
+        <button class="btn" id="autospin" aria-pressed="true">Slow spin</button>
+      </span>
+    </div>
+    <p class="help">Drag to pour. Hold still to keep pouring. Planet: two fingers (or right-drag) spin and zoom; switch to “Finger spins” to turn it with one finger. Seeds need soil and nearby water; bees spread flowers; ants dig; steam rises into clouds that rain back down.</p>
+  </section>
+</main>
+<script type="module" src="./app.js"></script>
+</body>
+</html>

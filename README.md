@@ -56,6 +56,20 @@ link that opens live for anyone. Everything runs on the device with WebGL 2; not
   frame from where the end of its chain left its particles. Looks: Particle fountain, Liquid in a tank, Gather into
   shapes, Picture to dust, Strange attractor, Particle nebula, Constellation web.
 
+## Grainworld (falling-sand game)
+
+`public/grainworld/` is a separate game that ships alongside Spectra (served at `/grainworld/`). It is a falling-sand
+sandbox with about forty elements (powders, liquids, fire and weather, plants, ants, worms, bees, fish, fireflies, cloners,
+viruses, explosives) and a **Planet** mode that runs the same rules on a small 3D globe made of stacked columns.
+
+| File | What it is |
+| :- | :- |
+| `engine.js` | The elements and every rule. Cells only know the cell above, below and beside them, so one rule set runs both worlds |
+| `flat.js` | The flat world: pixel renderer, sky with day and night, brush, ready-made scenes |
+| `globe.js` | The planet: cube-sphere columns, terrain generator, instanced 3D blocks, touch spin, zoom and painting |
+| `app.js`, `index.html` | Palette, toolbar, save and load, undo |
+| `three.module.min.js` | three.js r170 (MIT), loaded only when Planet is opened |
+
 ## Run it
 
 It's a static site with no build step. The website is the `public/` folder: serve it with any static server and open `index.html`:
