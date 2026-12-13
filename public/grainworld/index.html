@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Grainworld</title>
-<meta name="claude:search" content="Grainworld is a falling-sand sandbox game: pour sand, water, lava, seeds, ants, bees, fish and about forty other elements and watch them react, burn, freeze and grow. A Planet mode runs the same simulation on a small 3D globe you can spin, paint and terraform, with clouds, rain and a sun that brings day and night. Pixel art in a dark night-sky housing, in the spirit of classic powder and sand toys.">
+<meta name="claude:search" content="Grainworld is a falling-sand sandbox game: pour sand, water, lava, seeds, animals and about seventy other elements and watch them react, burn, freeze and grow. A Planet mode runs the same simulation on a finely detailed 3D globe you can spin, zoom and paint, where a tribe of people grows from the Stone Age to the Industrial Revolution, building with the materials around them. Pixel art in a dark night-sky housing, in the spirit of classic powder and sand toys.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
@@ -54,6 +54,13 @@ select{padding-right:8px;font-size:16px}
 .help{font-size:13px;color:var(--mute);margin:0}
 label.sel{display:flex;flex-direction:column;font-size:13px;color:var(--mute);gap:2px}
 [hidden]{display:none!important}
+.civ{margin-top:8px;background:var(--panel);border:2px solid var(--line);border-radius:10px;padding:10px 12px}
+.civtop{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;justify-content:space-between}
+.civtop b{color:var(--acc);font-size:20px;font-weight:700}
+.civtop span{font-size:13px;color:var(--mute)}
+.track{height:10px;background:#0c0b20;border-radius:5px;margin:8px 0 6px;overflow:hidden}
+.track i{display:block;height:100%;width:0;background:linear-gradient(90deg,#ffd23f,#ff8a3a);border-radius:5px}
+.civ p{margin:0;font-size:14px;color:var(--ink)}
 @media(min-width:960px){
   main{grid-template-columns:minmax(0,1fr) 400px;align-items:start}
   #stage{height:calc(100vh - 120px);max-height:none}
@@ -78,6 +85,11 @@ label.sel{display:flex;flex-direction:column;font-size:13px;color:var(--mute);ga
       <div id="toast" hidden role="status"></div>
     </div>
     <div class="bar"><span id="stats"></span><span id="clock"></span></div>
+    <div id="civ" class="civ" hidden>
+      <div class="civtop"><b id="era"></b><span id="eraNext"></span></div>
+      <div class="track"><i id="eraBar"></i></div>
+      <p id="eraText"></p>
+    </div>
   </section>
   <section class="side">
     <div class="tabs" id="cats" role="tablist" aria-label="Element groups"></div>
@@ -110,11 +122,13 @@ label.sel{display:flex;flex-direction:column;font-size:13px;color:var(--mute);ga
       <button class="btn" id="save">Save</button>
       <button class="btn" id="load">Load</button>
       <span id="spinWrap" class="tools" hidden>
+        <button class="btn" id="zoomIn" aria-label="Zoom in">Zoom in</button>
+        <button class="btn" id="zoomOut" aria-label="Zoom out">Zoom out</button>
         <button class="btn" id="spin" aria-pressed="false">Finger paints</button>
         <button class="btn" id="autospin" aria-pressed="true">Slow spin</button>
       </span>
     </div>
-    <p class="help">Drag to pour. Hold still to keep pouring. Planet: two fingers (or right-drag) spin and zoom; switch to “Finger spins” to turn it with one finger. Seeds need soil and nearby water; bees spread flowers; ants dig; steam rises into clouds that rain back down.</p>
+    <p class="help">Drag to pour. Hold still to keep pouring. Planet: two fingers (or right-drag) spin and zoom; switch to “Finger spins” to turn it with one finger. Seeds need soil and nearby water; bees spread flowers; wolves hunt rabbits and deer. People (Planet works best) start in the Stone Age and advance as they gather, hunt, farm, mine and build: give them trees, stone, clay, ore and coal nearby and they will use it.</p>
   </section>
 </main>
 <script type="module" src="./app.js"></script>

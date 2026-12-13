@@ -1,5 +1,5 @@
 // Grainworld app: palette, toolbar, flat world and planet modes.
-import { EL, T } from './engine.js';
+import { EL, T, ERAS } from './engine.js';
 import { Flat, FLAT_SCENES } from './flat.js';
 
 const $ = (s) => document.querySelector(s);
@@ -26,7 +26,9 @@ const CATS = [
   ['earth', 'Earth'],
   ['liquid', 'Liquids'],
   ['air', 'Fire & sky'],
-  ['life', 'Life'],
+  ['plants', 'Plants'],
+  ['animals', 'Animals'],
+  ['people', 'People'],
   ['magic', 'Strange'],
   ['tools', 'Tools'],
 ];
@@ -54,6 +56,23 @@ const SPRITES = {
   CLONE: ['cccccccc', 'c......c', 'c.cc...c', 'c.cc.ccc', 'c....ccc', 'c......c', 'cccccccc', '........'],
   VIRUS: ['.p..p...', '..pp..p.', '.pppppp.', 'pppkpppp', '.pppppp.', '..pppp..', '.p..p.p.', '........'],
   CLOUD: ['........', '...ww...', '..wwww..', '.wwwwwww', 'wwwwwwww', '.wwwwww.', '..b..b..', '.b..b...'],
+  PERSON: ['...ss...', '...ss...', '..cccc..', '.c.cc.c.', '.c.cc.c.', '...cc...', '..c..c..', '..c..c..'],
+  DEER: ['.a....a.', '..a..a..', '...hh...', '...hhk..', 'bbbbbb..', 'bbbbbb..', 'b.b..b.b', 'b.b..b.b'],
+  RABBIT: ['..e.e...', '..e.e...', '..eeee..', '.eeeke..', 'eeeeee..', 'eeeeeee.', '.e...e..', '........'],
+  WOLF: ['......gg', '.....ggg', 'g...ggkg', 'gggggggg', 'gggggg..', 'gggggg..', 'g.g..g.g', 'g.g..g.g'],
+  BIRD: ['........', '..bb....', '.bbbk.oo', 'bbbbbbo.', '.wbbbb..', '..wwb...', '...o.o..', '........'],
+  FROG: ['........', '.k....k.', 'ggg..ggg', 'gggggggg', '.gyyyyg.', 'gg....gg', 'g......g', '........'],
+  BUSH: ['..llll..', '.lrllrl.', 'llllllll', 'lrllllrl', 'llllrlll', '.llllll.', '...tt...', '...tt...'],
+  CACTUS: ['...gg...', '...gg..g', 'g..gg..g', 'g..gggggg', 'gggggg..', '...gg...', '...gg...', 'ssssssss'],
+  MUSHROOM: ['..rrrr..', '.rrwrrr.', 'rrrrrwrr', 'rwrrrrrr', '...ww...', '...ww...', '...ww...', '..wwww..'],
+  CORAL: ['.p...p..', '.p.p.p.p', '..pp.pp.', 'p.p..p..', '.pp.pp..', '..ppp...', '...p....', 'ssssssss'],
+  CROP: ['.y..y..y', '.yy.yy.y', '.g..g..g', '.g..g..g', 'gg.gg.gg', '.g..g..g', '.g..g..g', 'dddddddd'],
+  CAMPFIRE: ['...y....', '..yo.y..', '..oyo...', '.oyroo..', '.orrro..', 'tt.tt.tt', '.tttttt.', '........'],
+  LAMP: ['..yyy...', '.yyyyy..', '..yyy...', '...k....', '...k....', '...k....', '...k....', '..kkk...'],
+  ROOF: ['...rr...', '..rrrr..', '.rrrrrr.', 'rrrrrrrr', '.wwwwww.', '.wkwwkw.', '.wwwwww.', '.www.ww.'],
+  THATCH: ['...yy...', '..yyyy..', '.yyyyyy.', 'yyyyyyyy', '.tttttt.', '.tkttkt.', '.tttttt.', '.ttt.tt.'],
+  FACTORY: ['......kk', '..k...kk', '..kk..kk', 'rrrrrrrr', 'rwrwrwrr', 'rrrrrrrr', 'rwrwrwrr', 'rrrrrrrr'],
+  FURNACE: ['..kkkk..', '.kkkkkk.', 'kk....kk', 'kkoyyokk', 'kkooookk', 'kkkkkkkk', 'kkkkkkkk', '........'],
   erase: ['........', '....pp..', '...pppp.', '..ppppp.', '.wwppp..', 'wwwwp...', '.www....', '........'],
   heat: ['...o....', '..oo..o.', '.oyo.oo.', '.oyyooo.', 'oyyyyyo.', 'oyywyyo.', '.oyyyo..', '..ooo...'],
   cool: ['...b....', '.b.b.b..', '..bbb...', 'bbbwbbb.', '..bbb...', '.b.b.b..', '...b....', '........'],
@@ -62,7 +81,7 @@ const SPRITE_COLS = {
   k: '#2a1a14', w: '#dff3ff', y: '#ffd23f', o: '#ff8a3a', p: '#ef8fa0', g: '#f6ff7a', s: '#b98a3c', S: '#e0b860',
   l: '#4fb048', t: '#7a4e24', d: '#6b4528', v: '#3c9a52', r: '#e2362f', c: '#d8b54a', b: '#7fd0ff',
 };
-const SPRITE_OVERRIDE = { VIRUS: { p: '#c23aff', k: '#2a0a3a' }, KELP: { k: '#2fa36a', s: '#e8c872' }, FIRE: { r: '#e83a14', y: '#ffe680' }, CLONE: { c: '#d8b54a' }, BEE: { k: '#2a2016' }, FISH: { k: '#1a1010' }, VINE: { l: '#5cbf4f' }, erase: { p: '#ff8fb8' }, heat: { w: '#fff' } };
+const SPRITE_OVERRIDE = { PERSON: { s: '#e8b48a', c: '#8a5a3a' }, DEER: { a: '#e8d8b0', h: '#a86a3a', b: '#946030', k: '#1a1010' }, RABBIT: { e: '#e0d4c0', k: '#1a1010' }, WOLF: { g: '#7c7c84', k: '#f0f060' }, BIRD: { b: '#3a6ad8', w: '#cfe0ff', k: '#fff', o: '#ffb03a' }, FROG: { g: '#5ab83a', y: '#d8f088', k: '#1a1010' }, BUSH: { l: '#2f7a34', r: '#e0304a' }, CACTUS: { g: '#4a9a4a', s: '#e8c872' }, MUSHROOM: { r: '#c8402e', w: '#f0e6d8' }, CORAL: { p: '#ff7a8a', s: '#e8c872' }, CROP: { y: '#e8c040', g: '#6ab83a', d: '#6b4528' }, CAMPFIRE: { r: '#e83a14', y: '#ffe680', t: '#7a4e24' }, LAMP: { y: '#fff1a8', k: '#3a3a40' }, ROOF: { r: '#9a3430', w: '#b8503a', k: '#2a1a14' }, THATCH: { y: '#d8b85a', t: '#9a6a38', k: '#2a1a14' }, FACTORY: { k: '#4a4a52', r: '#5a4844', w: '#ffd87a' }, FURNACE: { k: '#7c7f8a', o: '#ff7a2a', y: '#ffd23f' },  VIRUS: { p: '#c23aff', k: '#2a0a3a' }, KELP: { k: '#2fa36a', s: '#e8c872' }, FIRE: { r: '#e83a14', y: '#ffe680' }, CLONE: { c: '#d8b54a' }, BEE: { k: '#2a2016' }, FISH: { k: '#1a1010' }, VINE: { l: '#5cbf4f' }, erase: { p: '#ff8fb8' }, heat: { w: '#fff' } };
 
 function spriteCanvas(key, el) {
   const c = document.createElement('canvas');
@@ -120,8 +139,8 @@ const state = {
 
 const flatCanvas = $('#flat');
 const globeCanvas = $('#globe');
-const SIZES = { small: [110, 140], normal: [160, 200], big: [230, 288] };
-let flatSize = store.get('flatSize', 'normal');
+const SIZES = { small: [200, 250], normal: [300, 375], big: [420, 525] };
+let flatSize = store.get('flatSize2', 'normal');
 const flat = new Flat(flatCanvas, ...SIZES[flatSize]);
 let globe = null;
 let globeLoading = null;
@@ -189,7 +208,7 @@ function buildPalette() {
   const stroke = (e) => {
     const p = flat.cellAt(e.clientX, e.clientY);
     if (!p) return;
-    const r = state.size;
+    const r = Math.round((state.size * flat.W) / 160);
     if (state.tool || state.type !== T.LIGHTNING || !last) {
       if (last) {
         const n = Math.max(Math.abs(p.x - last.x), Math.abs(p.y - last.y));
@@ -218,7 +237,7 @@ function buildPalette() {
   flatCanvas.addEventListener('pointercancel', end);
   // keep pouring while a finger rests still
   flat.hold = () => {
-    if (down && heldAt && state.type !== T.LIGHTNING) flat.paint(heldAt.x, heldAt.y, state.type, state.size, state.tool);
+    if (down && heldAt && state.type !== T.LIGHTNING) flat.paint(heldAt.x, heldAt.y, state.type, Math.round((state.size * flat.W) / 160), state.tool);
   };
 }
 
@@ -234,7 +253,7 @@ $('#undo').onclick = () => {
   const w = world();
   if (s && w) {
     w.restore(s);
-    if (globe) globe.dirty = true;
+    w.touchAll();
   }
 };
 $('#clear').onclick = () => {
@@ -244,10 +263,7 @@ $('#clear').onclick = () => {
   if (state.mode === 'flat') w.clear();
   else {
     // keep a bare planet
-    import('./globe.js').then(({ terraform }) => {
-      terraform(w, 'bare');
-      globe.dirty = true;
-    });
+    newPlanet('bare');
   }
 };
 $('#speed').onchange = (e) => (state.speed = +e.target.value);
@@ -279,11 +295,7 @@ $('#scene').onchange = (e) => {
   if (!k) return;
   snapshot();
   if (state.mode === 'flat') flat.scene(k);
-  else
-    import('./globe.js').then(({ terraform }) => {
-      terraform(globe.world, k);
-      globe.dirty = true;
-    });
+  else newPlanet(k);
   $('#weather').value = world().weather;
 };
 
@@ -297,11 +309,11 @@ const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 $('#save').onclick = () => {
   const w = world();
   if (!w) return;
-  const ok = store.set('save.' + state.mode, { n: w.n, size: state.mode === 'flat' ? flatSize : globeSize, t: b64(w.t), m: b64(w.m) });
+  const ok = store.set('save2.' + state.mode, { n: w.n, size: state.mode === 'flat' ? flatSize : globeSize, t: b64(w.t), m: b64(w.m), civ: { xp: w.civ.xp, era: w.civ.era } });
   toast(ok ? 'World saved on this device' : 'Could not save here (storage is full or blocked)');
 };
 $('#load').onclick = () => {
-  const s = store.get('save.' + state.mode, null);
+  const s = store.get('save2.' + state.mode, null);
   const w = world();
   if (!s || !w) return toast('Nothing saved yet');
   if (state.mode === 'flat' && s.size !== flatSize) setFlatSize(s.size, false);
@@ -312,38 +324,47 @@ $('#load').onclick = () => {
   ww.t.set(unb64(s.t));
   ww.m.set(unb64(s.m));
   for (let i = 0; i < ww.n; i++) ww.v[i] = (Math.random() * 256) | 0;
-  if (globe) globe.dirty = true;
+  if (s.civ) ww.civ = { ...s.civ, events: [] };
+  ww.touchAll();
   toast('World loaded');
 };
 let toastT = 0;
-function toast(msg) {
+function toast(msg, ms = 2200) {
   const el = $('#toast');
   el.textContent = msg;
   el.hidden = false;
   clearTimeout(toastT);
-  toastT = setTimeout(() => (el.hidden = true), 2200);
+  toastT = setTimeout(() => (el.hidden = true), ms);
+}
+
+function newPlanet(kind) {
+  import('./globe.js').then(({ terraform }) => {
+    terraform(globe.world, kind);
+    if (globe.world.focus !== undefined) {
+      globe.lookAt(globe.world.focus);
+      delete globe.world.focus;
+      toast('A band of hunter-gatherers has made camp on the coast. Watch them grow.', 5000);
+    }
+    $('#weather').value = globe.world.weather;
+  });
 }
 
 function setFlatSize(k, fresh = true) {
   flatSize = k;
-  store.set('flatSize', k);
+  store.set('flatSize2', k);
   flat.resize(...SIZES[k]);
   fitFlat();
   undo.flat = [];
   if (fresh) flat.scene('garden');
 }
-const GLOBE_SIZES = { small: [20, 20], normal: [28, 22], big: [36, 24] };
-let globeSize = store.get('globeSize', 'normal');
+const GLOBE_SIZES = { small: 48, normal: 96, big: 128 };
+let globeSize = store.get('globeSize2', 'normal');
 function setGlobeSize(k, fresh = true) {
   globeSize = k;
-  store.set('globeSize', k);
-  globe.build(...GLOBE_SIZES[k]);
+  store.set('globeSize2', k);
+  globe.build(GLOBE_SIZES[k]);
   undo.globe = [];
-  if (fresh)
-    import('./globe.js').then(({ terraform }) => {
-      terraform(globe.world, 'earth');
-      globe.dirty = true;
-    });
+  if (fresh) newPlanet('people');
 }
 $('#res').onchange = (e) => (state.mode === 'flat' ? setFlatSize(e.target.value) : setGlobeSize(e.target.value));
 
@@ -360,11 +381,11 @@ async function setMode(mode) {
     const mod = await globeLoading;
     globeScenes = mod.PLANETS;
     globe = new mod.Globe(globeCanvas, {
-      getTool: () => ({ type: state.type, tool: state.tool, size: Math.max(0, Math.round(state.size / 2)) }),
+      getTool: () => ({ type: state.type, tool: state.tool, size: Math.round((state.size * globe.world.N) / 48) }),
       onPaintStart: snapshot,
     });
-    globe.build(...GLOBE_SIZES[globeSize]);
-    mod.terraform(globe.world, 'earth');
+    globe.build(GLOBE_SIZES[globeSize]);
+    newPlanet('people');
     globe.resize();
     $('#loading').hidden = true;
   }
@@ -382,6 +403,8 @@ $('#spin').onclick = () => {
   $('#spin').textContent = globe.mode === 'paint' ? 'Finger paints' : 'Finger spins';
   $('#spin').setAttribute('aria-pressed', globe.mode === 'spin');
 };
+$('#zoomIn').onclick = () => globe && globe.zoomBy(0.6);
+$('#zoomOut').onclick = () => globe && globe.zoomBy(1.6);
 $('#autospin').onclick = () => {
   if (!globe) return;
   globe.autoSpin = !globe.autoSpin;
@@ -412,6 +435,12 @@ ro.observe($('#stage'));
 const STATS = [
   ['Plants', [T.STEM, T.LEAF, T.FLOWER, T.GRASS, T.VINE, T.KELP, T.TRUNK]],
   ['Flowers', [T.FLOWER]],
+  ['People', [T.PERSON]],
+  ['Rabbits', [T.RABBIT]],
+  ['Deer', [T.DEER]],
+  ['Wolves', [T.WOLF]],
+  ['Birds', [T.BIRD]],
+  ['Frogs', [T.FROG]],
   ['Ants', [T.ANT]],
   ['Bees', [T.BEE]],
   ['Fish', [T.FISH]],
@@ -423,7 +452,20 @@ function updateStats() {
   if (!w) return;
   const parts = STATS.map(([n, ids]) => [n, ids.reduce((a, id) => a + w.counts[id], 0)]).filter(([n, c]) => c > 0);
   $('#stats').innerHTML = parts.length ? parts.map(([n, c]) => `<span><b>${c}</b> ${n}</span>`).join('') : '<span>Nothing alive yet: try seeds on soil near water</span>';
-  const time = state.mode === 'flat' ? flat.time : globe.time;
+  // civilisation
+  const civ = w.civ;
+  const pop = w.counts[T.PERSON];
+  for (const e of civ.events.splice(0)) toast(`${ERAS[e].name}! ${ERAS[e].text}`, 7000);
+  const cv = $('#civ');
+  cv.hidden = !(pop > 0 || civ.era > 0);
+  if (!cv.hidden) {
+    const next = ERAS[civ.era + 1];
+    const prog = next ? Math.min(1, Math.min(civ.xp / next.xp, pop / Math.max(1, next.pop))) : 1;
+    $('#era').textContent = ERAS[civ.era].name;
+    $('#eraText').textContent = ERAS[civ.era].text;
+    $('#eraNext').textContent = next ? `Next: ${next.name} (needs ${next.pop}+ people)` : 'The most advanced age';
+    $('#eraBar').style.width = Math.round(prog * 100) + '%';
+  }
   const lab = state.mode === 'flat' ? (flat.sunLevel() > 0.5 ? 'Day' : flat.sunLevel() > 0.05 ? 'Dusk' : 'Night') : 'Sun circling';
   $('#clock').textContent = lab;
 }
@@ -456,7 +498,6 @@ function frame(now) {
         globe.world.step();
         acc -= 1;
         n++;
-        globe.dirty = true;
       }
       if (acc > 4) acc = 0;
       if (state.dayCycle) globe.time = (globe.time + dt / 90) % 1;
@@ -491,4 +532,4 @@ fillScenes();
 $('#res').value = flatSize;
 setMode(location.hash === '#planet' ? 'globe' : 'flat');
 requestAnimationFrame(frame);
-window.grainworld = { state, flat, get globe() { return globe; }, setMode };
+window.grainworld = { state, flat, T, get globe() { return globe; }, setMode };

@@ -17,6 +17,14 @@ EL.forEach((e) => {
   }
 });
 const GLOW = Float32Array.from(EL, (e) => e.glow || 0);
+// what people wear in each age
+const CLOTH = [
+  ['#8a5a3a', '#6e4a2e', '#a07050'],
+  ['#c8a060', '#a88050', '#d8b878'],
+  ['#7a8a4a', '#5a6a3a', '#9a7a4a'],
+  ['#3a5aa8', '#a83a3a', '#5a8a3a'],
+  ['#2a2a34', '#4a4a5a', '#6a4a3a'],
+].map((a) => a.map((h) => pack(...hex(h))));
 
 export class Flat {
   constructor(canvas, W, H) {
@@ -86,7 +94,8 @@ export class Flat {
     ctx.shadowBlur = 0;
 
     // cells
-    const { t, m, v, UP } = world;
+    const { t, m, v } = world;
+    const era = world.civ.era;
     const px = this.px, gpx = this.gpx;
     const tick = world.tick;
     const night = 1 - sun;
@@ -116,13 +125,10 @@ export class Flat {
           break;
         case T.WATER:
         case T.SALTWATER: {
-          const u = UP[i];
+          const u = i - W;
           col = u >= 0 && t[u] === 0 ? pack(...mix(RGB[a][0], [220, 240, 255], 0.35), 220) : PAL[a * 8 + (vv & 7)];
           break;
         }
-        case T.FLOWER:
-          col = pack(...RGB[a][vv % 6]);
-          break;
         case T.FIREFLY: {
           const on = (tick + vv * 7) % 70 < 25;
           col = on ? PAL[a * 8] : pack(70, 80, 30);
@@ -143,8 +149,24 @@ export class Flat {
         case T.TNT:
           col = (i % W) % 4 === 0 ? pack(250, 230, 210) : PAL[a * 8 + (vv & 7)];
           break;
+        case T.PERSON:
+          col = CLOTH[era][vv % 3];
+          break;
+        case T.CROP:
+          col = m[i] >= 250 ? PAL[a * 8 + 1] : m[i] >= 125 ? pack(...mix(RGB[a][0], RGB[a][1], 0.5)) : PAL[a * 8];
+          break;
+        case T.BUSH:
+          col = m[i] >= 200 && vv & 1 ? pack(224, 48, 74) : PAL[a * 8 + (vv & 7)];
+          break;
+        case T.CAMPFIRE:
+          col = PAL[a * 8 + ((Math.random() * 3) | 0)];
+          break;
+        case T.FLOWER:
+        case T.CORAL:
+          col = pack(...RGB[a][vv % RGB[a].length]);
+          break;
         case T.GRASS: {
-          const u = UP[i];
+          const u = i - W;
           col = u >= 0 && t[u] === 0 ? pack(...mix(RGB[a][vv & 3], [200, 255, 140], 0.25)) : PAL[a * 8 + (vv & 7)];
           break;
         }
@@ -209,6 +231,7 @@ export class Flat {
     const kind = tool ? tool : EL[type].kind;
     const rate =
       tool ? 1
+      : type === T.PERSON ? 0.01
       : kind === 'critter' ? 0.03
       : kind === 'powder' ? 0.45
       : kind === 'liquid' ? 0.7
@@ -293,6 +316,9 @@ const SCENES = {
         put(x, g - 1, T.GRASS);
         if (R() < 0.12) put(x, g - 2, T.SEED);
         else if (R() < 0.03) put(x, g - 2, T.SAPLING);
+        else if (R() < 0.03) put(x, g - 2, T.BUSH);
+        else if (R() < 0.006) put(x, g - 2, T.RABBIT);
+        else if (R() < 0.002) put(x, g - 2, T.DEER);
         if (R() < 0.04) put(x, g + 3, T.WORM);
       }
     }
@@ -301,6 +327,21 @@ const SCENES = {
     for (let x = W * 0.42; x < W * 0.58; x++) put(x, ground[Math.round(x)] - 1, T.KELP);
     rect(Math.round(W * 0.15), Math.round(H * 0.1), Math.round(W * 0.35), Math.round(H * 0.13), T.CLOUD, 0.8);
     rect(Math.round(W * 0.62), Math.round(H * 0.16), Math.round(W * 0.78), Math.round(H * 0.19), T.CLOUD, 0.8);
+  },
+  village(w, W, H) {
+    SCENES.garden(w, W, H);
+    const { put, get } = helpers(w, W, H);
+    // a band of people on the left hill, with some clay by the water and a rock outcrop holding ore and coal
+    for (let k = 0; k < 10; k++) {
+      const x = Math.round(W * (0.08 + R() * 0.2));
+      let y = 0;
+      while (y < H - 1 && get(x, y + 1) === 0) y++;
+      put(x, y - 1, T.PERSON);
+    }
+    for (let x = Math.round(W * 0.3); x < W * 0.38; x++)
+      for (let y = Math.round(H * 0.7); y < H * 0.76; y++) if (get(x, y) === T.SAND) put(x, y, T.CLAY);
+    for (let x = Math.round(W * 0.8); x < W * 0.95; x++)
+      for (let y = Math.round(H * 0.6); y < H * 0.68; y++) put(x, y, R() < 0.15 ? T.ORE : R() < 0.15 ? T.COAL : T.STONE);
   },
   volcano(w, W, H) {
     const { put, rect, hill } = helpers(w, W, H);
@@ -394,6 +435,7 @@ const SCENES = {
 };
 export const FLAT_SCENES = [
   ['garden', 'Garden'],
+  ['village', 'Tribe by the pond'],
   ['volcano', 'Volcano'],
   ['aquarium', 'Aquarium'],
   ['winter', 'Winter'],

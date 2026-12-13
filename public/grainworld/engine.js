@@ -1,56 +1,85 @@
 // Grainworld simulation engine.
 //
-// One rule set drives both the flat world and the planet. A world is a set of cells; each cell knows the cell
-// above it (UP), below it (DN) and S cells beside it (SD: 2 in the flat world, 4 on the planet). "Down" is
-// toward the floor in the flat world and toward the planet's core on the globe, so sand, water, fire, plants
-// and creatures follow the same rules in both.
+// One rule set drives both the flat world and the planet. A world is a set of cells; each cell can ask for the
+// cell above it (up), below it (dn) and S cells beside it (sd: 2 in the flat world, 4 on the planet). "Down" is
+// toward the floor in the flat world and toward the core on the planet, so sand, water, fire, plants, animals
+// and people follow the same rules in both. The planet works these out with arithmetic instead of tables, so it
+// can hold millions of cells.
 //
 // Per cell: t = element id, m = a small counter whose meaning depends on the element (life left, growth left,
-// direction, ...), v = a random variant (shade, flower colour, creature id), c = the tick it last moved.
+// heading, what a person carries...), v = a random variant (shade, flower colour, creature id), c = the tick it
+// last moved (so nothing moves twice in one tick).
 
 const DEFS = [
-  // key, name, category, kind, colours, extra
   ['EMPTY', 'Empty', null, 'empty', ['#000000']],
   // Earth
-  ['SAND', 'Sand', 'earth', 'powder', ['#e8c872', '#dfbd63', '#f0d68a', '#d6b058'], { dens: 1.6, desc: 'Piles up, slides, turns to glass in lava.' }],
-  ['DIRT', 'Soil', 'earth', 'powder', ['#7a5232', '#6b4528', '#86603b', '#5e3c22'], { dens: 1.7, sticky: 0.75, desc: 'Seeds sprout in it. Grass spreads on it. Water turns it to mud.' }],
+  ['SAND', 'Sand', 'earth', 'powder', ['#e8c872', '#dfbd63', '#f0d68a', '#d6b058'], { dens: 1.6, desc: 'Piles up, slides, turns to glass in fire.' }],
+  ['DIRT', 'Soil', 'earth', 'powder', ['#7a5232', '#6b4528', '#86603b', '#5e3c22'], { dens: 1.7, sticky: 0.75, desc: 'Seeds sprout in it, grass spreads on it, water turns it to mud.' }],
+  ['CLAY', 'Clay', 'earth', 'powder', ['#b86a4a', '#a85e40', '#c47a58'], { dens: 1.8, sticky: 0.9, desc: 'Sticky earth from riverbanks. Fire bakes it into brick.' }],
   ['GRAVEL', 'Gravel', 'earth', 'powder', ['#8d8a86', '#77736f', '#a19d98', '#686460'], { dens: 2.2, desc: 'Heavy pebbles. Sinks fast, never melts.' }],
   ['SNOW', 'Snow', 'earth', 'powder', ['#f4f8ff', '#e6eefc', '#ffffff', '#dde8f8'], { dens: 1.1, slow: 0.5, desc: 'Drifts down slowly and melts near anything warm.' }],
   ['SALT', 'Salt', 'earth', 'powder', ['#f2eeea', '#e4ddd8', '#fbfbfb'], { dens: 1.5, desc: 'Dissolves in water and melts ice.' }],
   ['ASH', 'Ash', 'earth', 'powder', ['#9a958f', '#86817c', '#aaa59f'], { dens: 0.9, desc: 'What fire leaves behind. Worms turn it into soil.' }],
-  ['STONE', 'Stone', 'earth', 'solid', ['#7c7f8a', '#6e717c', '#8a8d97', '#646771'], { desc: 'Solid rock. Hot lava can melt it again.' }],
+  ['STONE', 'Stone', 'earth', 'solid', ['#7c7f8a', '#6e717c', '#8a8d97', '#646771'], { desc: 'Solid rock. People quarry it once they have tools.' }],
+  ['ORE', 'Metal ore', 'earth', 'solid', ['#8a6f5e', '#7c7f8a', '#b8754a', '#6e717c'], { desc: 'Rock with metal in it. Smelt it with fire or lava to get metal.' }],
+  ['COAL', 'Coal', 'earth', 'solid', ['#26262c', '#1c1c22', '#33333a'], { flam: 0.05, burn: 250, desc: 'Black rock that burns for a very long time. Fuels factories.' }],
   ['METAL', 'Metal', 'earth', 'solid', ['#a9b3bf', '#98a2ae', '#bac4cf', '#8f99a6'], { desc: 'Unbreakable. Carries lightning sparks along itself.' }],
   ['WOOD', 'Wood', 'earth', 'solid', ['#8a5a2b', '#7a4e24', '#976433', '#6f4520'], { flam: 0.08, burn: 90, ash: 1, desc: 'Burns slowly and leaves ash.' }],
   ['GLASS', 'Glass', 'earth', 'solid', ['#bfe6ef', '#cdeef5', '#b0dbe6'], { alpha: 150, desc: 'Clear. Acid cannot eat it.' }],
   ['ICE', 'Ice', 'earth', 'solid', ['#a8dcf5', '#bfe8fa', '#96d0ee'], { alpha: 230, desc: 'Freezes the water it touches, melts near heat.' }],
   // Liquids
-  ['WATER', 'Water', 'liquid', 'liquid', ['#2d8fe0', '#2a86d6', '#3398ea'], { dens: 1, alpha: 205, flow: 4, desc: 'Flows, puts out fire, makes things grow.' }],
-  ['SALTWATER', 'Sea water', 'liquid', 'liquid', ['#2a9fc4', '#2794b7', '#30a8cc'], { dens: 1.1, alpha: 205, flow: 4, desc: 'Heavier than fresh water. Boils down to salt.' }],
-  ['OIL', 'Oil', 'liquid', 'liquid', ['#3b2a1e', '#46321f', '#33251a'], { dens: 0.8, alpha: 235, flow: 3, flam: 0.5, burn: 30, desc: 'Floats on water and burns hot.' }],
-  ['LAVA', 'Lava', 'liquid', 'liquid', ['#ff5a1f', '#ff7a29', '#e8401a', '#ff9a3a'], { dens: 2.5, flow: 1, visc: 0.7, glow: 1, desc: 'Sets things alight, boils water and cools into stone.' }],
-  ['ACID', 'Acid', 'liquid', 'liquid', ['#8cff3a', '#7aee2c', '#a2ff5c'], { dens: 1.05, alpha: 220, flow: 3, glow: 0.3, desc: 'Eats almost anything except glass and metal.' }],
+  ['WATER', 'Water', 'liquid', 'liquid', ['#2d8fe0', '#2a86d6', '#3398ea'], { dens: 1, alpha: 205, flow: 6, desc: 'Flows, puts out fire, makes things grow.' }],
+  ['SALTWATER', 'Sea water', 'liquid', 'liquid', ['#2a9fc4', '#2794b7', '#30a8cc'], { dens: 1.1, alpha: 205, flow: 6, desc: 'Heavier than fresh water. Boils down to salt.' }],
+  ['OIL', 'Oil', 'liquid', 'liquid', ['#3b2a1e', '#46321f', '#33251a'], { dens: 0.8, alpha: 235, flow: 4, flam: 0.5, burn: 30, desc: 'Floats on water and burns hot.' }],
+  ['LAVA', 'Lava', 'liquid', 'liquid', ['#ff5a1f', '#ff7a29', '#e8401a', '#ff9a3a'], { dens: 2.5, flow: 2, visc: 0.7, glow: 1, desc: 'Sets things alight, boils water and cools into stone.' }],
+  ['ACID', 'Acid', 'liquid', 'liquid', ['#8cff3a', '#7aee2c', '#a2ff5c'], { dens: 1.05, alpha: 220, flow: 4, glow: 0.3, desc: 'Eats almost anything except glass and metal.' }],
   ['MUD', 'Mud', 'liquid', 'liquid', ['#5b3d24', '#4f3420', '#664629'], { dens: 1.8, flow: 1, visc: 0.85, desc: 'Thick and slow. Dries into soil.' }],
-  ['HONEY', 'Honey', 'liquid', 'liquid', ['#f2a922', '#e09a1a', '#f7b73a'], { dens: 1.4, alpha: 230, flow: 1, visc: 0.92, desc: 'Very slow. Bees make it, ants love it.' }],
-  // Fire and air
+  ['HONEY', 'Honey', 'liquid', 'liquid', ['#f2a922', '#e09a1a', '#f7b73a'], { dens: 1.4, alpha: 230, flow: 1, visc: 0.92, desc: 'Very slow. Bees make it, ants and people love it.' }],
+  // Fire and sky
   ['FIRE', 'Fire', 'air', 'gas', ['#ffdf5a', '#ffa62b', '#ff6a1f', '#e83a14'], { dens: -0.5, glow: 1, desc: 'Flickers upward and spreads to anything that burns.' }],
-  ['STEAM', 'Steam', 'air', 'gas', ['#d6e6f2', '#c8dcec'], { dens: -1, alpha: 120, desc: 'Rises and turns back into rain clouds.' }],
+  ['STEAM', 'Steam', 'air', 'gas', ['#d6e6f2', '#c8dcec'], { dens: -1, alpha: 120, desc: 'Rises and gathers into rain clouds.' }],
   ['SMOKE', 'Smoke', 'air', 'gas', ['#4c4a52', '#5a5860', '#403e46'], { dens: -0.8, alpha: 150, desc: 'Drifts up and fades.' }],
   ['GAS', 'Swamp gas', 'air', 'gas', ['#a6c96a', '#94b85a'], { dens: -1.2, alpha: 110, flam: 1, desc: 'Floats up. One spark and it goes off.' }],
-  ['CLOUD', 'Cloud', 'air', 'cloud', ['#eef2f8', '#dfe6ef', '#f8fafd'], { dens: -2, alpha: 215, desc: 'Drifts and rains (or snows, in winter weather).' }],
+  ['CLOUD', 'Cloud', 'air', 'cloud', ['#eef2f8', '#dfe6ef', '#f8fafd'], { dens: -2, alpha: 215, desc: 'Drifts and rains (or snows, in snowy weather).' }],
   ['LIGHTNING', 'Lightning', 'air', 'bolt', ['#fffbd1', '#d9f2ff'], { glow: 1, desc: 'Strikes down, sets fires, fuses sand into glass, runs through metal.' }],
   ['GUNPOWDER', 'Gunpowder', 'air', 'powder', ['#4a4a52', '#3b3b42', '#5a5960'], { dens: 1.5, flam: 1, desc: 'A small explosion waiting for a spark.' }],
   ['TNT', 'TNT', 'air', 'solid', ['#d8322f', '#c22a28', '#e04440'], { flam: 1, desc: 'A big explosion waiting for a spark.' }],
-  // Life
-  ['SEED', 'Flower seeds', 'life', 'powder', ['#b98a3c', '#a87a30', '#c99a4a'], { dens: 1.2, flam: 0.3, burn: 4, desc: 'Lands on soil or sand near water, sprouts and blooms.' }],
-  ['SAPLING', 'Tree seeds', 'life', 'powder', ['#6f9a3a', '#5f8a30', '#7caa44'], { dens: 1.2, flam: 0.3, burn: 4, desc: 'Grows a trunk and a leafy crown on soil.' }],
-  ['GRASS', 'Grass', 'life', 'plant', ['#5cc84a', '#4fb23f', '#6ad656', '#46a83a'], { flam: 0.4, burn: 6, desc: 'Creeps across soil, faster near water.' }],
-  ['VINE', 'Vine', 'life', 'plant', ['#3c9a52', '#2f8a45', '#48aa5e'], { flam: 0.3, burn: 10, desc: 'Hangs from whatever it touches and grows down.' }],
-  ['KELP', 'Kelp', 'life', 'plant', ['#2fa36a', '#3bb878', '#268a59'], { flam: 0.1, burn: 8, desc: 'Grows up through water from the bottom. Fish nibble it.' }],
-  ['ANT', 'Ants', 'life', 'critter', ['#2a1a14', '#3a2418', '#b8341f'], { flam: 0.6, burn: 3, desc: 'Dig tunnels, carry soil to the surface, eat honey and multiply.' }],
-  ['WORM', 'Worms', 'life', 'critter', ['#e88a9a', '#d9788a', '#f09aa8'], { flam: 0.5, burn: 3, desc: 'Burrow through soil and turn sand and ash into soil.' }],
-  ['BEE', 'Bees', 'life', 'critter', ['#ffd23f', '#2a2016'], { flam: 0.8, burn: 2, desc: 'Visit flowers, then scatter seeds and drip honey.' }],
-  ['FISH', 'Fish', 'life', 'critter', ['#ff8a3a', '#ffb03a', '#ff6a5a', '#6ad0ff'], { flam: 0.3, burn: 3, desc: 'Swim in water, eat kelp and breed.' }],
-  ['FIREFLY', 'Fireflies', 'life', 'critter', ['#f6ff7a', '#e2ff4a'], { flam: 0.8, burn: 2, glow: 1, desc: 'Drift around and blink, brightest at night.' }],
+  // Plants
+  ['SEED', 'Flower seeds', 'plants', 'powder', ['#b98a3c', '#a87a30', '#c99a4a'], { dens: 1.2, flam: 0.3, burn: 4, desc: 'Lands on soil near water, sprouts and blooms.' }],
+  ['SAPLING', 'Tree seeds', 'plants', 'powder', ['#6f9a3a', '#5f8a30', '#7caa44'], { dens: 1.2, flam: 0.3, burn: 4, desc: 'Grows a trunk and a leafy crown on soil.' }],
+  ['GRASS', 'Grass', 'plants', 'plant', ['#5cc84a', '#4fb23f', '#6ad656', '#46a83a'], { flam: 0.4, burn: 6, desc: 'Creeps across soil, faster near water. Deer and rabbits graze it.' }],
+  ['BUSH', 'Berry bush', 'plants', 'plant', ['#2f7a34', '#3a8a3c', '#276a2c'], { flam: 0.3, burn: 12, desc: 'Grows berries that animals and people eat. Spreads on soil.' }],
+  ['CACTUS', 'Cactus', 'plants', 'plant', ['#4a9a4a', '#3f8a40', '#58aa56'], { flam: 0.1, burn: 20, desc: 'Grows tall on sand where nothing else will.' }],
+  ['MUSHROOM', 'Mushrooms', 'plants', 'plant', ['#c8402e', '#e8d8c0', '#a8784a', '#d85a3a'], { flam: 0.2, burn: 4, desc: 'Pop up on soil and wood in the shade and at night.' }],
+  ['VINE', 'Vine', 'plants', 'plant', ['#3c9a52', '#2f8a45', '#48aa5e'], { flam: 0.3, burn: 10, desc: 'Hangs from whatever it touches and grows down.' }],
+  ['KELP', 'Kelp', 'plants', 'plant', ['#2fa36a', '#3bb878', '#268a59'], { flam: 0.1, burn: 8, desc: 'Grows up through water from the bottom. Fish nibble it.' }],
+  ['CORAL', 'Coral', 'plants', 'plant', ['#ff7a8a', '#ff9a4a', '#b07cff', '#ffd23f'], { desc: 'Branches slowly across the sea floor in salt water.' }],
+  // Animals
+  ['ANT', 'Ants', 'animals', 'critter', ['#2a1a14', '#3a2418', '#b8341f'], { flam: 0.6, burn: 3, desc: 'Dig tunnels, carry soil to the surface, eat honey and multiply.' }],
+  ['WORM', 'Worms', 'animals', 'critter', ['#e88a9a', '#d9788a', '#f09aa8'], { flam: 0.5, burn: 3, desc: 'Burrow through soil and turn sand and ash into soil.' }],
+  ['BEE', 'Bees', 'animals', 'critter', ['#ffd23f', '#2a2016'], { flam: 0.8, burn: 2, desc: 'Visit flowers, then scatter seeds and drip honey.' }],
+  ['FIREFLY', 'Fireflies', 'animals', 'critter', ['#f6ff7a', '#e2ff4a'], { flam: 0.8, burn: 2, glow: 1, desc: 'Drift around and blink, brightest at night.' }],
+  ['FISH', 'Fish', 'animals', 'critter', ['#ff8a3a', '#ffb03a', '#ff6a5a', '#6ad0ff'], { flam: 0.3, burn: 3, desc: 'Swim in water, eat kelp and breed.' }],
+  ['FROG', 'Frogs', 'animals', 'critter', ['#5ab83a', '#4aa030', '#7acc4a'], { flam: 0.4, burn: 3, desc: 'Hop along shores and catch insects. Need water nearby.' }],
+  ['RABBIT', 'Rabbits', 'animals', 'critter', ['#d8c8b0', '#b8a48a', '#f0e6d8'], { flam: 0.6, burn: 3, desc: 'Graze grass and flowers and multiply quickly.' }],
+  ['DEER', 'Deer', 'animals', 'critter', ['#a86a3a', '#946030', '#b87a48'], { flam: 0.5, burn: 4, desc: 'Roam grassland eating grass, leaves and berries.' }],
+  ['WOLF', 'Wolves', 'animals', 'critter', ['#6a6a72', '#7c7c84', '#58585e'], { flam: 0.5, burn: 4, desc: 'Hunt rabbits and deer. Starve if there is nothing to catch.' }],
+  ['BIRD', 'Birds', 'animals', 'critter', ['#3a6ad8', '#e8483a', '#f0f0f0', '#2a2a30'], { flam: 0.7, burn: 2, desc: 'Fly over the land eating seeds, berries and insects.' }],
+  // People and what they build
+  ['PERSON', 'People', 'people', 'critter', ['#e8b48a', '#c68a5a', '#8a5a3a', '#f0c8a0'], { flam: 0.5, burn: 4, desc: 'Start as hunter-gatherers. As they learn they farm, mine, smelt, build towns and reach the Industrial Revolution, using whatever is around them.' }],
+  ['CROP', 'Wheat', 'people', 'plant', ['#6ab83a', '#e8c040'], { flam: 0.5, burn: 4, desc: 'A field crop. Turns gold when ripe; people harvest it.' }],
+  ['CAMPFIRE', 'Campfire', 'people', 'solid', ['#ff9a3a', '#ffcf5a', '#e8601a'], { glow: 1, desc: 'Burns as long as someone feeds it wood.' }],
+  ['LOGWALL', 'Log wall', 'people', 'solid', ['#9a6a38', '#8a5c30', '#a87842'], { flam: 0.06, burn: 80, ash: 1, desc: 'Timber for huts and cabins.' }],
+  ['THATCH', 'Thatch', 'people', 'solid', ['#d8b85a', '#c8a84a', '#e4c86a'], { flam: 0.3, burn: 10, ash: 1, desc: 'A straw roof.' }],
+  ['ADOBE', 'Mud brick', 'people', 'solid', ['#c89a6a', '#b88a5a', '#d4a878'], { desc: 'Sun-dried earth bricks.' }],
+  ['SNOWBLOCK', 'Snow block', 'people', 'solid', ['#e8f2ff', '#dce8f8', '#f4f8ff'], { desc: 'Packed snow for igloos. Melts near heat.' }],
+  ['STONEWALL', 'Stone wall', 'people', 'solid', ['#9aa0ae', '#8a909e', '#aab0bc'], { desc: 'Cut stone blocks.' }],
+  ['BRICK', 'Brick', 'people', 'solid', ['#b8503a', '#a84630', '#c45c44'], { desc: 'Fired clay brick.' }],
+  ['ROOF', 'Roof tiles', 'people', 'solid', ['#8a2a2a', '#9a3430', '#7a2424'], { desc: 'Tiled roofs for towns.' }],
+  ['ROAD', 'Road', 'people', 'solid', ['#5a5a60', '#505056', '#64646a'], { desc: 'Paved paths where people walk most.' }],
+  ['LAMP', 'Lamp', 'people', 'solid', ['#fff1a8', '#ffe27a'], { glow: 1, desc: 'Lights the streets at night.' }],
+  ['FURNACE', 'Furnace', 'people', 'solid', ['#ff7a2a', '#7c7f8a'], { glow: 0.8, desc: 'A stone furnace for smelting ore into metal.' }],
+  ['FACTORY', 'Factory', 'people', 'solid', ['#4a3a38', '#3a2e2c', '#5a4844'], { desc: 'Burns coal to make goods, and lots of smoke.' }],
   // Strange
   ['CLONE', 'Cloner', 'magic', 'solid', ['#c9a63a', '#b8952a', '#d8b54a'], { desc: 'Copies the first thing that touches it, forever.' }],
   ['VOID', 'Void', 'magic', 'solid', ['#1a0b2a', '#241036', '#2e1442'], { glow: 0.2, desc: 'Swallows anything that touches it.' }],
@@ -74,71 +103,107 @@ export const NT = EL.length;
 const KIND = EL.map((e) => e.kind);
 const DENS = Float32Array.from(EL, (e) => e.dens);
 const FLAM = Float32Array.from(EL, (e) => e.flam);
-// Fluids (liquids, gases, empty) can be swapped through.
+const tab = (keys) => {
+  const a = new Uint8Array(NT);
+  for (const k of keys) a[T[k]] = 1;
+  return a;
+};
 const FLUID = Uint8Array.from(EL, (e) => (e.kind === 'liquid' || e.kind === 'gas' || e.kind === 'empty' ? 1 : 0));
 const LIQ = Uint8Array.from(EL, (e) => (e.kind === 'liquid' ? 1 : 0));
 const GASK = Uint8Array.from(EL, (e) => (e.kind === 'gas' || e.kind === 'cloud' ? 1 : 0));
-const SOIL = new Uint8Array(NT);
-for (const k of ['DIRT', 'MUD', 'GRASS', 'SAND', 'ASH']) SOIL[T[k]] = 1;
-const WET = new Uint8Array(NT);
-for (const k of ['WATER', 'SALTWATER', 'MUD']) WET[T[k]] = 1;
 const CRITTER = Uint8Array.from(EL, (e) => (e.kind === 'critter' ? 1 : 0));
 const PLANT = Uint8Array.from(EL, (e) => (e.kind === 'plant' ? 1 : 0));
-// Things acid, void and viruses leave alone.
-const TOUGH = new Uint8Array(NT);
-for (const k of ['EMPTY', 'GLASS', 'METAL', 'VOID', 'CLONE', 'ACID', 'BOLT', 'LIGHTNING']) TOUGH[T[k]] = 1;
-export const KINDS = { FLUID, LIQ, GASK, CRITTER, PLANT };
+const WET = tab(['WATER', 'SALTWATER', 'MUD']);
+const SOILY = tab(['DIRT', 'MUD', 'GRASS', 'CLAY']);
+const TOUGH = tab(['EMPTY', 'GLASS', 'METAL', 'VOID', 'CLONE', 'ACID', 'BOLT', 'LIGHTNING']);
+// what people build (so they can recognise their own towns)
+export const BUILT = tab(['CAMPFIRE', 'LOGWALL', 'THATCH', 'ADOBE', 'SNOWBLOCK', 'STONEWALL', 'BRICK', 'ROOF', 'LAMP', 'FURNACE', 'FACTORY', 'ROAD']);
+const WALL = tab(['LOGWALL', 'ADOBE', 'SNOWBLOCK', 'STONEWALL', 'BRICK', 'GLASS', 'METAL', 'FACTORY']);
+const FIRELIKE = tab(['FIRE', 'EMBER', 'LAVA', 'CAMPFIRE', 'FURNACE']);
+const FOODISH = tab(['BUSH', 'CROP', 'RABBIT', 'DEER', 'FISH', 'MUSHROOM']);
+export const KINDS = { FLUID, LIQ, GASK, CRITTER, PLANT, BUILT };
 
 const {
-  EMPTY, SAND, DIRT, GRAVEL, SNOW, SALT, ASH, STONE, METAL, WOOD, GLASS, ICE, WATER, SALTWATER, OIL, LAVA, ACID, MUD,
-  HONEY, FIRE, STEAM, SMOKE, GAS, CLOUD, LIGHTNING, GUNPOWDER, TNT, SEED, SAPLING, GRASS, VINE, KELP, ANT, WORM, BEE,
-  FISH, FIREFLY, CLONE, VOID, VIRUS, EMBER, STEM, LEAF, FLOWER, TRUNK, BOLT,
+  EMPTY, SAND, DIRT, CLAY, GRAVEL, SNOW, SALT, ASH, STONE, ORE, COAL, METAL, WOOD, GLASS, ICE, WATER, SALTWATER, OIL,
+  LAVA, ACID, MUD, HONEY, FIRE, STEAM, SMOKE, GAS, CLOUD, LIGHTNING, GUNPOWDER, TNT, SEED, SAPLING, GRASS, BUSH,
+  CACTUS, MUSHROOM, VINE, KELP, CORAL, ANT, WORM, BEE, FIREFLY, FISH, FROG, RABBIT, DEER, WOLF, BIRD, PERSON, CROP,
+  CAMPFIRE, LOGWALL, THATCH, ADOBE, SNOWBLOCK, STONEWALL, BRICK, ROOF, ROAD, LAMP, FURNACE, FACTORY, CLONE, VOID,
+  VIRUS, EMBER, STEM, LEAF, FLOWER, TRUNK, BOLT,
 } = T;
+
+// Ages of a people. Each needs enough knowledge (earned by gathering, hunting, building, farming, mining,
+// smelting) and enough people.
+export const ERAS = [
+  { name: 'Stone Age', xp: 0, pop: 0, text: 'Hunter-gatherers: they forage, hunt, light campfires and build huts from whatever is near.' },
+  { name: 'Farming Age', xp: 300, pop: 8, text: 'They have learned to farm. Wheat fields and villages of mud brick, timber and thatch appear.' },
+  { name: 'Bronze & Iron Age', xp: 1500, pop: 16, text: 'They quarry stone, mine ore and coal, and smelt metal in furnaces. Sand becomes glass.' },
+  { name: 'Middle Ages', xp: 4500, pop: 28, text: 'Brick houses with tiled roofs, paved roads and lamps at night. Towns grow taller.' },
+  { name: 'Industrial Revolution', xp: 11000, pop: 45, text: 'Coal-fired factories, smoke over the towns, and the people multiply fast.' },
+];
+const MAXH = [1, 2, 2, 3, 5]; // how tall walls get in each age
+// what a person carries (3 bits): nothing, wood, stone, snow, earth, sand, ore, coal
+const C_NONE = 0, C_WOOD = 1, C_STONE = 2, C_SNOW = 3, C_EARTH = 4, C_SAND = 5, C_ORE = 6, C_COAL = 7;
 
 const rnd = Math.random;
 const ri = (n) => (Math.random() * n) | 0;
 
 export class World {
-  // n cells, S side neighbours per cell, neighbour tables and a processing order (bottom layer first).
-  constructor({ n, S, UP, DN, SD, orders, pos, kind }) {
-    Object.assign(this, { n, S, UP, DN, SD, orders, pos, kind });
+  constructor(n, S) {
+    this.n = n;
+    this.S = S;
     this.t = new Uint8Array(n);
     this.m = new Uint8Array(n);
     this.v = new Uint8Array(n);
     this.c = new Uint8Array(n);
     this.tick = 0;
+    this.tb = 0;
     this.counts = new Uint32Array(NT);
     this.flowers = new Int32Array(4096);
     this.nFlowers = 0;
     this.weather = 'clear'; // clear | rain | snow | storm
-    this.sun = 1; // daylight 0..1 (flat world); the planet overrides light()
-    this.pending = []; // explosions queued during a tick
-    this.spawnTop = null; // set by the world builder: returns a random top cell for rain
+    this.sun = 1;
+    this.pending = [];
+    this.scale = 1; // plant heights, crown sizes and blasts scale with the world's detail
+    this.fallSteps = 1;
+    this.hd = 0;
+    this.civ = { xp: 0, era: 0, events: [] };
   }
 
-  light() {
-    return this.sun;
-  }
+  // neighbour API; the flat world and the planet each provide these
+  up(i) { return -1; }
+  dn(i) { return -1; }
+  sd(i, s) { return -1; }
+  dist2(a, b) { return 0; }
+  touch(i) {}
+  touchAll() {}
+  spawnTop() { return -1; }
+  light() { return this.sun; }
 
   set(i, type, meta = 0) {
     this.t[i] = type;
     this.m[i] = meta;
     this.v[i] = ri(256);
-    this.c[i] = this.tick & 255;
+    this.c[i] = this.tb;
+    this.touch(i);
   }
 
   // Put a fresh element down (from the brush or a scene), with the starting counter it needs.
   place(i, type) {
-    const S = this.S;
+    const sc = this.scale;
     const meta =
-      type === VINE ? 10 + ri(25)
-      : type === KELP ? 5 + ri(14)
+      type === VINE ? Math.min(250, Math.round((10 + ri(25)) * sc))
+      : type === KELP ? Math.min(250, Math.round((5 + ri(14)) * sc))
+      : type === CACTUS ? Math.max(2, Math.min(250, Math.round((3 + ri(5)) * sc)))
+      : type === CORAL ? 3 + ri(6)
       : type === ICE ? 3
       : type === FIRE ? 20 + ri(25)
       : type === STEAM || type === SMOKE ? 60 + ri(60)
       : type === CLOUD ? 1 + ri(3)
       : type === LIGHTNING ? 200
-      : type === ANT || type === FISH ? ri(S)
+      : type === CAMPFIRE ? 250
+      : type === FACTORY ? 200
+      : type === BUSH ? ri(200)
+      : CRITTER[type] ? ri(this.S)
       : 0;
     this.set(i, type, meta);
   }
@@ -146,16 +211,20 @@ export class World {
   clear() {
     this.t.fill(0);
     this.m.fill(0);
+    this.civ = { xp: 0, era: 0, events: [] };
+    this.touchAll();
   }
 
   snapshot() {
-    return { t: this.t.slice(), m: this.m.slice(), v: this.v.slice() };
+    return { t: this.t.slice(), m: this.m.slice(), v: this.v.slice(), civ: { ...this.civ, events: [] } };
   }
 
   restore(s) {
     this.t.set(s.t);
     this.m.set(s.m);
     this.v.set(s.v);
+    if (s.civ) this.civ = { ...s.civ, events: [] };
+    this.touchAll();
   }
 
   swap(i, j) {
@@ -170,19 +239,25 @@ export class World {
     v[i] = v[j];
     v[j] = x;
     c[i] = c[j] = this.tb;
+    this.touch(i);
+    this.touch(j);
   }
 
-  // A random neighbour: up, down or one of the sides (may be -1 off the edge).
   nb(i) {
     const r = ri(this.S + 2);
-    return r === 0 ? this.UP[i] : r === 1 ? this.DN[i] : this.SD[i * this.S + r - 2];
+    return r === 0 ? this.up(i) : r === 1 ? this.dn(i) : this.sd(i, r - 2);
   }
 
   side(i) {
-    return this.SD[i * this.S + ri(this.S)];
+    return this.sd(i, ri(this.S));
   }
 
-  // Can a falling `a` move into a cell holding `b`?
+  allNb(i) {
+    const out = [this.up(i), this.dn(i)];
+    for (let s = 0; s < this.S; s++) out.push(this.sd(i, s));
+    return out;
+  }
+
   sinks(a, b) {
     return b === EMPTY || (FLUID[b] === 1 && DENS[a] > DENS[b]);
   }
@@ -192,21 +267,24 @@ export class World {
   }
 
   fall(i, a) {
-    const d = this.DN[i];
-    if (d >= 0 && this.sinks(a, this.t[d])) {
-      this.swap(i, d);
-      return d;
+    let cur = i;
+    let moved = -1;
+    for (let k = 0; k < this.fallSteps; k++) {
+      const d = this.dn(cur);
+      if (d < 0 || !this.sinks(a, this.t[d])) break;
+      this.swap(cur, d);
+      cur = moved = d;
     }
-    return -1;
+    return moved;
   }
 
   slide(i, a) {
-    const { S, SD, DN, t } = this;
+    const { S, t } = this;
     const o = ri(S);
     for (let k = 0; k < S; k++) {
-      const n = SD[i * S + ((o + k) % S)];
+      const n = this.sd(i, (o + k) % S);
       if (n < 0 || !FLUID[t[n]]) continue;
-      const d = DN[n];
+      const d = this.dn(n);
       if (d >= 0 && this.sinks(a, t[d])) {
         this.swap(i, d);
         return d;
@@ -216,11 +294,11 @@ export class World {
   }
 
   flow(i, a, steps) {
-    const { S, SD, DN, t } = this;
+    const { S, t } = this;
     let cur = i;
     let s = ri(S);
     for (let k = 0; k < steps; k++) {
-      const n = SD[cur * S + s];
+      const n = this.sd(cur, s);
       if (n < 0 || !(t[n] === EMPTY || (FLUID[t[n]] && DENS[t[n]] < DENS[a]))) {
         if (k > 0) break;
         s = ri(S);
@@ -228,23 +306,22 @@ export class World {
       }
       this.swap(cur, n);
       cur = n;
-      const d = DN[cur];
+      const d = this.dn(cur);
       if (d >= 0 && this.sinks(a, t[d])) break;
     }
     return cur;
   }
 
   rise(i, a) {
-    const u = this.UP[i];
+    const u = this.up(i);
     if (u < 0) return -2;
     if (this.rises(a, this.t[u])) {
       this.swap(i, u);
       return u;
     }
-    // drift up and sideways
     const n = this.side(i);
     if (n >= 0) {
-      const un = this.UP[n];
+      const un = this.up(n);
       if (un >= 0 && this.rises(a, this.t[un]) && FLUID[this.t[n]]) {
         this.swap(i, un);
         return un;
@@ -257,7 +334,6 @@ export class World {
     return -1;
   }
 
-  // Set fire to cell j if it burns. Returns true if something caught.
   ignite(j) {
     const tj = this.t[j];
     const f = FLAM[tj];
@@ -279,38 +355,45 @@ export class World {
     }
     this.t[j] = FIRE;
     this.m[j] = 10;
+    this.touch(j);
     return true;
   }
 
-  // Warmth from fire, embers, lava or the heat brush reaching cell j. power 0..1.
-  heat(j, power, src = -1) {
+  // Warmth reaching cell j. power 1 = fire or lava, 2 = the heat brush.
+  heat(j, power) {
     const tj = this.t[j];
     switch (tj) {
       case WATER:
         if (rnd() < power * 0.5) this.set(j, STEAM, 60 + ri(60));
-        return true;
+        return;
       case SALTWATER:
         if (rnd() < power * 0.4) this.set(j, rnd() < 0.3 ? SALT : STEAM, 60 + ri(60));
-        return true;
+        return;
       case ICE:
       case SNOW:
+      case SNOWBLOCK:
         if (rnd() < power * 0.5) this.set(j, WATER);
-        return true;
+        return;
       case MUD:
         if (rnd() < power * 0.1) this.set(j, DIRT);
-        return false;
+        return;
+      case CLAY:
+        if (rnd() < power * 0.05) this.set(j, BRICK);
+        return;
       case SAND:
         if (rnd() < power * 0.03) this.set(j, GLASS);
-        return false;
+        return;
+      case ORE:
+        if (rnd() < power * 0.01) this.set(j, METAL);
+        return;
       case STONE:
         if (power > 1 && rnd() < 0.05) this.set(j, LAVA);
-        return false;
+        return;
       case HONEY:
         if (rnd() < power * 0.05) this.set(j, FIRE, 20);
-        return false;
+        return;
       default:
         if (FLAM[tj]) this.ignite(j);
-        return false;
     }
   }
 
@@ -328,65 +411,60 @@ export class World {
       this.set(j, this.v[j] ? ASH : EMPTY);
     } else if (tj === MUD) {
       if (rnd() < power * 0.3) this.set(j, ICE, 0);
+    } else if (tj === CAMPFIRE) {
+      this.set(j, ASH);
     }
   }
 
-  explode(i0, r) {
-    const { t, UP, DN, SD, S } = this;
+  // breadth-first walk over all neighbours up to graph distance r; fn(i, d) returns false to stop spreading there
+  around(i0, r, fn) {
     const seen = new Map([[i0, 0]]);
     const q = [i0];
     for (let h = 0; h < q.length; h++) {
       const i = q[h];
       const d = seen.get(i);
+      if (fn(i, d) === false || d >= r) continue;
+      for (const j of this.allNb(i)) {
+        if (j >= 0 && !seen.has(j)) {
+          seen.set(j, d + 1);
+          q.push(j);
+        }
+      }
+    }
+  }
+
+  explode(i0, r) {
+    const { t } = this;
+    r = Math.max(1, Math.round(r * this.scale));
+    this.around(i0, r, (i, d) => {
       const ti = t[i];
-      if (ti === METAL || ti === VOID || ti === CLONE) continue;
+      if (ti === METAL || ti === VOID || ti === CLONE) return false;
       if (i !== i0 && (ti === TNT || ti === GUNPOWDER || ti === GAS)) {
         this.pending.push([i, ti === TNT ? 9 : ti === GAS ? 2 : 3]);
         this.set(i, FIRE, 20);
       } else if (WET[ti] && ti !== MUD) {
         this.set(i, STEAM, 40 + ri(40));
       } else if (ti !== GLASS || rnd() < 0.5) {
-        const inner = d < r * 0.6;
-        if (inner || rnd() < 0.6) this.set(i, FIRE, 8 + ri(20));
+        if (d < r * 0.6 || rnd() < 0.6) this.set(i, FIRE, 8 + ri(20));
         else if (ti === EMPTY || FLUID[ti]) this.set(i, SMOKE, 30 + ri(40));
         else if (rnd() < 0.5) this.set(i, ti === STONE || ti === GRAVEL ? GRAVEL : ASH);
       }
-      if (d >= r) continue;
-      const add = (j) => {
-        if (j >= 0 && !seen.has(j)) {
-          seen.set(j, d + 1);
-          q.push(j);
-        }
-      };
-      add(UP[i]);
-      add(DN[i]);
-      for (let s = 0; s < S; s++) add(SD[i * S + s]);
-    }
+    });
   }
 
-  // Fill empty cells around i (graph distance up to r) with type, each with probability p.
+  // Fill empty cells around i (up to distance r) with type, each with probability p.
   sprout(i0, type, r, p, v) {
-    const { t, UP, DN, SD, S } = this;
-    const seen = new Map([[i0, 0]]);
-    const q = [i0];
-    for (let h = 0; h < q.length; h++) {
-      const i = q[h];
-      const d = seen.get(i);
+    const { t } = this;
+    this.around(i0, r, (i) => {
       if (i !== i0 && t[i] === EMPTY && rnd() < p) {
         this.set(i, type);
         if (v !== undefined) this.v[i] = v;
       }
-      if (d >= r) continue;
-      for (const j of [UP[i], DN[i], SD[i * S], SD[i * S + 1], S > 2 ? SD[i * S + 2] : -1, S > 2 ? SD[i * S + 3] : -1]) {
-        if (j >= 0 && !seen.has(j) && (t[j] === EMPTY || t[j] === LEAF)) {
-          seen.set(j, d + 1);
-          q.push(j);
-        }
-      }
-    }
+      return i === i0 || t[i] === EMPTY || t[i] === type;
+    });
   }
 
-  // Is something of `type` close to i? Checks a short random walk (cheap, probabilistic).
+  // Is something matching test close to i? A short random walk: cheap and probabilistic.
   near(i, test, steps = 4) {
     let cur = i;
     for (let k = 0; k < steps; k++) {
@@ -397,32 +475,48 @@ export class World {
     return false;
   }
 
+  // flat-world tick: every cell, bottom row first, alternating direction
   step() {
-    const { t, m, c, counts } = this;
-    this.tick++;
-    const tb = (this.tb = this.tick & 255);
+    this.beginTick();
+    const { t, c, counts } = this;
+    const tb = this.tb;
     counts.fill(0);
     this.nFlowers = 0;
     const order = this.orders[this.tick & 1];
-    const n = order.length;
-    for (let k = 0; k < n; k++) {
+    for (let k = 0, n = order.length; k < n; k++) {
       const i = order[k];
       const a = t[i];
       if (a === EMPTY) continue;
       counts[a]++;
+      if (a === FLOWER && this.nFlowers < 4096) this.flowers[this.nFlowers++] = i;
       if (c[i] === tb) continue;
       this.update(i, a);
     }
-    for (let h = 0; h < this.pending.length && h < 400; h++) {
-      const [i, r] = this.pending[h];
-      this.explode(i, r);
-    }
+    this.endTick();
+  }
+
+  beginTick() {
+    this.tick++;
+    this.tb = this.tick & 255;
+  }
+
+  endTick() {
+    for (let h = 0; h < this.pending.length && h < 400; h++) this.explode(...this.pending[h]);
     this.pending.length = 0;
     this.weatherStep();
+    this.civStep();
+  }
+
+  civStep() {
+    const civ = this.civ;
+    const next = ERAS[civ.era + 1];
+    if (next && civ.xp >= next.xp && this.counts[PERSON] >= next.pop) {
+      civ.era++;
+      civ.events.push(civ.era);
+    }
   }
 
   weatherStep() {
-    if (!this.spawnTop) return;
     const w = this.weather;
     if (w === 'clear') return;
     const rate = this.rainRate || 2;
@@ -440,7 +534,6 @@ export class World {
   }
 
   update(i, a) {
-    const { t, m, v, UP, DN, S, SD } = this;
     switch (KIND[a]) {
       case 'powder':
         return this.powder(i, a);
@@ -462,9 +555,8 @@ export class World {
   }
 
   powder(i, a) {
-    const { t, m } = this;
-    // reactions first
-    if (a === SALT || a === SEED || a === SAPLING || a === SNOW || a === DIRT || a === ASH) {
+    const { t } = this;
+    if (a === SALT || a === SEED || a === SAPLING || a === SNOW || a === DIRT) {
       const j = this.nb(i);
       if (j >= 0) {
         const tj = t[j];
@@ -486,9 +578,7 @@ export class World {
             this.set(j, EMPTY);
             return;
           }
-        } else if (a === SEED || a === SAPLING) {
-          if (this.germinate(i, a)) return;
-        }
+        } else if (this.germinate(i, a)) return;
       }
     }
     const def = EL[a];
@@ -499,28 +589,28 @@ export class World {
   }
 
   germinate(i, a) {
-    const { t, DN, m } = this;
-    const d = DN[i];
+    const { t, m } = this;
+    const d = this.dn(i);
     if (d < 0) return false;
     const below = t[d];
     if (!(below === DIRT || below === MUD || below === GRASS || (below === SAND && a === SEED))) return false;
     if (rnd() > 0.02) return false;
-    // needs water nearby (or mud underneath), and some daylight
     const wet = below === MUD || this.near(i, (x) => WET[x] === 1, 6) || this.near(d, (x) => WET[x] === 1, 6);
     if ((!wet && rnd() > 0.12) || rnd() > 0.3 + this.light(i)) return false;
+    const sc = this.scale;
     if (a === SEED) {
       t[i] = STEM;
-      m[i] = 5 + ri(12);
-      this.v[i] = ri(256); // flower colour rides along the stem
+      m[i] = Math.max(2, Math.min(250, Math.round((4 + ri(10)) * sc)));
     } else {
       t[i] = TRUNK;
-      m[i] = 8 + ri(10);
+      m[i] = Math.max(3, Math.min(250, Math.round((7 + ri(9)) * sc)));
     }
+    this.touch(i);
     return true;
   }
 
   liquid(i, a) {
-    const { t, m } = this;
+    const { t } = this;
     const j = this.nb(i);
     if (j >= 0) {
       const tj = t[j];
@@ -538,10 +628,9 @@ export class World {
             return;
           }
         } else if (tj === EMPTY) {
-          if (j === this.UP[i] && rnd() < 0.003) this.set(j, rnd() < 0.5 ? FIRE : SMOKE, 20);
-          // lava open to the air slowly crusts over into stone
+          if (j === this.up(i) && rnd() < 0.003) this.set(j, rnd() < 0.5 ? FIRE : SMOKE, 20);
           if (rnd() < 0.0015) {
-            this.set(i, STONE);
+            this.set(i, STONE); // lava open to the air crusts over
             return;
           }
         } else this.heat(j, 1);
@@ -554,9 +643,8 @@ export class World {
           }
         }
       } else if (a === WATER) {
-        // sunshine slowly lifts water from open surfaces back into the sky
-        if (tj === EMPTY && j === this.UP[i] && rnd() < 0.0002 * this.light(i)) {
-          this.set(i, STEAM, 80 + ri(80));
+        if (tj === EMPTY && j === this.up(i) && rnd() < 0.0002 * this.light(i)) {
+          this.set(i, STEAM, 80 + ri(80)); // sunshine lifts water back into the sky
           return;
         }
         if (tj === SALT && rnd() < 0.05) {
@@ -569,7 +657,7 @@ export class World {
           return;
         }
       } else if (a === OIL) {
-        if (tj === FIRE || tj === EMBER || tj === LAVA) this.ignite(i);
+        if (FIRELIKE[tj]) this.ignite(i);
       }
     }
     const def = EL[a];
@@ -587,7 +675,7 @@ export class World {
         return;
       }
       m[i]--;
-      // spread heat to two neighbours
+      this.touch(i);
       for (let k = 0; k < 2; k++) {
         const j = this.nb(i);
         if (j < 0) continue;
@@ -607,7 +695,6 @@ export class World {
       }
       return;
     }
-    // steam, smoke, swamp gas
     if (a === STEAM || a === SMOKE) {
       if (m[i] > 0) m[i]--;
       if (m[i] === 0 && rnd() < 0.05) {
@@ -623,19 +710,15 @@ export class World {
       }
     } else if (a === GAS) {
       const j = this.nb(i);
-      if (j >= 0) {
-        const tj = t[j];
-        if (tj === FIRE || tj === EMBER || tj === LAVA || tj === BOLT) {
-          this.pending.push([i, 2]);
-          this.set(i, FIRE, 15);
-          return;
-        }
+      if (j >= 0 && (FIRELIKE[t[j]] || t[j] === BOLT)) {
+        this.pending.push([i, 2]);
+        this.set(i, FIRE, 15);
+        return;
       }
     }
     if (rnd() < 0.15) return;
     const r = this.rise(i, a);
     if (r === -2) {
-      // reached the sky: steam gathers into clouds, the rest drifts away
       if (a === STEAM && rnd() < 0.08) this.set(i, CLOUD, 1);
       else if (a !== STEAM && rnd() < 0.03) this.set(i, EMPTY);
       else {
@@ -646,26 +729,25 @@ export class World {
   }
 
   cloud(i) {
-    const { t, m, DN } = this;
-    // drift sideways now and then
+    const { t, m } = this;
     if (rnd() < 0.08) {
       const n = this.side(i);
-      if (n >= 0 && t[n] === EMPTY) this.swap(i, n);
-      i = n >= 0 && t[n] === CLOUD ? n : i;
+      if (n >= 0 && t[n] === EMPTY) {
+        this.swap(i, n);
+        i = n;
+      }
     }
-    const d = DN[i];
-    const snowy = this.weather === 'snow';
+    const d = this.dn(i);
     if (m[i] > 0) {
       if (d >= 0 && t[d] === EMPTY && rnd() < 0.006) {
-        this.set(d, snowy ? SNOW : WATER);
+        this.set(d, this.weather === 'snow' ? SNOW : WATER);
         m[i]--;
       }
     } else if (rnd() < 0.0004) {
-      this.set(i, EMPTY); // rained out
+      this.set(i, EMPTY);
       return;
     }
     if (this.weather === 'storm' && rnd() < 0.00008 && d >= 0 && t[d] === EMPTY) this.set(d, LIGHTNING, 200);
-    // steam joining a cloud tops it up
     const j = this.nb(i);
     if (j >= 0 && t[j] === STEAM) {
       this.set(j, EMPTY);
@@ -674,14 +756,14 @@ export class World {
   }
 
   bolt(i) {
-    const { t, m, DN } = this;
-    // a lightning head races down several cells per tick, leaving a glowing trail
+    const { t, m } = this;
     let cur = i;
-    for (let k = 0; k < 6; k++) {
-      let nx = DN[cur];
+    const steps = 6 * Math.max(1, Math.round(this.scale));
+    for (let k = 0; k < steps; k++) {
+      let nx = this.dn(cur);
       if (rnd() < 0.45) {
         const s = this.side(cur);
-        if (s >= 0) nx = DN[s] >= 0 ? DN[s] : s;
+        if (s >= 0) nx = this.dn(s) >= 0 ? this.dn(s) : s;
       }
       if (nx < 0 || m[cur] === 0) {
         this.set(cur, FIRE, 6);
@@ -695,151 +777,230 @@ export class World {
         cur = nx;
         continue;
       }
-      // hit something
       this.set(cur, BOLT, 4);
-      if (tn === METAL) {
-        m[nx] = 10;
-      } else if (tn === SAND) {
-        this.sproutGlass(nx);
-      } else if (WET[tn]) {
-        this.explode(nx, 2);
-      } else {
+      if (tn === METAL) m[nx] = 10;
+      else if (tn === SAND) {
+        let g = nx;
+        for (let q = 0; q < 10; q++) {
+          if (g >= 0 && t[g] === SAND) this.set(g, GLASS);
+          g = this.nb(g);
+          if (g < 0) g = nx;
+        }
+      } else if (WET[tn]) this.explode(nx, 2);
+      else {
         this.heat(nx, 1);
+        if (CRITTER[tn]) this.set(nx, FIRE, 10);
         this.pending.push([cur, 1]);
       }
       return;
     }
   }
 
-  sproutGlass(i0) {
-    const { t } = this;
-    let cur = i0;
-    for (let k = 0; k < 10; k++) {
-      if (cur >= 0 && t[cur] === SAND) this.set(cur, GLASS);
-      cur = this.nb(cur);
-      if (cur < 0) cur = i0;
-    }
-  }
-
   plant(i, a) {
-    const { t, m, v, UP, DN } = this;
+    const { t, m, v } = this;
     const lit = this.light(i);
-    if (a === STEM) {
-      if (m[i] > 0 && rnd() < 0.03 * (0.2 + lit)) {
-        const u = UP[i];
-        if (m[i] === 1 || u < 0 || !(t[u] === EMPTY || t[u] === WATER)) {
-          // bloom: a small flower head in this stem's colour
-          if (u >= 0 && (t[u] === EMPTY || t[u] === WATER)) {
-            this.set(u, FLOWER);
-            v[u] = v[i];
-            this.sprout(u, FLOWER, 1, 0.8, v[i]);
+    switch (a) {
+      case STEM: {
+        if (m[i] > 0 && rnd() < 0.03 * (0.2 + lit)) {
+          const u = this.up(i);
+          if (m[i] === 1 || u < 0 || !(t[u] === EMPTY || t[u] === WATER)) {
+            if (u >= 0 && (t[u] === EMPTY || t[u] === WATER)) {
+              this.set(u, FLOWER);
+              v[u] = v[i];
+              this.sprout(u, FLOWER, Math.max(1, Math.round(this.scale * 0.8)), 0.7, v[i]);
+            }
+            m[i] = 0;
+            return;
           }
+          let to = u;
+          if (rnd() < 0.2) {
+            const s = this.side(u);
+            if (s >= 0 && t[s] === EMPTY) to = s;
+          }
+          const keep = v[i];
+          this.set(to, STEM, m[i] - 1);
+          v[to] = keep;
           m[i] = 0;
-          return;
+          if (rnd() < 0.3) {
+            const s = this.side(i);
+            if (s >= 0 && t[s] === EMPTY) this.set(s, LEAF);
+          }
         }
-        // grow up, maybe leaning, maybe putting out a leaf
-        let to = u;
-        if (rnd() < 0.2) {
-          const s = this.side(u);
-          if (s >= 0 && t[s] === EMPTY) to = s;
-        }
-        const keep = v[i];
-        const left = m[i] - 1;
-        this.set(to, STEM, left);
-        v[to] = keep;
-        m[i] = 0;
-        if (rnd() < 0.3) {
-          const s = this.side(i);
-          if (s >= 0 && t[s] === EMPTY) this.set(s, LEAF);
-        }
+        const d = this.dn(i);
+        if (d >= 0 && t[d] === EMPTY && !this.supported(i)) this.set(i, EMPTY);
+        return;
       }
-      if (DN[i] >= 0 && t[DN[i]] === EMPTY && !this.supported(i)) this.set(i, EMPTY);
-      return;
-    }
-    if (a === TRUNK) {
-      if (m[i] > 0 && rnd() < 0.02 * (0.2 + lit)) {
-        const u = UP[i];
-        if (m[i] === 1 || u < 0 || t[u] !== EMPTY) {
-          this.sprout(i, LEAF, 3, 0.75);
+      case TRUNK: {
+        if (m[i] > 0 && rnd() < 0.02 * (0.2 + lit)) {
+          const u = this.up(i);
+          if (m[i] === 1 || u < 0 || t[u] !== EMPTY) {
+            this.sprout(i, LEAF, Math.max(2, Math.round(2.5 * this.scale)), 0.75);
+            m[i] = 0;
+            return;
+          }
+          this.set(u, TRUNK, m[i] - 1);
           m[i] = 0;
-          return;
-        }
-        this.set(u, TRUNK, m[i] - 1);
-        m[i] = 0;
-        if (m[u] < 6 && rnd() < 0.25) {
-          // a branch
-          const s = this.side(u);
-          if (s >= 0 && t[s] === EMPTY) {
-            this.set(s, TRUNK, 2);
+          if (m[u] < 4 * this.scale && rnd() < 0.25) {
+            const s = this.side(u);
+            if (s >= 0 && t[s] === EMPTY) this.set(s, TRUNK, Math.max(1, Math.round(2 * this.scale)));
           }
         }
+        return;
       }
-      return;
-    }
-    if (a === GRASS) {
-      if (rnd() < 0.01 * (0.2 + lit)) {
-        const s = this.side(i);
-        if (s < 0) return;
-        const wet = this.near(i, (x) => WET[x] === 1, 6);
-        if (!wet && rnd() < 0.7) return;
-        for (const c of [s, UP[s], DN[s]]) {
-          if (c >= 0 && t[c] === EMPTY && DN[c] >= 0 && (t[DN[c]] === DIRT || t[DN[c]] === MUD)) {
-            this.set(c, GRASS);
-            break;
-          }
-        }
-      }
-      const d = DN[i];
-      if (d >= 0 && t[d] === EMPTY) this.swap(i, d); // loose grass falls
-      else if (UP[i] >= 0 && KIND[t[UP[i]]] === 'powder' && t[UP[i]] !== SNOW && rnd() < 0.01) this.set(i, DIRT); // buried
-      return;
-    }
-    if (a === VINE) {
-      if (m[i] > 1 && rnd() < 0.03 * (0.2 + lit)) {
-        let to = DN[i];
-        if (rnd() < 0.15) {
+      case GRASS: {
+        if (rnd() < 0.01 * (0.2 + lit)) {
           const s = this.side(i);
-          if (s >= 0) to = s;
+          if (s < 0) return;
+          if (!this.near(i, (x) => WET[x] === 1, 6) && rnd() < 0.7) return;
+          for (const c of [s, this.up(s), this.dn(s)]) {
+            if (c >= 0 && t[c] === EMPTY) {
+              const dc = this.dn(c);
+              if (dc >= 0 && (t[dc] === DIRT || t[dc] === MUD)) {
+                this.set(c, GRASS);
+                break;
+              }
+            }
+          }
         }
-        if (to >= 0 && (t[to] === EMPTY || t[to] === WATER)) {
-          this.set(to, VINE, m[i] - 1);
+        const d = this.dn(i);
+        if (d >= 0 && t[d] === EMPTY) this.swap(i, d);
+        else {
+          const u = this.up(i);
+          if (u >= 0 && KIND[t[u]] === 'powder' && t[u] !== SNOW && rnd() < 0.01) this.set(i, DIRT);
+        }
+        return;
+      }
+      case BUSH: {
+        // m counts up to ripe berries (200); spreads slowly on soil
+        if (m[i] < 200 && rnd() < 0.05 * (0.2 + lit)) {
+          m[i]++;
+          if (m[i] === 200) this.touch(i);
+        }
+        if (rnd() < 0.0008 * (0.2 + lit)) {
+          const s = this.side(i);
+          const c = s >= 0 ? (t[s] === EMPTY ? s : this.up(s)) : -1;
+          if (c >= 0 && t[c] === EMPTY) {
+            const dc = this.dn(c);
+            if (dc >= 0 && (SOILY[t[dc]] || t[dc] === BUSH)) this.set(c, BUSH);
+          }
+        }
+        const d = this.dn(i);
+        if (d >= 0 && t[d] === EMPTY) this.swap(i, d);
+        return;
+      }
+      case CACTUS: {
+        if (m[i] > 1 && rnd() < 0.006) {
+          const u = this.up(i);
+          if (u >= 0 && t[u] === EMPTY) {
+            this.set(u, CACTUS, m[i] - 1);
+            m[i] = 0;
+            if (rnd() < 0.2) {
+              const s = this.side(i);
+              if (s >= 0 && t[s] === EMPTY) this.set(s, CACTUS, 2);
+            }
+          }
+        }
+        const d = this.dn(i);
+        if (d >= 0 && t[d] === EMPTY && !this.supported(i)) this.swap(i, d);
+        return;
+      }
+      case MUSHROOM: {
+        const u = this.up(i);
+        const shaded = lit < 0.35 || (u >= 0 && t[u] !== EMPTY);
+        if (shaded && rnd() < 0.004) {
+          const s = this.side(i);
+          if (s >= 0)
+            for (const c of [s, this.up(s), this.dn(s)]) {
+              if (c >= 0 && t[c] === EMPTY) {
+                const dc = this.dn(c);
+                if (dc >= 0 && (SOILY[t[dc]] || t[dc] === WOOD || t[dc] === TRUNK || t[dc] === LOGWALL)) {
+                  this.set(c, MUSHROOM);
+                  break;
+                }
+              }
+            }
+        } else if (!shaded && rnd() < 0.0005) this.set(i, EMPTY);
+        const d = this.dn(i);
+        if (d >= 0 && t[d] === EMPTY) this.swap(i, d);
+        return;
+      }
+      case VINE: {
+        if (m[i] > 1 && rnd() < 0.03 * (0.2 + lit)) {
+          let to = this.dn(i);
+          if (rnd() < 0.15) {
+            const s = this.side(i);
+            if (s >= 0) to = s;
+          }
+          if (to >= 0 && (t[to] === EMPTY || t[to] === WATER)) {
+            this.set(to, VINE, m[i] - 1);
+            m[i] = 1;
+          }
+        }
+        return;
+      }
+      case KELP: {
+        const u = this.up(i);
+        if (m[i] > 1 && u >= 0 && (t[u] === WATER || t[u] === SALTWATER) && rnd() < 0.02) {
+          this.set(u, KELP, m[i] - 1);
           m[i] = 1;
         }
+        const d = this.dn(i);
+        if (d >= 0 && FLUID[t[d]] && t[d] !== EMPTY) {
+          if (rnd() < 0.3) this.swap(i, d);
+        } else if (d >= 0 && t[d] === EMPTY) this.swap(i, d);
+        if (!this.near(i, (x) => WET[x] === 1, 2) && rnd() < 0.01) this.set(i, ASH);
+        return;
       }
-      return;
-    }
-    if (a === KELP) {
-      const u = UP[i];
-      if (m[i] > 1 && u >= 0 && (t[u] === WATER || t[u] === SALTWATER) && rnd() < 0.02) {
-        this.set(u, KELP, m[i] - 1);
-        m[i] = 1;
+      case CORAL: {
+        if (m[i] > 1 && rnd() < 0.004) {
+          const r = rnd();
+          const to = r < 0.6 ? this.up(i) : this.side(i);
+          if (to >= 0 && t[to] === SALTWATER) {
+            const keep = v[i];
+            this.set(to, CORAL, m[i] - 1);
+            v[to] = keep;
+            if (r < 0.6) m[i] = 1;
+          }
+        }
+        if (!this.near(i, (x) => x === SALTWATER || x === WATER, 2) && rnd() < 0.005) this.set(i, SAND);
+        const d = this.dn(i);
+        if (d >= 0 && FLUID[t[d]] && !this.supported(i)) this.swap(i, d);
+        return;
       }
-      const d = DN[i];
-      if (d >= 0 && FLUID[t[d]] && t[d] !== EMPTY && t[d] !== KELP) {
-        // drifting kelp sinks till it roots
-        if (rnd() < 0.3) this.swap(i, d);
-      } else if (d >= 0 && t[d] === EMPTY) this.swap(i, d);
-      if (!this.near(i, (x) => WET[x] === 1, 2) && rnd() < 0.01) this.set(i, ASH);
-      return;
-    }
-    if (a === FLOWER) {
-      if (this.nFlowers < this.flowers.length) this.flowers[this.nFlowers++] = i;
-      return;
-    }
-    if (a === LEAF) {
-      // leaves that lose all support fall
-      if (rnd() < 0.002 && DN[i] >= 0 && t[DN[i]] === EMPTY && !this.supported(i)) this.set(i, EMPTY);
+      case CROP: {
+        // m: growth up to 250 (ripe). Needs soil underneath.
+        const d = this.dn(i);
+        if (d >= 0 && !(SOILY[t[d]] || t[d] === CROP)) {
+          if (t[d] === EMPTY || FLUID[t[d]]) this.swap(i, d);
+          else if (rnd() < 0.01) this.set(i, EMPTY);
+          return;
+        }
+        if (m[i] < 250 && rnd() < 0.4 * (0.2 + lit)) {
+          m[i]++;
+          if (m[i] === 250 || m[i] === 125) this.touch(i);
+        }
+        return;
+      }
+      case LEAF: {
+        if (rnd() < 0.002) {
+          const d = this.dn(i);
+          if (d >= 0 && t[d] === EMPTY && !this.supported(i)) this.set(i, EMPTY);
+        }
+        return;
+      }
     }
   }
 
   supported(i) {
-    const { t, S, SD, DN, UP } = this;
-    if (DN[i] >= 0 && t[DN[i]] !== EMPTY) return true;
+    const { t, S } = this;
+    const d = this.dn(i);
+    if (d >= 0 && t[d] !== EMPTY) return true;
     for (let s = 0; s < S; s++) {
-      const n = SD[i * S + s];
+      const n = this.sd(i, s);
       if (n >= 0 && t[n] !== EMPTY && !FLUID[t[n]]) return true;
     }
-    return UP[i] >= 0 && t[UP[i]] !== EMPTY && !FLUID[t[UP[i]]];
+    const u = this.up(i);
+    return u >= 0 && t[u] !== EMPTY && !FLUID[t[u]];
   }
 
   solid(i, a) {
@@ -851,7 +1012,8 @@ export class World {
           return;
         }
         m[i]--;
-        const u = this.UP[i];
+        this.touch(i);
+        const u = this.up(i);
         if (u >= 0 && t[u] === EMPTY && rnd() < 0.35) this.set(u, FIRE, 6 + ri(12));
         const j = this.nb(i);
         if (j >= 0) {
@@ -865,28 +1027,63 @@ export class World {
         }
         return;
       }
+      case CAMPFIRE:
+      case FURNACE: {
+        // a campfire burns down slowly unless fed; both send up a little smoke and warm what is next to them
+        if (a === CAMPFIRE) {
+          if (rnd() < 0.05) {
+            if (m[i] === 0) {
+              this.set(i, ASH);
+              return;
+            }
+            m[i]--;
+          }
+          if (rnd() < 0.2) this.touch(i); // flicker
+        }
+        const u = this.up(i);
+        if (u >= 0 && t[u] === EMPTY && rnd() < 0.01) this.set(u, SMOKE, 30 + ri(30));
+        const j = this.nb(i);
+        if (j >= 0) {
+          const tj = t[j];
+          if (WET[tj] && tj !== MUD && a === CAMPFIRE) {
+            this.set(i, ASH);
+            return;
+          }
+          if (tj === ORE || tj === SAND || tj === CLAY || tj === SNOW || tj === ICE) this.heat(j, 0.6);
+          else if (FLAM[tj] && rnd() < 0.002) this.ignite(j); // a stray spark
+        }
+        return;
+      }
+      case FACTORY: {
+        const u = this.up(i);
+        if (u >= 0 && t[u] === EMPTY && rnd() < (m[i] > 0 ? 0.06 : 0.008)) {
+          this.set(u, SMOKE, 80 + ri(80));
+          if (m[i] > 0) m[i]--;
+          this.civ.xp += 0.3;
+        }
+        return;
+      }
+      case LAMP:
+        return;
       case ICE: {
-        // spreads into water a little (m = how much spreading is left)
         const j = this.nb(i);
         if (j < 0) return;
         const tj = t[j];
-        if ((tj === WATER || (tj === SALTWATER && rnd() < 0.3)) && m[i] > 0 && rnd() < 0.01) {
-          this.set(j, ICE, m[i] - 1);
-        } else if (tj === STEAM && rnd() < 0.2) this.set(j, WATER);
+        if ((tj === WATER || (tj === SALTWATER && rnd() < 0.3)) && m[i] > 0 && rnd() < 0.01) this.set(j, ICE, m[i] - 1);
+        else if (tj === STEAM && rnd() < 0.2) this.set(j, WATER);
         return;
       }
       case METAL: {
         if (m[i] > 0) {
           if (m[i] === 10) {
-            const { S, SD, UP, DN } = this;
-            for (const n of [UP[i], DN[i], SD[i * S], SD[i * S + 1], S > 2 ? SD[i * S + 2] : -1, S > 2 ? SD[i * S + 3] : -1]) {
+            for (const n of this.allNb(i)) {
               if (n < 0) continue;
-              if (t[n] === METAL && m[n] === 0) {
-                m[n] = 11; // becomes 10 next tick (it may not have run yet this tick)
-              } else if (t[n] !== METAL) this.heat(n, 0.4);
+              if (t[n] === METAL && m[n] === 0) m[n] = 11;
+              else if (t[n] !== METAL) this.heat(n, 0.4);
             }
           }
           m[i]--;
+          this.touch(i);
         }
         return;
       }
@@ -898,9 +1095,9 @@ export class World {
           if (tj !== EMPTY && tj !== CLONE && tj !== VOID && tj !== BOLT) m[i] = tj;
         } else if (tj === EMPTY && rnd() < 0.25) this.place(j, m[i]);
         else if (tj === m[i] && LIQ[tj] && rnd() < 0.15) {
-          // a liquid spring under pressure: push up through its own liquid to the surface
+          // a liquid spring under pressure pushes up through its own liquid to the surface
           let cur = j;
-          for (let k = 0; k < 250 && cur >= 0 && t[cur] === tj; k++) cur = this.UP[cur];
+          for (let k = 0; k < 600 && cur >= 0 && t[cur] === tj; k++) cur = this.up(cur);
           if (cur >= 0 && (t[cur] === EMPTY || (tj === LAVA && (t[cur] === STONE || t[cur] === ASH || t[cur] === GRAVEL)))) this.place(cur, tj);
         }
         return;
@@ -921,45 +1118,128 @@ export class World {
         if (j >= 0 && !TOUGH[t[j]] && t[j] !== VIRUS && t[j] !== FIRE && rnd() < 0.12) this.set(j, VIRUS, 0);
         return;
       }
-      case STONE:
-      case GLASS:
-      case WOOD:
-      case TNT:
+      case SNOWBLOCK: {
+        const j = this.nb(i);
+        if (j >= 0 && FIRELIKE[t[j]] && t[j] !== CAMPFIRE && rnd() < 0.1) this.set(i, WATER);
         return;
+      }
     }
   }
 
-  // Creatures ---------------------------------------------------------------------------------------------------
+  // Animals ------------------------------------------------------------------------------------------------------
   critter(i, a) {
     switch (a) {
-      case ANT:
-        return this.ant(i);
-      case WORM:
-        return this.worm(i);
+      case ANT: return this.ant(i);
+      case WORM: return this.worm(i);
       case BEE:
-        return this.bee(i);
-      case FISH:
-        return this.fish(i);
-      case FIREFLY:
-        return this.firefly(i);
+      case BIRD: return this.flyer(i, a);
+      case FIREFLY: return this.firefly(i);
+      case FISH: return this.fish(i);
+      case FROG: return this.frog(i);
+      case RABBIT:
+      case DEER:
+      case WOLF: return this.grazer(i, a);
+      case PERSON: return this.person(i);
     }
   }
 
-  // ant m: bits 0-1 heading (side index), bit 2 carrying, bit 3 carrying sand (else soil), bits 4-7 time in water
-  ant(i) {
-    const { t, m, S, SD, UP, DN } = this;
-    let mm = m[i];
-    const d = DN[i];
+  // Falls, swims up, drowns slowly. Returns -1 if the creature is gone, the new index if it moved, i if it
+  // stands on solid ground.
+  landPhysics(i, canSwim) {
+    const { t } = this;
+    const d = this.dn(i);
     const under = d >= 0 ? t[d] : STONE;
-    if (LIQ[under] || WET[t[UP[i] >= 0 ? UP[i] : i]]) {
-      // drowning: try to swim up
+    const u = this.up(i);
+    const inLiquid = LIQ[under] || (u >= 0 && LIQ[t[u]]);
+    if (inLiquid) {
+      if (under === LAVA || (u >= 0 && t[u] === LAVA)) {
+        this.set(i, FIRE, 10);
+        return -1;
+      }
+      if (rnd() < (canSwim ? 0.001 : 0.01)) {
+        this.set(i, EMPTY);
+        return -1;
+      }
+      if (u >= 0 && (t[u] === EMPTY || LIQ[t[u]]) && rnd() < 0.6) {
+        this.swap(i, u);
+        return u;
+      }
+      const s = this.side(i);
+      if (s >= 0 && (t[s] === EMPTY || LIQ[t[s]])) {
+        this.swap(i, s);
+        return s;
+      }
+      return i;
+    }
+    if (under === EMPTY || GASK[under]) {
+      this.swap(i, d);
+      return d;
+    }
+    return i;
+  }
+
+  // Walk one step along heading dir over the surface: climb one step, avoid cliffs and water. Sets this.hd.
+  stroll(i, dir, avoidWater) {
+    const { t, S } = this;
+    this.hd = dir;
+    const n = this.sd(i, dir);
+    if (n < 0) {
+      this.hd = ri(S);
+      return i;
+    }
+    const tn = t[n];
+    if (tn === EMPTY || (GASK[tn] && tn !== FIRE)) {
+      const d2 = this.dn(n);
+      if (d2 >= 0) {
+        const t2 = t[d2];
+        if ((avoidWater && LIQ[t2]) || t2 === LAVA || t2 === FIRE) {
+          this.hd = ri(S);
+          return i;
+        }
+        if (t2 === EMPTY) {
+          const d3 = this.dn(d2);
+          if (d3 >= 0 && t[d3] === EMPTY && rnd() < 0.9) {
+            this.hd = ri(S);
+            return i;
+          }
+        }
+      }
+      this.swap(i, n);
+      return n;
+    }
+    const un = this.up(n), ui = this.up(i);
+    if (un >= 0 && ui >= 0 && t[un] === EMPTY && t[ui] === EMPTY && !LIQ[tn]) {
+      this.swap(i, un);
+      return un;
+    }
+    this.hd = ri(S);
+    return i;
+  }
+
+  // make a baby of type a next to i
+  breed(i, a, cap) {
+    if (this.counts[a] >= cap) return;
+    const s = this.side(i);
+    if (s >= 0 && this.t[s] === EMPTY) {
+      this.place(s, a);
+      this.counts[a]++;
+    }
+  }
+
+  // ant m: bits 0-1 heading, bit 2 carrying, bit 3 carrying sand (else soil), bits 4-7 time in water
+  ant(i) {
+    const { t, m, S } = this;
+    let mm = m[i];
+    const d = this.dn(i);
+    const under = d >= 0 ? t[d] : STONE;
+    const u = this.up(i);
+    if (LIQ[under] || (u >= 0 && WET[t[u]])) {
       const wet = (mm >> 4) + 1;
       if (wet > 14) {
         this.set(i, EMPTY);
         return;
       }
       m[i] = (mm & 15) | (wet << 4);
-      const u = UP[i];
       if (u >= 0 && rnd() < 0.5 && (t[u] === EMPTY || LIQ[t[u]])) this.swap(i, u);
       return;
     }
@@ -967,47 +1247,38 @@ export class World {
       this.swap(i, d);
       return;
     }
-    if (rnd() < 0.4) return; // ants pause
+    if (rnd() < 0.4) return;
     let dir = (mm & 3) % S;
-    if (dir >= S) dir = 0;
     const carrying = mm & 4;
-    // eat
     const j = this.nb(i);
     if (j >= 0) {
       const tj = t[j];
       if ((tj === HONEY || tj === SEED || (tj === LEAF && rnd() < 0.2)) && rnd() < 0.05) {
         this.set(j, EMPTY);
-        if (tj === HONEY && this.counts[ANT] < 500 && rnd() < 0.4) {
-          const e = this.side(i);
-          if (e >= 0 && t[e] === EMPTY) this.set(e, ANT, ri(S));
-        }
+        if (tj === HONEY && rnd() < 0.4) this.breed(i, ANT, 800);
       }
     }
-    // drop what we carry once we're out in the open
-    if (carrying && UP[i] >= 0 && t[UP[i]] === EMPTY && rnd() < 0.2) {
-      const s = SD[i * S + ((dir + 1) % S)];
-      const spot = s >= 0 && t[s] === EMPTY ? s : UP[i];
+    if (carrying && u >= 0 && t[u] === EMPTY && rnd() < 0.2) {
+      const s = this.sd(i, (dir + 1) % S);
+      const spot = s >= 0 && t[s] === EMPTY ? s : u;
       this.set(spot, mm & 8 ? SAND : DIRT);
       mm &= ~12;
     }
-    const n = SD[i * S + dir];
-    if (n < 0) {
-      dir = ri(S);
-    } else {
+    const n = this.sd(i, dir);
+    if (n < 0) dir = ri(S);
+    else {
       const tn = t[n];
       if (tn === EMPTY) {
         this.swap(i, n);
         i = n;
       } else if ((tn === DIRT || tn === SAND || tn === MUD) && !carrying && rnd() < 0.35) {
-        // dig: pick the grain up and step into the hole
         mm |= 4 | (tn === SAND ? 8 : 0);
         this.set(n, EMPTY);
         this.swap(i, n);
         i = n;
       } else {
-        // climb a step, or turn around
-        const un = UP[n];
-        const ui = UP[i];
+        const un = this.up(n);
+        const ui = this.up(i);
         if (un >= 0 && ui >= 0 && t[un] === EMPTY && t[ui] === EMPTY && rnd() < 0.7) {
           this.swap(i, un);
           i = un;
@@ -1020,12 +1291,12 @@ export class World {
       }
     }
     if (rnd() < 0.03) dir = ri(S);
-    m[i] = (mm & ~3 & 15) | (dir & 3);
+    m[i] = (mm & 12) | (dir & 3);
   }
 
   worm(i) {
-    const { t, m, DN } = this;
-    const d = DN[i];
+    const { t } = this;
+    const d = this.dn(i);
     if (d >= 0 && (t[d] === EMPTY || GASK[t[d]])) {
       this.swap(i, d);
       return;
@@ -1036,28 +1307,41 @@ export class World {
     const tj = t[j];
     if (tj === SAND && rnd() < 0.01) this.set(j, DIRT);
     else if (tj === ASH && rnd() < 0.1) this.set(j, DIRT);
-    else if (tj === DIRT || tj === MUD || tj === SAND || tj === ASH) {
-      this.swap(i, j); // burrow: soil slides in behind
-    } else if (tj === EMPTY && j !== this.UP[i] && rnd() < 0.3) this.swap(i, j);
+    else if (tj === DIRT || tj === MUD || tj === SAND || tj === ASH || tj === CLAY) this.swap(i, j);
+    else if (tj === EMPTY && j !== this.up(i) && rnd() < 0.3) this.swap(i, j);
   }
 
-  // bee m: bit 0 carrying pollen; v = bee id, used to pick a flower to head for
-  bee(i) {
-    const { t, m, v, S, SD, UP, DN, pos } = this;
-    // water and fire end a bee
+  // Bees head for flowers and spread seeds and honey; birds roam just above the ground eating seeds and bugs.
+  // m bit 0: bee carrying pollen.
+  flyer(i, a) {
+    const { t, m, v } = this;
     const j = this.nb(i);
     if (j >= 0) {
       const tj = t[j];
-      if (tj === FLOWER && !(m[i] & 1) && rnd() < 0.3) m[i] |= 1;
       if (WET[tj] && rnd() < 0.3) {
         this.set(i, EMPTY);
         return;
       }
+      if (a === BEE) {
+        if (tj === FLOWER && !(m[i] & 1) && rnd() < 0.3) m[i] |= 1;
+      } else {
+        const tasty = tj === SEED || tj === ANT || tj === BEE || tj === WORM || tj === FIREFLY || (tj === BUSH && m[j] >= 200) || (tj === CROP && m[j] >= 250);
+        if (tasty && rnd() < 0.05) {
+          if (tj === BUSH || tj === CROP) {
+            m[j] = 0;
+            this.touch(j);
+          } else this.set(j, EMPTY);
+          if (rnd() < 0.15) this.breed(i, BIRD, 300);
+        }
+        if (rnd() < 0.0003) {
+          this.set(i, EMPTY); // old age
+          return;
+        }
+      }
     }
     if (rnd() < 0.15) return;
-    const pollen = m[i] & 1;
-    if (pollen) {
-      const d = DN[i];
+    if (a === BEE && m[i] & 1) {
+      const d = this.dn(i);
       if (d >= 0 && t[d] === EMPTY) {
         if (rnd() < 0.008) {
           this.set(d, SEED);
@@ -1065,25 +1349,29 @@ export class World {
         } else if (rnd() < 0.003) this.set(d, HONEY);
       }
     }
-    // choose a move: toward a flower if not carrying, otherwise wander
+    let target = -1;
+    if (a === BEE && !(m[i] & 1) && this.nFlowers > 0) target = this.flowers[(v[i] * 131 + (this.tick >> 7)) % this.nFlowers];
+    let height = 0;
+    if (a === BIRD) {
+      let q = this.dn(i);
+      while (q >= 0 && t[q] === EMPTY && height < 8) {
+        height++;
+        q = this.dn(q);
+      }
+    }
+    const cand = this.allNb(i);
     let best = -1;
     let bestScore = 1e9;
-    const cand = [UP[i], DN[i]];
-    for (let s = 0; s < S; s++) cand.push(SD[i * S + s]);
-    let tx = 0, ty = 0, tz = 0, haveTarget = false;
-    if (!pollen && this.nFlowers > 0) {
-      const f = this.flowers[(v[i] * 131 + (this.tick >> 7)) % this.nFlowers];
-      tx = pos[f * 3]; ty = pos[f * 3 + 1]; tz = pos[f * 3 + 2];
-      haveTarget = true;
-    }
-    for (const c of cand) {
+    for (let k = 0; k < cand.length; k++) {
+      const c = cand[k];
       if (c < 0 || t[c] !== EMPTY) continue;
-      let score = rnd() * (haveTarget ? 1.5 : 10);
-      if (haveTarget) {
-        const dx = pos[c * 3] - tx, dy = pos[c * 3 + 1] - ty, dz = pos[c * 3 + 2] - tz;
-        score += Math.sqrt(dx * dx + dy * dy + dz * dz);
+      let score = rnd() * (target >= 0 ? 1.5 : 10);
+      if (target >= 0) score += Math.sqrt(this.dist2(c, target));
+      if (k === 0 && this.up(c) < 0) score += 5;
+      if (a === BIRD) {
+        if (k === 0 && height > 5) score += 8;
+        if (k === 1 && height < 2) score += 8;
       }
-      if (c === UP[i] && this.UP[c] < 0) score += 5; // don't stick to the sky
       if (score < bestScore) {
         bestScore = score;
         best = c;
@@ -1094,12 +1382,13 @@ export class World {
 
   // fish m: heading in bits 0-1, out-of-water time in bits 2-7
   fish(i) {
-    const { t, m, S, SD, UP, DN } = this;
+    const { t, m, S } = this;
     const isW = (x) => x === WATER || x === SALTWATER;
     let mm = m[i];
-    const inWater = isW(t[UP[i] >= 0 ? UP[i] : i]) || isW(t[DN[i] >= 0 ? DN[i] : i]) || isW(t[SD[i * S] >= 0 ? SD[i * S] : i]) || isW(t[SD[i * S + 1] >= 0 ? SD[i * S + 1] : i]);
+    let inWater = false;
+    for (const n of this.allNb(i)) if (n >= 0 && isW(t[n])) inWater = true;
     if (!inWater) {
-      const d = DN[i];
+      const d = this.dn(i);
       if (d >= 0 && (t[d] === EMPTY || GASK[t[d]])) {
         this.swap(i, d);
         return;
@@ -1110,7 +1399,6 @@ export class World {
         return;
       }
       m[i] = (mm & 3) | (dry << 2);
-      // flop
       if (rnd() < 0.1) {
         const s = this.side(i);
         if (s >= 0 && (t[s] === EMPTY || isW(t[s]))) this.swap(i, s);
@@ -1122,29 +1410,33 @@ export class World {
       m[i] = mm;
       return;
     }
-    // eat and breed
     const j = this.nb(i);
     if (j >= 0) {
       const tj = t[j];
       if ((tj === KELP || tj === SEED) && rnd() < 0.01) this.set(j, WATER);
-      if (tj === FISH && rnd() < 0.004 && this.counts[FISH] < 250) {
+      if (tj === FISH && rnd() < 0.004 && this.counts[FISH] < 800) {
         const k = this.nb(i);
-        if (k >= 0 && isW(t[k])) this.set(k, FISH, ri(S));
+        if (k >= 0 && isW(t[k])) {
+          this.place(k, FISH);
+          this.counts[FISH]++;
+        }
       }
     }
     let dir = mm % S;
-    let to = SD[i * S + dir];
+    let to = this.sd(i, dir);
     const r = rnd();
-    if (r < 0.15) to = UP[i];
-    else if (r < 0.3) to = DN[i];
-    if (to >= 0 && isW(t[to])) this.swap(i, to), (i = to);
-    else dir = ri(S);
+    if (r < 0.15) to = this.up(i);
+    else if (r < 0.3) to = this.dn(i);
+    if (to >= 0 && isW(t[to])) {
+      this.swap(i, to);
+      i = to;
+    } else dir = ri(S);
     if (rnd() < 0.05) dir = ri(S);
     m[i] = dir & 3;
   }
 
   firefly(i) {
-    const { t, UP } = this;
+    const { t } = this;
     if (rnd() < 0.5) return;
     const j = this.nb(i);
     if (j < 0) return;
@@ -1152,38 +1444,336 @@ export class World {
       this.set(i, EMPTY);
       return;
     }
-    if (t[j] === EMPTY && !(j === UP[i] && UP[j] < 0)) this.swap(i, j);
+    if (t[j] === EMPTY && !(j === this.up(i) && this.up(j) < 0)) this.swap(i, j);
+  }
+
+  // frog m: heading bits 0-1, dryness bits 2-7
+  frog(i) {
+    const { t, m, S } = this;
+    const p = this.landPhysics(i, true);
+    if (p !== i) return;
+    if (rnd() < 0.6) return;
+    const mm = m[i];
+    const wetNear = this.near(i, (x) => WET[x] === 1, 6);
+    const dry = wetNear ? 0 : (mm >> 2) + (rnd() < 0.2 ? 1 : 0);
+    if (dry > 60) {
+      this.set(i, EMPTY);
+      return;
+    }
+    const j = this.nb(i);
+    if (j >= 0 && (t[j] === ANT || t[j] === BEE || t[j] === FIREFLY) && rnd() < 0.3) {
+      this.set(j, EMPTY);
+      if (wetNear && rnd() < 0.25) this.breed(i, FROG, 300);
+    }
+    let dir = (mm & 3) % S;
+    const u = this.up(i);
+    if (rnd() < 0.3 && u >= 0 && t[u] === EMPTY) {
+      const f = this.sd(u, dir);
+      if (f >= 0 && t[f] === EMPTY) {
+        this.swap(i, f);
+        i = f;
+      }
+    } else {
+      i = this.stroll(i, dir, false);
+      dir = this.hd;
+    }
+    if (rnd() < 0.1) dir = ri(S);
+    m[i] = (dir & 3) | (Math.min(63, dry) << 2);
+  }
+
+  // rabbits, deer and wolves. m: heading bits 0-1, hunger bits 2-7 (0..63)
+  grazer(i, a) {
+    const { t, m, S } = this;
+    const p = this.landPhysics(i, a !== RABBIT);
+    if (p !== i) return;
+    if (rnd() < (a === RABBIT ? 0.5 : a === DEER ? 0.6 : 0.4)) return;
+    const mm = m[i];
+    let hunger = mm >> 2;
+    if (rnd() < (a === WOLF ? 0.03 : 0.02)) hunger++;
+    if (hunger > 63 || rnd() < 0.00008) {
+      this.set(i, EMPTY);
+      return;
+    }
+    const dI = this.dn(i);
+    const j = rnd() < 0.5 ? this.nb(i) : dI >= 0 ? this.nb(dI) : -1;
+    if (j >= 0 && j !== i) {
+      const tj = t[j];
+      let ate = false;
+      if (a === WOLF) {
+        if ((tj === RABBIT || tj === DEER || (tj === PERSON && rnd() < 0.05)) && rnd() < 0.4) {
+          this.set(j, EMPTY);
+          ate = true;
+        }
+      } else if (tj === GRASS || tj === FLOWER || (tj === LEAF && a === DEER) || tj === MUSHROOM) {
+        if (rnd() < 0.15) {
+          this.set(j, EMPTY);
+          ate = true;
+        }
+      } else if ((tj === BUSH && m[j] >= 200) || (tj === CROP && m[j] >= 200)) {
+        m[j] = 0;
+        this.touch(j);
+        ate = true;
+      }
+      if (ate) {
+        hunger = Math.max(0, hunger - (a === WOLF ? 40 : 12));
+        const cap = a === RABBIT ? 900 : a === DEER ? 500 : 150;
+        if (hunger < 20 && rnd() < (a === RABBIT ? 0.12 : a === DEER ? 0.06 : 0.25)) this.breed(i, a, cap);
+      }
+    }
+    let dir = (mm & 3) % S;
+    i = this.stroll(i, dir, true);
+    dir = this.hd;
+    if (rnd() < 0.08) dir = ri(S);
+    m[i] = (dir & 3) | (Math.min(63, hunger) << 2);
+  }
+
+  // People ---------------------------------------------------------------------------------------------------------
+  // m: heading bits 0-1, carrying bits 2-4, hunger bits 5-7
+  person(i) {
+    const { t, m, S, civ } = this;
+    const p = this.landPhysics(i, true);
+    if (p !== i) return;
+    if (rnd() < 0.45) return;
+    const mm = m[i];
+    let dir = (mm & 3) % S;
+    let carry = (mm >> 2) & 7;
+    let hunger = mm >> 5;
+    const era = civ.era;
+    if (rnd() < 0.003) hunger++;
+    civ.xp += 0.012 + 0.004 * era; // everyday learning: more people, faster progress
+    if (hunger > 7 || rnd() < 0.00002) {
+      this.set(i, EMPTY); // starved, or old age
+      return;
+    }
+    const d = this.dn(i);
+    const under = d >= 0 ? t[d] : STONE;
+    // look around: a neighbour of us, or of the ground beside us
+    let j = this.nb(i);
+    if (rnd() < 0.4) {
+      const s = this.side(i);
+      if (s >= 0) j = rnd() < 0.5 ? s : this.dn(s);
+    }
+    if (hunger >= 2 && j >= 0 && !FOODISH[t[j]]) {
+      // hungry: look a little further for game, fish, berries or ripe wheat
+      for (let k = 0; k < 3; k++) {
+        const sq = this.side(i);
+        const q = this.nb(sq >= 0 ? sq : i);
+        if (q >= 0 && FOODISH[t[q]]) {
+          j = q;
+          break;
+        }
+      }
+    }
+    if (j >= 0) {
+      const tj = t[j];
+      let food = 0;
+      if (tj === BUSH && m[j] >= 200) {
+        m[j] = 0;
+        this.touch(j);
+        food = 2;
+      } else if (tj === CROP && m[j] >= 250) {
+        m[j] = 0;
+        this.touch(j);
+        food = 3;
+      } else if ((tj === RABBIT || tj === DEER) && rnd() < 0.5) {
+        this.set(j, EMPTY);
+        food = 4;
+      } else if (tj === FISH && rnd() < 0.2) {
+        this.set(j, WATER);
+        food = 3;
+      } else if ((tj === FLOWER || tj === MUSHROOM || tj === HONEY || tj === SEED || (tj === LEAF && hunger > 3)) && hunger > 1 && rnd() < 0.3) {
+        this.set(j, EMPTY);
+        food = 1;
+      }
+      if (food) {
+        hunger = 0;
+        civ.xp += food;
+        // well fed near a hearth or home, families grow
+        const settled = this.near(i, (x) => FIRELIKE[x] === 1 || BUILT[x] === 1, 6);
+        if (rnd() < (settled ? 0.3 : 0.12) + 0.03 * era) this.breed(i, PERSON, 3000);
+      } else if (carry === C_NONE && j !== d) {
+        // gather building stuff from what is around
+        let got = 0;
+        if (tj === TRUNK || tj === WOOD) got = C_WOOD;
+        else if (tj === GRAVEL || (tj === STONE && era >= 1)) got = C_STONE;
+        else if (tj === SNOW || tj === ICE) got = C_SNOW;
+        else if (tj === CLAY || tj === MUD || (tj === DIRT && rnd() < 0.2)) got = C_EARTH;
+        else if (tj === SAND && era >= 2 && rnd() < 0.3) got = C_SAND;
+        else if (tj === ORE && era >= 2) got = C_ORE;
+        else if (tj === COAL && era >= 2) got = C_COAL;
+        if (got && rnd() < 0.3) {
+          this.set(j, EMPTY);
+          carry = got;
+          civ.xp += got >= C_ORE ? 3 : 1;
+        }
+      } else if (carry === C_NONE && j === d && era >= 2 && (tj === STONE || tj === ORE || tj === COAL) && rnd() < 0.01) {
+        this.set(d, EMPTY); // mining down
+        carry = tj === ORE ? C_ORE : tj === COAL ? C_COAL : C_STONE;
+        civ.xp += 2;
+      }
+    }
+    if (hunger <= 1 && rnd() < 0.0008 && this.near(i, (x) => FIRELIKE[x] === 1 || BUILT[x] === 1, 5)) this.breed(i, PERSON, 3000);
+    // craft, fuel and build with what we carry
+    if (carry !== C_NONE && rnd() < 0.08) {
+      const done = this.useCarry(i, carry, era);
+      if (done) {
+        carry = C_NONE;
+        civ.xp += done;
+      }
+    }
+    // farming: plant wheat on soil beside us, near water
+    if (era >= 1 && rnd() < 0.02) {
+      const s = this.side(i);
+      if (s >= 0 && t[s] === EMPTY) {
+        const ds = this.dn(s);
+        if (ds >= 0 && (t[ds] === DIRT || t[ds] === GRASS || t[ds] === MUD) && this.near(i, (x) => FIRELIKE[x] === 1 || BUILT[x] === 1 || x === CROP || WET[x] === 1, 8)) {
+          if (t[ds] === GRASS) this.set(ds, DIRT);
+          this.set(s, CROP, 0);
+          civ.xp += 2;
+        }
+      }
+    }
+    // roads and lamps in towns
+    if (era >= 3 && d >= 0 && (under === GRASS || under === DIRT) && rnd() < 0.01 && this.near(i, (x) => BUILT[x] === 1, 6)) this.set(d, ROAD);
+    if (era >= 3 && under === ROAD && rnd() < 0.0015) {
+      const s = this.side(i);
+      if (s >= 0 && t[s] === EMPTY && !this.near(i, (x) => x === LAMP, 6)) this.set(s, LAMP);
+    }
+    // walk, staying close to home
+    const atHome = this.near(i, (x) => BUILT[x] === 1 || x === CROP, 4);
+    const before = i;
+    i = this.stroll(i, dir, true);
+    dir = this.hd;
+    if (i === before && carry === C_NONE && era >= 2 && rnd() < 0.1) {
+      // blocked: tunnel into the hillside for stone, ore and coal
+      const n = this.sd(i, (mm & 3) % S);
+      if (n >= 0 && (t[n] === STONE || t[n] === ORE || t[n] === COAL)) {
+        carry = t[n] === ORE ? C_ORE : t[n] === COAL ? C_COAL : C_STONE;
+        this.set(n, EMPTY);
+        civ.xp += 2;
+      }
+    }
+    if (rnd() < (atHome ? 0.25 : 0.04)) dir = ri(S);
+    m[i] = (dir & 3) | (carry << 2) | (Math.min(7, hunger) << 5);
+  }
+
+  // Returns knowledge earned if the carried thing was used up.
+  useCarry(i, carry, era) {
+    const { t, m } = this;
+    const hasFire = this.near(i, (x) => FIRELIKE[x] === 1, 5);
+    // a free spot beside us on solid ground (or on top of a wall)
+    const s = this.side(i);
+    if (s < 0) return 0;
+    let spot = -1;
+    if (t[s] === EMPTY) {
+      const ds = this.dn(s);
+      if (ds >= 0 && t[ds] !== EMPTY && !FLUID[t[ds]] && !CRITTER[t[ds]] && t[ds] !== CROP) spot = s;
+    } else if (WALL[t[s]] && rnd() < 0.6) {
+      // add to the wall beside us: find its top
+      let q = s;
+      for (let k = 0; k < 8 && q >= 0 && WALL[t[q]]; k++) q = this.up(q);
+      if (q >= 0 && t[q] === EMPTY) spot = q;
+    }
+    const j = this.nb(i);
+    const tj = j >= 0 ? t[j] : EMPTY;
+    if (carry === C_WOOD) {
+      if (tj === CAMPFIRE && m[j] < 200) {
+        m[j] = 250;
+        return 2;
+      }
+      if (tj === FACTORY) {
+        m[j] = Math.min(250, m[j] + 40);
+        return 3;
+      }
+      if (!hasFire && spot >= 0 && rnd() < 0.5) {
+        this.place(spot, era >= 2 && rnd() < 0.5 ? FURNACE : CAMPFIRE);
+        return 3;
+      }
+    }
+    if (carry === C_COAL) {
+      if (tj === FACTORY) {
+        m[j] = 250;
+        return 6;
+      }
+      if (tj === CAMPFIRE) {
+        m[j] = 250;
+        return 2;
+      }
+      if (era >= 4 && spot >= 0 && this.near(i, (x) => WALL[x] === 1, 5) && rnd() < 0.3) {
+        this.place(spot, FACTORY);
+        return 10;
+      }
+    }
+    if ((carry === C_ORE || carry === C_SAND) && hasFire && spot >= 0) {
+      this.place(spot, carry === C_ORE ? METAL : GLASS);
+      return 8;
+    }
+    if (spot < 0) return 0;
+    // build with what we carry, shaped by what our people know
+    let block = 0;
+    if (carry === C_WOOD) block = LOGWALL;
+    else if (carry === C_STONE) block = era >= 3 ? BRICK : era >= 1 ? STONEWALL : 0;
+    else if (carry === C_SNOW) block = SNOWBLOCK;
+    else if (carry === C_EARTH) block = era >= 3 ? BRICK : era >= 1 ? ADOBE : 0;
+    if (!block) {
+      if (rnd() < 0.05) {
+        // no use for it yet: put it down
+        this.place(spot, carry === C_STONE ? GRAVEL : carry === C_SAND ? SAND : carry === C_EARTH ? DIRT : carry === C_COAL ? COAL : ORE);
+        return 0.0001;
+      }
+      return 0;
+    }
+    const below = this.dn(spot);
+    if (below >= 0 && (t[below] === ROOF || t[below] === THATCH)) return 0;
+    // how tall is the wall under this spot already?
+    let h = 0;
+    for (let q = below; q >= 0 && WALL[t[q]] && h < 9; q = this.dn(q)) h++;
+    if (h >= MAXH[era]) {
+      this.place(spot, era >= 3 ? ROOF : THATCH);
+      return 4;
+    }
+    this.place(spot, block);
+    return 3;
   }
 }
 
-// Build a flat world W x H. Cell i = y * W + x, y = 0 is the top row.
-export function makeFlat(W, H) {
-  const n = W * H;
-  const UP = new Int32Array(n), DN = new Int32Array(n), SD = new Int32Array(n * 2);
-  const pos = new Float32Array(n * 3);
-  for (let y = 0; y < H; y++)
-    for (let x = 0; x < W; x++) {
-      const i = y * W + x;
-      UP[i] = y > 0 ? i - W : -1;
-      DN[i] = y < H - 1 ? i + W : -1;
-      SD[i * 2] = x > 0 ? i - 1 : -1;
-      SD[i * 2 + 1] = x < W - 1 ? i + 1 : -1;
-      pos[i * 3] = x;
-      pos[i * 3 + 1] = -y;
-    }
-  const a = new Int32Array(n), b = new Int32Array(n);
-  let k = 0;
-  for (let y = H - 1; y >= 0; y--) {
-    for (let x = 0; x < W; x++) {
-      a[k] = y * W + x;
-      b[k] = y * W + (W - 1 - x);
-      k++;
-    }
+// ---------------------------------------------------------------------------------------------------------------
+// The flat world: W x H, cell i = y * W + x, y = 0 is the top row.
+export class FlatWorld extends World {
+  constructor(W, H) {
+    super(W * H, 2);
+    this.W = W;
+    this.H = H;
+    const n = W * H;
+    const a = new Int32Array(n), b = new Int32Array(n);
+    let k = 0;
+    for (let y = H - 1; y >= 0; y--)
+      for (let x = 0; x < W; x++) {
+        a[k] = y * W + x;
+        b[k] = y * W + (W - 1 - x);
+        k++;
+      }
+    this.orders = [a, b];
+    this.scale = W / 160;
+    this.fallSteps = Math.max(1, Math.round(W / 140));
+    this.rainRate = Math.max(1, Math.round(W / 60));
   }
-  const w = new World({ n, S: 2, UP, DN, SD, orders: [a, b], pos, kind: 'flat' });
-  w.W = W;
-  w.H = H;
-  w.spawnTop = () => ri(W);
-  w.rainRate = Math.max(1, Math.round(W / 60));
-  return w;
+  up(i) { return i >= this.W ? i - this.W : -1; }
+  dn(i) { return i < this.n - this.W ? i + this.W : -1; }
+  sd(i, s) {
+    const x = i % this.W;
+    return s === 0 ? (x > 0 ? i - 1 : -1) : x < this.W - 1 ? i + 1 : -1;
+  }
+  dist2(a, b) {
+    const W = this.W;
+    const dx = (a % W) - (b % W), dy = ((a / W) | 0) - ((b / W) | 0);
+    return dx * dx + dy * dy;
+  }
+  spawnTop() {
+    return ri(this.W);
+  }
+}
+
+export function makeFlat(W, H) {
+  return new FlatWorld(W, H);
 }
