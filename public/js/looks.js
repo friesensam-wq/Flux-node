@@ -1047,6 +1047,9 @@ const defs = [
         in: ['ss', 'ss'],
         p: {
           ...CAM3D,
+          style: 1,
+          crawl: 0,
+          field: 170,
           zoom: 0.52,
           depth: 1,
           thr: 0.15,
@@ -1340,8 +1343,11 @@ const defs = [
         p: { ...CAM3D, dim: 0, depth: 1, count: 320, size: 1.7, alpha: 0.45, boost: 0.9, thr: 0.3, spread: 0.5 },
       },
       { k: 'c2', type: 'composite', col: 4, row: 1, in: ['c1', 'sq'], p: { mode: 1, amount: 1 } },
-      { k: 'wl', type: 'wirelattice', col: 5, row: 0, in: ['c2', 'cw'], p: { ...CAM3D, depth: 1, thr: 0.34 } },
-      { k: 'ax', type: 'axes3d', col: 6, row: 0, in: ['wl', 'cw'], p: { ...CAM3D, depth: 1, thr: 0.34 } },
+      // the lattice follows the finished picture it is drawn over (ghost, swivelling bands and all): its lines run
+      // between points that move only where that picture moves, to boxes that stay still and show those parts
+      // enlarged. It shares the camera with the 3D nodes, so it doesn't also lean on its own
+      { k: 'wl', type: 'wirelattice', col: 5, row: 0, in: ['c2'], p: { ...CAM3D, style: 0, turn: 4, depth: 1, thr: 0.34, lean: 0 } },
+      { k: 'ax', type: 'axes3d', col: 6, row: 0, in: ['wl', 'c2'], p: { ...CAM3D, depth: 1, thr: 0.34 } },
       { k: 'out', type: 'output', col: 7, row: 0, in: ['ax'], p: { vig: 0.3 } },
     ],
   },

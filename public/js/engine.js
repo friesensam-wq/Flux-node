@@ -418,4 +418,68 @@ export class Engine {
     gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, tmpHolder.buf);
     return tmpHolder.buf;
   }
+  // The same small read for a node that needs one every frame, without making the CPU wait for the GPU.
+  // A few copies are kept on their way at once: each call asks for a new one and collects the oldest that the
+  // GPU says is finished, so a copy arrives on (nearly) every call, each a frame or two behind, and none is
+  // skipped. hold.fresh says whether one arrived on this call; hold.stamp is the stamp of the call that
+  // asked for it (pass the time, and it says when the picture was made). The first call reads straight away.
+  readSmallLater(rt, w, h, hold, stamp = 0) {
+    const gl = this.gl;
+    if (!gl.fenceSync) {
+      hold.fresh = true;
+      hold.stamp = stamp;
+      return this.readSmall(rt, w, h, hold);
+    }
+    if (!hold.rt || hold.rt.w !== w || hold.rt.h !== h) {
+      this.freeHold(hold);
+      this.readSmall(rt, w, h, hold);
+      // the buffers are given their storage just before each copy goes into them (below), not here
+      hold.ring = [0, 1, 2, 3].map(() => ({ pbo: gl.createBuffer(), fence: null, stamp: 0, seq: 0 }));
+      hold.seq = 0;
+      hold.fresh = true;
+      hold.stamp = stamp;
+      return hold.buf;
+    }
+    hold.fresh = false;
+    // collect the oldest copy on its way, if the GPU has finished it
+    let old = null;
+    for (const r of hold.ring) if (r.fence && (!old || r.seq < old.seq)) old = r;
+    if (old && gl.clientWaitSync(old.fence, 0, 0) !== gl.TIMEOUT_EXPIRED) {
+      gl.deleteSync(old.fence);
+      old.fence = null;
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, old.pbo);
+      gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, hold.buf);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      hold.fresh = true;
+      hold.stamp = old.stamp;
+    }
+    // and ask for the next one, if there is a free slot
+    const free = hold.ring.find(r => !r.fence);
+    if (free) {
+      this.pass('blit', BLIT, hold.rt, {}, { uT: rt.tex });
+      gl.bindFramebuffer(gl.FRAMEBUFFER, hold.rt.fbo);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, free.pbo);
+      // Fresh storage for every copy. Chrome keeps a shadow of each READ buffer from every fence and, in the
+      // versions current as this is written, reading it back does not release that shadow: only bufferData
+      // does. Writing into the same storage again would throw the shadow away with a performance warning in
+      // the console on every frame. The buffer is a few tens of kilobytes, so this costs nothing.
+      gl.bufferData(gl.PIXEL_PACK_BUFFER, w * h * 4, gl.STREAM_READ);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, 0);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      free.fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      free.stamp = stamp;
+      free.seq = ++hold.seq;
+    }
+    return hold.buf;
+  }
+  freeHold(hold) {
+    if (!hold) return;
+    const gl = this.gl;
+    for (const r of hold.ring || []) {
+      if (r.fence) gl.deleteSync(r.fence);
+      gl.deleteBuffer(r.pbo);
+    }
+    this.free(hold.rt);
+    hold.ring = hold.rt = null;
+  }
 }
