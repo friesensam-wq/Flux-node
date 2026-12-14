@@ -379,7 +379,8 @@ async function setMode(mode) {
   $('#tabFlat').setAttribute('aria-selected', mode === 'flat');
   $('#tabGlobe').setAttribute('aria-selected', mode === 'globe');
   $('#spinWrap').hidden = mode !== 'globe';
-  $('#handMode').hidden = mode !== 'globe';
+  $('#hint').hidden = mode !== 'globe';
+  if (mode === 'globe') setTimeout(() => ($('#hint').style.opacity = 0), 7000);
   if (mode === 'globe' && !globe) {
     $('#loading').hidden = false;
     globeLoading = globeLoading || import('./globe.js');
@@ -402,7 +403,6 @@ async function setMode(mode) {
 }
 $('#tabFlat').onclick = () => setMode('flat');
 $('#tabGlobe').onclick = () => setMode('globe');
-$('#spin').onclick = () => globe && setHand(globe.mode === 'paint' ? 'spin' : 'paint');
 $('#zoomIn').onclick = () => globe && globe.zoomBy(0.6);
 $('#zoomOut').onclick = () => globe && globe.zoomBy(1.6);
 $('#autospin').onclick = () => {
@@ -557,17 +557,5 @@ $('#visit').onclick = () => {
   globe.autoSpin = false;
   globe.lookAt(cell >> w.SH, 0.06);
 };
-
-// the Paint / Turn switch on the planet
-function setHand(m) {
-  if (!globe) return;
-  globe.mode = m;
-  $('#handPaint').setAttribute('aria-pressed', m === 'paint');
-  $('#handTurn').setAttribute('aria-pressed', m === 'spin');
-  $('#spin').textContent = m === 'paint' ? 'Finger paints' : 'Finger spins';
-  $('#spin').setAttribute('aria-pressed', m === 'spin');
-}
-$('#handPaint').onclick = () => setHand('paint');
-$('#handTurn').onclick = () => setHand('spin');
 
 window.grainworld = { state, flat, T, get globe() { return globe; }, setMode };

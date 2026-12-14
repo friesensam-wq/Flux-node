@@ -20,9 +20,7 @@ h1 i{display:inline-block;width:30px;height:30px;background:linear-gradient(#ffd
 .modes button{border:0;background:none;padding:8px 14px;min-height:40px;border-radius:7px;cursor:pointer;color:var(--mute)}
 .modes button[aria-selected=true]{background:var(--acc);color:#1a1530;font-weight:700}
 main{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;padding:0 16px 16px;max-width:1400px;margin:0 auto}
-.hand{position:absolute;top:8px;right:8px;display:flex;background:rgba(10,10,30,.75);border:2px solid var(--line);border-radius:10px;overflow:hidden;z-index:2}
-.hand button{min-height:40px;padding:6px 14px;font:inherit;font-size:14px;color:var(--mute);background:none;border:0;cursor:pointer}
-.hand button[aria-pressed=true]{background:var(--acc);color:#1a1530}
+.hint{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);background:rgba(10,10,30,.78);border:2px solid var(--line);border-radius:10px;padding:6px 12px;font-size:13px;color:var(--ink);white-space:nowrap;pointer-events:none;transition:opacity .6s}
 #stage{position:relative;height:min(54vh,640px);min-height:300px;display:grid;place-items:center;background:#070818;border:2px solid var(--line);border-radius:12px;overflow:hidden}
 #flat{image-rendering:pixelated;touch-action:none;display:block;cursor:crosshair}
 #globe{position:absolute;inset:0;width:100%;height:100%;touch-action:none;display:none;cursor:crosshair}
@@ -88,10 +86,8 @@ label.sel{display:flex;flex-direction:column;font-size:13px;color:var(--mute);ga
   <section>
     <div id="stage">
       <canvas id="flat" aria-label="Flat world: touch and drag to place the chosen element"></canvas>
-      <canvas id="globe" aria-label="Planet: touch to place, two fingers to spin and zoom"></canvas>
-      <div id="handMode" class="hand" role="group" aria-label="What one finger does" hidden>
-        <button id="handPaint" aria-pressed="true">Paint</button><button id="handTurn" aria-pressed="false">Turn</button>
-      </div>
+      <canvas id="globe" aria-label="Planet: drag to turn, pinch to zoom, press and hold to place the chosen element"></canvas>
+      <div id="hint" class="hint" hidden>Drag to turn · Pinch to zoom · Press and hold to pour</div>
       <div id="loading" hidden>Building your planet…</div>
       <div id="toast" hidden role="status"></div>
     </div>
@@ -137,11 +133,10 @@ label.sel{display:flex;flex-direction:column;font-size:13px;color:var(--mute);ga
       <span id="spinWrap" class="tools" hidden>
         <button class="btn" id="zoomIn" aria-label="Zoom in">Zoom in</button>
         <button class="btn" id="zoomOut" aria-label="Zoom out">Zoom out</button>
-        <button class="btn" id="spin" aria-pressed="false">Finger paints</button>
         <button class="btn" id="autospin" aria-pressed="true">Slow spin</button>
       </span>
     </div>
-    <p class="help">Drag to pour. Hold still to keep pouring. Planet: two fingers (or right-drag) spin and zoom; switch to “Finger spins” to turn it with one finger. Seeds need soil and nearby water; bees spread flowers; wolves hunt rabbits and deer. People (Planet works best) start in the Stone Age and advance as they gather, hunt, farm, mine and build: give them trees, stone, clay, ore and coal nearby and they will use it.</p>
+    <p class="help">Drag to pour. Hold still to keep pouring. Planet: drag with one finger to turn and travel around it, pinch with two fingers to zoom, and press and hold to pour (keep holding and move to pour along a path). Seeds need soil and nearby water; bees spread flowers; wolves hunt rabbits and deer. People (Planet works best) start in the Stone Age and advance as they gather, hunt, farm, mine and build: give them trees, stone, clay, ore and coal nearby and they will use it.</p>
   </section>
 </main>
 <script type="module" src="./app.js"></script>

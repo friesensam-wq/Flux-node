@@ -959,8 +959,11 @@ export class Globe {
     }
   }
 
+  // Touch: one finger drags to turn, two fingers pinch to zoom, press and hold to pour. Mouse: drag turns,
+  // hold pours, wheel zooms, right-drag always turns.
   bindPointer() {
     const el = this.canvas;
+    const HOLD = 280, SLOP = 9;
     let pinch = null;
     let lastPaint = 0;
     const spin = (dx, dy) => {
@@ -968,11 +971,11 @@ export class Globe {
       this.yaw -= dx * k;
       this.pitch = Math.max(-1.45, Math.min(1.45, this.pitch + dy * k));
     };
-    const paint = (e) => {
+    const paint = (x, y) => {
       const now = performance.now();
       if (now - lastPaint < 80) return;
       lastPaint = now;
-      const hit = this.pick(e.clientX, e.clientY);
+      const hit = this.pick(x, y);
       if (!hit) return;
       const { type, tool, size } = this.opts.getTool();
       this.paintAt(hit, type, size, tool);
@@ -981,16 +984,15 @@ export class Globe {
       this.alt = Math.max(this.minAlt, Math.min(this.maxAlt, this.alt * f));
     };
     el.addEventListener('pointerdown', (e) => {
-      el.setPointerCapture(e.pointerId);
+      try {
+        el.setPointerCapture(e.pointerId);
+      } catch {}
       this.lastTouch = performance.now();
-      this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, btn: e.button });
+      this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t0: performance.now(), mode: e.button === 0 ? 'wait' : 'turn' });
       if (this.pointers.size === 2) {
         const [a, b] = [...this.pointers.values()];
-        pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
-      } else if (this.mode === 'paint' && e.button === 0) {
-        this.opts.onPaintStart();
-        lastPaint = 0;
-        paint(e);
+        for (const p of this.pointers.values()) p.mode = 'pinch';
+        pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) };
       }
     });
     el.addEventListener('pointermove', (e) => {
@@ -1002,19 +1004,22 @@ export class Globe {
       p.y = e.clientY;
       if (this.pointers.size >= 2 && pinch) {
         const [a, b] = [...this.pointers.values()];
-        const d = Math.hypot(a.x - b.x, a.y - b.y);
-        zoom(pinch.d / Math.max(10, d));
-        pinch.d = Math.max(10, d);
-        const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
-        spin(mx - pinch.mx, my - pinch.my);
-        pinch.mx = mx;
-        pinch.my = my;
-      } else if (this.mode === 'spin' || p.btn === 2 || p.btn === 1) spin(dx, dy);
-      else paint(e);
+        const d = Math.max(10, Math.hypot(a.x - b.x, a.y - b.y));
+        zoom(pinch.d / d);
+        pinch.d = d;
+        return;
+      }
+      if (p.mode === 'wait' && Math.hypot(p.x - p.sx, p.y - p.sy) > SLOP) p.mode = 'turn';
+      if (p.mode === 'turn') spin(dx, dy);
+      else if (p.mode === 'paint') paint(p.x, p.y);
     });
     const up = (e) => {
+      const p = this.pointers.get(e.pointerId);
       this.pointers.delete(e.pointerId);
       if (this.pointers.size < 2) pinch = null;
+      // the finger left after a pinch only turns
+      for (const q of this.pointers.values()) if (q.mode === 'pinch') q.mode = 'turn';
+      if (p && p.mode === 'paint') this.holding = false;
     };
     el.addEventListener('pointerup', up);
     el.addEventListener('pointercancel', up);
@@ -1029,11 +1034,20 @@ export class Globe {
       { passive: false },
     );
     this.zoomBy = zoom;
+    // called every frame: a finger held still long enough starts pouring, and keeps pouring while held
     this.holdPaint = () => {
-      if (this.mode !== 'paint' || this.pointers.size !== 1) return;
-      for (const p of this.pointers.values()) if (p.btn === 0) paint({ clientX: p.x, clientY: p.y });
+      if (this.pointers.size !== 1) return;
+      const now = performance.now();
+      for (const p of this.pointers.values()) {
+        if (p.mode === 'wait' && now - p.t0 > HOLD) {
+          p.mode = 'paint';
+          this.holding = true;
+          this.opts.onPaintStart();
+          lastPaint = 0;
+          if (navigator.vibrate) navigator.vibrate(12);
+        }
+        if (p.mode === 'paint') paint(p.x, p.y);
+      }
     };
   }
-}
-
-export { ERAS };
+};
