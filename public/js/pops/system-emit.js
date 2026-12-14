@@ -1,5 +1,5 @@
 // Particles: the System nodes (Particle system, Multi spawn, Group) and the Emitters.
-import { R, S, C, B, G } from '../kit.js';
+import { R, S, C, B, G, W } from '../kit.js';
 import {
   popDef,
   opDef,
@@ -173,6 +173,78 @@ const PIC_LOOK = [
   R('usepic', "Take the picture's colour", 0, 1, 1),
   R('bright', 'Brightness', 0.3, 3, 1.2),
 ];
+// Where the picture emitter puts particles: bright parts, dark parts, anywhere, or on edges (0 to 1).
+const PIC_WHERE = `(int(p_where+.5)==0? smoothstep(p_thr-.08,p_thr+.08,luma(texture(uIn1,uv).rgb))
+      : int(p_where+.5)==1? smoothstep(p_thr+.08,p_thr-.08,luma(texture(uIn1,uv).rgb))
+      : int(p_where+.5)==2? 1.
+      : smoothstep(p_thr*.3,p_thr*.3+.06,length(vec2(luma(texture(uIn1,uv+vec2(.004,0.)).rgb)-luma(texture(uIn1,uv-vec2(.004,0.)).rgb),
+          luma(texture(uIn1,uv+vec2(0.,.004)).rgb)-luma(texture(uIn1,uv-vec2(0.,.004)).rgb)))*4.))`;
+// The whole picture as particles: one on every spot of a grid over the picture. Each particle keeps its own spot
+// for good: it takes that spot's colour from the picture every frame (so a video plays on in the particles), its
+// depth from that spot's brightness, and it is pulled back towards the spot, so forces bend, ripple and scatter
+// the picture and it comes back together. A particle that dies is born again on its own spot.
+const PIC_GRID = `
+float picWhere(vec2 uv){ return ${PIC_WHERE}; }
+vec2 gridUV(float id){
+  vec2 cell=vec2(mod(id,uGridW),floor(id/uGridW));
+  vec2 j=(h33(vec3(id*.0131,id*.0071+.3,.77)).xy-.5)*p_jit;
+  return (cell+.5+j)/vec2(uGridW,uGridH); }
+vec3 homeAt(vec2 uv, float l){ return vec3((uv.x*2.-1.)*uAspect*p_fit,(uv.y*2.-1.)*p_fit,(l-.5)*p_depth); }
+// the size that makes the dots just meet across the grid (at the Point render's own size)
+float gridSize(){ return p_size*360./uGridH; }
+// a sweep that lets the picture go: a ragged front crosses it in p_sweept seconds, letting go of every spot it
+// passes; a second front follows the same way, taking the spots back, so the picture comes back together in the
+// order it left; then it rests whole for half as long before the next sweep
+bool swept(vec2 uv, float id){
+  int m=int(p_sweep+.5); if(m==0) return false;
+  float f=fract(uTime/(2.5*p_sweept))*2.5;
+  float s= m==1? uv.x : m==2? 1.-uv.x : m==3? 1.-uv.y : m==4? uv.y : length(uv-.5)*1.414;
+  s+=(h11(id*.173+.5)-.5)*.12;
+  return s<f*1.2-.1 && s>=(f-1.)*1.2-.1; }
+void keep(inout Pt q){
+  if(uGrid<.5) return;
+  vec2 uv=gridUV(q.id); vec3 col=texture(uIn2,uv).rgb; float l=luma(col);
+  q.c.rgb=mix(p_color,col*p_bright,p_usepic); q.c.a=picWhere(uv); q.a.yz=uv; q.a.w=gridSize();
+  vec3 d=homeAt(uv,l)-q.p;
+  if(p_hold<=0.) return;
+  bool sw=swept(uv,q.id);
+  // born again on a spot the sweep has let go of: it waits there unseen until the picture is held again, so the
+  // swept part stays gone rather than shedding dust over and over
+  if(sw && q.age<uDt*1.5){ q.age=0.; q.c.a=0.; q.p=homeAt(uv,l); q.v=vec3(0.); return; }
+  // pulled further than Let go (or passed by the sweep), it is torn off the picture and flies free until it dies
+  // and is born again on its spot: a strong force scatters pieces of the picture while the rest holds and re-forms
+  if((p_snap<=0. || length(d)<p_snap) && !sw){
+    // a spring back to its spot: soft at low settings, so forces carry it far, tight at high ones. A little
+    // under-damped, so a released picture settles with a slight wobble rather than stopping dead
+    float w=1.+12.*p_hold*p_hold;
+    q.v+=d*w*w*uDt; q.v*=exp(-w*.9*uDt);
+    // a held particle stays young (past any fade-in, short of any fade-out), so the picture doesn't flicker
+    // as its particles come to the end of their lives
+    q.age=min(q.age,q.life*.25);
+  } else {
+    // torn off: it lives out the rest of its life twice as fast, so the hole heals, and shrinks away to dust
+    q.age+=uDt;
+    q.a.w*=mix(.3,1.,smoothstep(0.,.5,1.-q.age/q.life));
+  }
+}
+void spawn(inout Pt q, inout vec3 n, inout vec3 inh){
+  if(uGrid>.5){
+    if(q.id>=uGridW*uGridH){ q.life=0.; return; }
+    vec2 uv=gridUV(q.id); vec3 col=texture(uIn2,uv).rgb;
+    q.p=homeAt(uv,luma(col)); n=vec3(0.,0.,1.);
+    return;
+  }
+  vec2 best=vec2(.5); float bw=-1.;
+  for(int i=0;i<10;i++){
+    vec2 uv=h33(vec3(q.seed*91.7,float(i)*1.37+.1,q.seed*13.1+float(i))).xy;
+    float w=picWhere(uv); w*=.75+.25*h11(q.seed*7.+float(i));
+    if(w>bw){ bw=w; best=uv; }
+  }
+  if(bw<.05){ q.life=0.; return; }
+  vec3 col=texture(uIn2,best).rgb; float l=luma(col);
+  q.p=homeAt(best,l);
+  q.c.rgb=mix(p_color,col*p_bright,p_usepic); q.a.yz=best; n=vec3(0.,0.,1.);
+}`;
 const picEmit = emitDef({
   type: 'popemittop',
   label: 'Picture emitter',
@@ -180,14 +252,34 @@ const picEmit = emitDef({
   inputs: 1,
   optionalInput: false,
   inputNames: ['picture'],
-  desc: 'Particles are born from a picture or video (like TouchDesigner’s TOP emitter): from its bright parts, dark parts or edges, in its colours. Each particle remembers the spot it came from, for Texture and Picture UV.',
-  params: [G('From the picture'), S('where', 'Born where the picture is', ['Bright', 'Dark', 'Anywhere', 'On edges'], 0), ...PIC_LOOK],
-  emit: PIC_EMIT,
-  body: pickBody(`(int(p_where+.5)==0? smoothstep(p_thr-.08,p_thr+.08,luma(texture(uIn1,uv).rgb))
-      : int(p_where+.5)==1? smoothstep(p_thr+.08,p_thr-.08,luma(texture(uIn1,uv).rgb))
-      : int(p_where+.5)==2? 1.
-      : smoothstep(p_thr*.3,p_thr*.3+.06,length(vec2(luma(texture(uIn1,uv+vec2(.004,0.)).rgb)-luma(texture(uIn1,uv-vec2(.004,0.)).rgb),
-          luma(texture(uIn1,uv+vec2(0.,.004)).rgb)-luma(texture(uIn1,uv-vec2(0.,.004)).rgb)))*4.))`),
+  desc: 'Turns a picture or video into particles (like TouchDesigner’s TOP emitter). By default the whole picture becomes particles: one on every spot, in its colours, standing out in depth by brightness, and a video keeps playing in them. Forces then bend, ripple and scatter the picture, and Hold pulls it back together. Or particles can be born at random spots instead: its bright parts, dark parts or edges. Each particle remembers the spot it came from, for Texture and Picture UV.',
+  params: [
+    G('From the picture'),
+    S('layout', 'Particles', ['The whole picture, one on every spot', 'Born at random spots'], 0),
+    W(R('hold', 'Hold the picture together', 0, 1, 0.35), { layout: [0] }),
+    W(R('snap', 'Let go when pulled this far (0 = never)', 0, 2, 0.25), { layout: [0] }),
+    W(R('jit', 'Break up the grid', 0, 1, 0.7), { layout: [0] }),
+    W(
+      S(
+        'sweep',
+        'Let go in a sweep',
+        ['Off', 'Left to right', 'Right to left', 'From the top', 'From the bottom', 'From the middle out'],
+        0,
+      ),
+      {
+        layout: [0],
+      },
+    ),
+    W(R('sweept', 'Sweep takes (seconds)', 1, 20, 5), { layout: [0], sweep: [1, 2, 3, 4, 5] }),
+    S('where', 'Show where the picture is', ['Bright', 'Dark', 'Anywhere', 'On edges'], 2),
+    ...PIC_LOOK,
+  ],
+  emit: { ...PIC_EMIT, life: 6, cap: 2 },
+  body: PIC_GRID,
+  grid: (c, P) => (P.layout | 0) === 0,
+  // tells Texture how big the picture is, so each particle's own piece is exactly as big as the particle
+  meta: (c, P) => ((P.layout | 0) === 0 ? { gridFit: P.fit } : {}),
+  keep: true,
   samplers: c => ({ uIn1: c.ins[0]?.tex, uIn2: c.ins[0]?.tex }),
 });
 

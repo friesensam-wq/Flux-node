@@ -807,8 +807,21 @@ async function page(b, url, opts = {}) {
         for (let n = g.output(); n && n.inputs[0] != null; n = g.nodes.get(n.inputs[0])) chain.push(g.nodes.get(n.inputs[0]).type);
         const ub = [...g.nodes.values()].find(q => q.type === 'bloom');
         const unpacked = un.count === 3 && chain.join('>') === 'bloom>kaleido>media' && ub.params.amount === 3.5 && ub.mods.length === 1;
+        // packing copies today's settings as they are: none of them is converted as if from an older save
+        const ps = g.add('particles', { x: 1000, params: { size: 2 } }),
+          pe = g.add('popemittop', { x: 1000, y: 250 });
+        g.connect(src.id, ps.id, 0);
+        g.connect(src.id, pe.id, 0);
+        const b1 = B.packChain(g, ps.id).node,
+          b2 = B.packChain(g, pe.id).node;
+        const asIs =
+          [...innerOf(b1).nodes.values()].find(q => q.type === 'particles')?.params.size === 2 &&
+          [...innerOf(b2).nodes.values()].find(q => q.type === 'popemittop')?.params.layout === 0;
+        g.remove(b1.id);
+        g.remove(b2.id);
         f.runner.paused = false;
         return {
+          asIs,
           count: r.count,
           diff,
           insideTypes,
@@ -834,6 +847,7 @@ async function page(b, url, opts = {}) {
       ok(res.kept, 'Blocks survive saving and loading');
       ok(res.libOK, 'My blocks saves a Block and adds it again');
       ok(res.nestedOK, 'Blocks can hold Blocks');
+      ok(res.asIs, 'packing keeps settings as they are, not converted as if from an older save');
       ok(res.unpacked, 'unpacking brings the nodes, wiring, values and signals back');
       ok(res.errors === 0 && p.errs.length === 0, 'no errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
       // editing inside: the path bar, the inner nodes and their previews, publishing from inside, undo stays inside
@@ -1025,12 +1039,34 @@ async function page(b, url, opts = {}) {
           huge: sizeOf(node(3, { size: 40, density: 700 })), // clamped to the new top
           dropped: sizeOf(node(3, { density: 100 })), // link dropped it: lands on the new default
           current: sizeOf(node(4, { size: 2.5, density: 100 })), // already v4, left alone
+          // v5: the Picture emitter makes the whole picture into particles by default. A project saved before
+          // (or a link, which leaves out settings at their default) keeps the random spots it was made with
+          emitOld: (j => [j.layout, j.where, j.cap])(
+            [
+              ...G.from({
+                v: 4,
+                cfg: {},
+                nodes: [{ id: 1, type: 'popemittop', x: 0, y: 0, params: { thr: 0.3 }, inputs: [null] }],
+              }).nodes.values(),
+            ][0].params,
+          ),
+          emitNew: [
+            ...G.from({ v: 5, cfg: {}, nodes: [{ id: 1, type: 'popemittop', x: 0, y: 0, params: {}, inputs: [null] }] }).nodes.values(),
+          ][0].params.layout,
+          vortexOld: (j => [j.ay, j.az, j.amount])(
+            [...G.from({ v: 4, cfg: {}, nodes: [{ id: 1, type: 'popvortex', x: 0, y: 0, params: {}, inputs: [null] }] }).nodes.values()][0]
+              .params,
+          ),
         };
       });
       const near = (a, b) => Math.abs(a - b) < 0.002;
       ok(
         near(mig.old, 0.5626) && near(mig.noVer, 0.5626) && near(mig.huge, 4) && near(mig.dropped, 1.15) && near(mig.current, 2.5),
         'a project saved before Size changed meaning opens looking the same',
+      );
+      ok(
+        mig.emitOld.join() === '1,0,1' && mig.emitNew === 0 && mig.vortexOld.join() === '1,0,3',
+        'a particle project saved before the Picture emitter and Vortex changed opens as it was made',
       );
       const errs = [...p.errs, ...q.errs].filter(e => !/damaged/.test(e));
       ok(errs.length === 0, 'no console errors' + (errs.length ? ': ' + errs.slice(0, 3).join(' | ') : ''));

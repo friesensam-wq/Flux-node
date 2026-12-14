@@ -1270,21 +1270,32 @@ const defs = [
   },
   {
     name: 'Picture to dust',
-    note: 'The picture breaks into particles that each carry their own piece of it (Picture emitter + Texture) and blow away in the wind.',
+    note: 'The picture is rebuilt from 16 thousand particles, each carrying its own piece of it (Picture emitter + Texture). A sweep lets go of it from left to right, the wind blows it away as dust, and it comes back together in the same order.',
     nodes: [
-      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 2 } },
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 0 } },
       {
         k: 'e',
         type: 'popemittop',
         col: 1,
         row: 0,
         in: ['m'],
-        p: { where: 2, rate: 5000, life: 5, speed: 0, spread: 0, outward: 0, depth: 0.2 },
+        p: { layout: 0, cap: 1, hold: 0.4, snap: 0.3, sweep: 1, sweept: 4, depth: 0.3 },
       },
       { k: 't', type: 'popturb', col: 2, row: 0, in: ['e'], p: { amount: 0.8 } },
-      { k: 'w', type: 'popwind', col: 3, row: 0, in: ['t'], p: { wx: 0.8, wy: 0.25, grip: 0.4 } },
-      { k: 'r', type: 'poptexture', col: 4, row: 0, in: ['w', 'm'], p: { mode: 1, size: 12, piece: 0.03, rx: 0, ry: 0 } },
+      { k: 'w', type: 'popwind', col: 3, row: 0, in: ['t'], p: { wx: 1.2, wy: 0.4, grip: 0.5 } },
+      { k: 'r', type: 'poptexture', col: 4, row: 0, in: ['w', 'm'], p: { mode: 1, size: 2.4, rx: 0, ry: 0 } },
       { k: 'out', type: 'output', col: 5, row: 0, in: ['r'] },
+    ],
+  },
+  {
+    name: 'Whirlpool',
+    note: 'The whole picture as 65 thousand particles, held to their spots, with a whirlpool in the middle (Vortex) that drags the picture round into glowing rings while its edges hold.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 1 } },
+      { k: 'e', type: 'popemittop', col: 1, row: 0, in: ['m'], p: { layout: 0, cap: 2, hold: 0.35, snap: 0, depth: 0.5, bright: 2 } },
+      { k: 'v', type: 'popvortex', col: 2, row: 0, in: ['e'], p: { amount: 1.5 } },
+      { k: 'r', type: 'poppoint', col: 3, row: 0, in: ['v'], p: { size: 3, rx: 0, ry: 0 } },
+      { k: 'out', type: 'output', col: 4, row: 0, in: ['r'] },
     ],
   },
   {

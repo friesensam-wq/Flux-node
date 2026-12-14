@@ -40,7 +40,10 @@ link that opens live for anyone. Everything runs on the device with WebGL 2; not
     Multi spawn (joins up to four streams; each emitter keeps looping) and Group (sorts particles into group A or B
     by a rule, so later nodes can work on one group).
   - **Emitters:** Picture (TOP), Mask, Primitive, Mesh (shapes or your own 3D scan), Curve (shapes or a path drawn with
-    a finger) and Particle (POP) emitters.
+    a finger) and Particle (POP) emitters. The Picture emitter turns the whole picture into particles by default, one
+    on every spot of a grid, in its colours (a video keeps playing in them). They are held to their spots, so forces
+    bend and ripple the picture and it comes back together; pulled too far, or passed by a sweep, pieces tear off and
+    blow away as dust, and are born again on their spots.
   - **Forces:** Axial, Buoyancy, Collision, Curl noise, Custom data, Avoid (a point, ball or your finger), Radial,
     Wind, Flock, Follow surface, Follow curve, Turbulence, Optical flow (real movement in a video pushes them),
     3D field (including Lorenz, Thomas and Aizawa attractors), Vortex, FLIP fluid (a real liquid solver: particles to
@@ -54,7 +57,7 @@ link that opens live for anyone. Everything runs on the device with WebGL 2; not
   How it works is described at the top of `js/pops/core.js`: each stream is four float textures (position and age,
   velocity and lifetime, colour, group/custom data/size), each node is one GPU pass, and each emitter starts the next
   frame from where the end of its chain left its particles. Looks: Particle fountain, Liquid in a tank, Gather into
-  shapes, Picture to dust, Strange attractor, Particle nebula, Constellation web.
+  shapes, Picture to dust, Whirlpool, Strange attractor, Particle nebula, Constellation web.
 
 ## Run it
 

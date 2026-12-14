@@ -20,7 +20,7 @@ const CENTRE = (y = 0) => [
   R('cy', 'Centre up / down', -2, 2, y),
   R('cz', 'Centre near / far', -2, 2, 0),
 ];
-const AXIS = () => [R('ax', 'Axis X', -1, 1, 0), R('ay', 'Axis Y', -1, 1, 1), R('az', 'Axis Z', -1, 1, 0)];
+const AXIS = (x = 0, y = 1, z = 0) => [R('ax', 'Axis X', -1, 1, x), R('ay', 'Axis Y', -1, 1, y), R('az', 'Axis Z', -1, 1, z)];
 
 const axial = opDef({
   type: 'popaxial',
@@ -421,12 +421,12 @@ const vortex = opDef({
   type: 'popvortex',
   label: 'Vortex',
   cat: F,
-  desc: 'A whirlpool: fast near the middle, slower further out, sucking particles in and lifting them along its axis, like water down a drain or a tornado.',
+  desc: 'A whirlpool: fast near the middle, slower further out, sucking particles in and lifting them along its axis, like water down a drain or a tornado. Its axis points through the screen to begin with, so a picture swirls round like water in a drain; point it up (Axis Y) for a tornado.',
   params: [
     G('Vortex'),
     ...CENTRE(),
-    ...AXIS(),
-    R('amount', 'Spin', -8, 8, 3),
+    ...AXIS(0, 0, 1), // through the screen, so on a picture it is a whirlpool you look into
+    R('amount', 'Spin', -8, 8, 1.5),
     R('core', 'Size of the eye', 0.02, 1, 0.2),
     R('suck', 'Suck in', -3, 3, 0.5),
     R('lift', 'Lift', -3, 3, 0.4),

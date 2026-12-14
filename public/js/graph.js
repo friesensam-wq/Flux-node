@@ -76,16 +76,33 @@ export function cleanParams(def, raw) {
 // nothing downstream — the node, the editor, the shader — ever has to know there was an older meaning.
 // A share link drops any setting that sat at its default (share.js slim), so a project that was at the
 // old default simply arrives at the new one, which is what you want.
-export const SAVE_VERSION = 4;
+export const SAVE_VERSION = 5;
+// Settings whose default changed, by the version that changed it: a project saved before then (and a share
+// link, which leaves out every setting at its default) gets the old default back, so it opens as it was made.
+const OLD_DEFAULTS = {
+  // v5: the Picture emitter turns the whole picture into particles by default; it used to scatter a stream at
+  // random bright spots
+  5: {
+    popemittop: { layout: 1, where: 0, cap: 1, life: 3 },
+    // and the Vortex's axis points through the screen, so a picture swirls like a drain; it used to point up
+    popvortex: { ay: 1, az: 0, amount: 3 },
+  },
+};
 export function migrateParams(type, raw, v) {
-  if (!raw || v >= SAVE_VERSION) return raw;
+  if (v >= SAVE_VERSION) return raw;
   // v4: Particle studio's Size was in pixels scaled by the output height, which has nothing to do with
   // how far apart the particles are, so the same project looked wrong in portrait. It is now a multiple
   // of the gap between particles. Old pixels at 1080p landscape were size*1080/800 and the gap at 1920
   // across was 1920/density, so size*density/1422 is the value that keeps a project looking as it did.
-  if (v < 4 && type === 'particles' && Number.isFinite(raw.size)) {
+  if (raw && v < 4 && type === 'particles' && Number.isFinite(raw.size)) {
     const density = Number.isFinite(raw.density) ? raw.density : 170;
-    return { ...raw, size: clamp((raw.size * density) / 1422, 0.1, 4) };
+    raw = { ...raw, size: clamp((raw.size * density) / 1422, 0.1, 4) };
+  }
+  for (const [ver, byType] of Object.entries(OLD_DEFAULTS)) {
+    const old = v < +ver && byType[type];
+    if (!old) continue;
+    raw = { ...(raw || {}) };
+    for (const k in old) if (raw[k] === undefined) raw[k] = old[k];
   }
   return raw;
 }
