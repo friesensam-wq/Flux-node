@@ -80,6 +80,9 @@ const DEFS = [
   ['LAMP', 'Lamp', 'people', 'solid', ['#fff1a8', '#ffe27a'], { glow: 1, desc: 'Lights the streets at night.' }],
   ['FURNACE', 'Furnace', 'people', 'solid', ['#ff7a2a', '#7c7f8a'], { glow: 0.8, desc: 'A stone furnace for smelting ore into metal.' }],
   ['FACTORY', 'Factory', 'people', 'solid', ['#4a3a38', '#3a2e2c', '#5a4844'], { desc: 'Burns coal to make goods, and lots of smoke.' }],
+  ['CONCRETE', 'Concrete', 'people', 'solid', ['#b4b2ac', '#a8a6a0', '#bebcb6', '#9e9c96'], { desc: 'Poured stone for modern towers and bridges.' }],
+  ['WINDOW', 'Window', 'people', 'solid', ['#ffe39a', '#7fb4e8', '#5a8cc8', '#ffd27a', '#8ec4f0', '#3a6aa8', '#fff0b8', '#6a9ad8'], { glow: 0.7, desc: 'Glass panes of towers and skyscrapers, some lit from inside.' }],
+  ['ASPHALT', 'Asphalt', 'people', 'solid', ['#2e2e32', '#34343a', '#28282c'], { desc: 'Smooth dark streets of a modern city.' }],
   // Strange
   ['CLONE', 'Cloner', 'magic', 'solid', ['#c9a63a', '#b8952a', '#d8b54a'], { desc: 'Copies the first thing that touches it, forever.' }],
   ['VOID', 'Void', 'magic', 'solid', ['#1a0b2a', '#241036', '#2e1442'], { glow: 0.2, desc: 'Swallows anything that touches it.' }],
@@ -117,8 +120,8 @@ const WET = tab(['WATER', 'SALTWATER', 'MUD']);
 const SOILY = tab(['DIRT', 'MUD', 'GRASS', 'CLAY']);
 const TOUGH = tab(['EMPTY', 'GLASS', 'METAL', 'VOID', 'CLONE', 'ACID', 'BOLT', 'LIGHTNING']);
 // what people build (so they can recognise their own towns)
-export const BUILT = tab(['CAMPFIRE', 'LOGWALL', 'THATCH', 'ADOBE', 'SNOWBLOCK', 'STONEWALL', 'BRICK', 'ROOF', 'LAMP', 'FURNACE', 'FACTORY', 'ROAD']);
-const WALL = tab(['LOGWALL', 'ADOBE', 'SNOWBLOCK', 'STONEWALL', 'BRICK', 'GLASS', 'METAL', 'FACTORY']);
+export const BUILT = tab(['CAMPFIRE', 'LOGWALL', 'THATCH', 'ADOBE', 'SNOWBLOCK', 'STONEWALL', 'BRICK', 'ROOF', 'LAMP', 'FURNACE', 'FACTORY', 'ROAD', 'CONCRETE', 'WINDOW', 'ASPHALT']);
+const WALL = tab(['LOGWALL', 'ADOBE', 'SNOWBLOCK', 'STONEWALL', 'BRICK', 'GLASS', 'METAL', 'FACTORY', 'CONCRETE', 'WINDOW']);
 const FIRELIKE = tab(['FIRE', 'EMBER', 'LAVA', 'CAMPFIRE', 'FURNACE']);
 const FOODISH = tab(['BUSH', 'CROP', 'RABBIT', 'DEER', 'FISH', 'MUSHROOM']);
 // solids with no rule of their own (stone, ore, walls...): the step loops skip them
@@ -144,6 +147,8 @@ export const ERAS = [
   { name: 'Bronze & Iron Age', xp: 1800, pop: 16, homes: 9, text: 'They quarry stone, mine ore and coal, and smelt metal. Stone houses with glass windows and furnaces.' },
   { name: 'Middle Ages', xp: 5000, pop: 24, homes: 15, text: 'Tall brick town houses with tiled roofs, paved roads and lamps at night.' },
   { name: 'Industrial Revolution', xp: 11000, pop: 34, homes: 22, text: 'Brick factories with smoking chimneys and apartment blocks. The town keeps growing.' },
+  { name: 'Modern Age', xp: 24000, pop: 44, homes: 30, text: 'Electricity, cars and concrete. Towers of concrete and steel rise over asphalt streets with streetlights.' },
+  { name: 'Information Age', xp: 45000, pop: 56, homes: 38, text: 'Computers and the internet. Glass skyscrapers reach into the clouds and glitter at night.' },
 ];
 
 // What each age builds. Offsets: a and b across the ground (the flat world only has a), h up from the ground.
@@ -151,19 +156,31 @@ const P_CLEAR = -1, P_FOUND = -2;
 export function newCiv() {
   return { xp: 0, era: 0, events: [], built: 0, sites: [], projects: [] };
 }
-function makePlan(era, n, cold) {
+function makePlan(era, n, cold, room = 99) {
   let P = [
     { name: 'Log hut', Ra: 1, Rb: 1, wall: T.LOGWALL, wallH: 1, roof: T.THATCH, pitch: true },
     { name: 'Mud-brick house', Ra: 2, Rb: 2, wall: T.ADOBE, wallH: 2, roof: T.THATCH, pitch: true },
     { name: 'Stone house', Ra: 2, Rb: 2, wall: T.STONEWALL, wallH: 3, roof: T.THATCH, pitch: true, windows: true, furnace: true },
     { name: 'Brick town house', Ra: 3, Rb: 2, wall: T.BRICK, wallH: 4, roof: T.ROOF, pitch: true, windows: true, road: true },
     { name: 'Factory', Ra: 3, Rb: 3, wall: T.BRICK, wallH: 4, roof: T.ROOF, pitch: false, windows: true, chimney: true, road: true },
+    { name: 'Concrete tower', Ra: 2, Rb: 2, wall: T.CONCRETE, wallH: 9, roof: T.CONCRETE, pitch: false, windows: 'bands', road: T.ASPHALT },
+    { name: 'Glass skyscraper', Ra: 2, Rb: 2, wall: T.METAL, wallH: 12, roof: T.METAL, pitch: false, windows: 'curtain', road: T.ASPHALT, antenna: true },
   ][era];
   if (era === 4 && n % 2 === 1) P = { name: 'Apartment block', Ra: 2, Rb: 2, wall: T.BRICK, wallH: 7, roof: T.ROOF, pitch: true, windows: true, road: true };
+  if (era === 5 && n % 3 === 1) P = { name: 'Office block', Ra: 3, Rb: 2, wall: T.CONCRETE, wallH: 6, roof: T.CONCRETE, pitch: false, windows: 'bands', road: T.ASPHALT };
+  if (era === 6 && n % 3 === 1) P = { name: 'Glass office tower', Ra: 3, Rb: 3, wall: T.METAL, wallH: 9, roof: T.METAL, pitch: false, windows: 'curtain', road: T.ASPHALT };
+  if (era === 6 && n % 3 === 2) P = { name: 'Concrete tower', Ra: 2, Rb: 2, wall: T.CONCRETE, wallH: 10, roof: T.CONCRETE, pitch: false, windows: 'bands', road: T.ASPHALT };
   if (era === 0 && cold) P = { ...P, name: 'Igloo', wall: T.SNOWBLOCK, roof: T.SNOWBLOCK };
+  // towers are cut down to fit under the sky
+  const extra = (P.pitch ? P.Ra + 1 : 1) + (P.chimney ? 6 : 0) + (P.antenna ? 3 : 0);
+  if (P.wallH + extra > room) {
+    const want = P.wallH;
+    P = { ...P, wallH: room - extra };
+    if (P.wallH < Math.min(want, 3)) return null;
+  }
   const { Ra, Rb, wallH } = P;
   const out = [];
-  for (let a = -Ra; a <= Ra; a++) for (let b = -Rb; b <= Rb; b++) out.push([a, b, -1, P_FOUND]);
+  for (let h = -2; h <= -1; h++) for (let a = -Ra; a <= Ra; a++) for (let b = -Rb; b <= Rb; b++) out.push([a, b, h, P_FOUND]);
   out.push([Ra + 1, 0, -1, P_FOUND]);
   for (let h = 0; h < wallH; h++) for (let a = -Ra; a <= Ra; a++) for (let b = -Rb; b <= Rb; b++) if (Math.abs(a) < Ra && Math.abs(b) < Rb) out.push([a, b, h, P_CLEAR]);
   for (let h = 0; h < Math.min(2, wallH + 1); h++) out.push([Ra + 1, 0, h, P_CLEAR]);
@@ -174,7 +191,9 @@ function makePlan(era, n, cold) {
         const corner = Math.abs(a) === Ra && Math.abs(b) === Rb;
         let type = P.wall;
         if (a === Ra && b === 0 && h < Math.min(2, wallH)) type = P_CLEAR; // the door
-        else if (P.windows && !corner && h % 2 === 1 && h < wallH && (a + b) % 2 === 0) type = T.GLASS;
+        else if (P.windows === 'curtain' && !corner && h >= 1) type = T.WINDOW;
+        else if (P.windows === 'bands' && !corner && h >= 1 && h % 3 !== 0) type = T.WINDOW;
+        else if (P.windows === true && !corner && h % 2 === 1 && h < wallH && (a + b) % 2 === 0) type = T.GLASS;
         out.push([a, b, h, type]);
       }
   if (P.pitch) {
@@ -189,8 +208,9 @@ function makePlan(era, n, cold) {
     }
   } else for (let a = -Ra; a <= Ra; a++) for (let b = -Rb; b <= Rb; b++) out.push([a, b, wallH, P.roof]);
   if (P.furnace) out.push([Ra + 1, Rb, -1, P_FOUND], [Ra + 1, Rb, 0, T.FURNACE]);
+  if (P.antenna) for (let h = wallH + 1; h <= wallH + 2; h++) out.push([0, 0, h, h === wallH + 2 ? T.LAMP : T.METAL]);
   if (P.road) {
-    for (let a = Ra + 1; a <= Ra + 4; a++) out.push([a, 0, -1, T.ROAD]);
+    for (let a = Ra + 1; a <= Ra + 4; a++) out.push([a, 0, -1, P.road === true ? T.ROAD : P.road]);
     out.push([Ra + 1, 1, -1, P_FOUND], [Ra + 1, 1, 0, T.LAMP]);
   }
   if (P.chimney) {
@@ -1686,7 +1706,7 @@ export class World {
         civ.xp += 2;
       }
     }
-    if (hunger <= 1 && rnd() < 0.0008 && this.near(i, (x) => FIRELIKE[x] === 1 || BUILT[x] === 1, 5)) this.breed(i, PERSON, this.homeCap());
+    if (hunger <= 1 && rnd() < 0.003 && this.near(i, (x) => FIRELIKE[x] === 1 || BUILT[x] === 1, 5)) this.breed(i, PERSON, this.homeCap());
     // the building sites: start one now and then, carry loads there and build
     const prs = civ.projects;
     if (prs.length < 1 + Math.floor(this.counts[PERSON] / 14) && rnd() < 0.015 && d >= 0 && !LIQ[under] && under !== EMPTY) this.startProject(i);
@@ -1838,8 +1858,14 @@ export class World {
   startProject(g) {
     const { t, civ } = this;
     const cold = this.near(g, (x) => x === SNOW || x === ICE, 6);
-    const plan = makePlan(civ.era, civ.built + civ.projects.length, cold);
+    let room = 0;
+    for (let c = g; c >= 0 && room < 40; c = this.up(c)) room++;
+    const plan = makePlan(civ.era, civ.built + civ.projects.length, cold, room - 2);
+    if (!plan) return;
     const { Ra, Rb } = plan;
+    const fail = () => {
+      civ.fails = (civ.fails || 0) + 1;
+    };
     let nearest = 1e9;
     for (const s of civ.sites) nearest = Math.min(nearest, this.dist2(g, s));
     if (nearest < (Ra + 5) ** 2) return;
@@ -1854,12 +1880,15 @@ export class World {
         const c1 = c0 >= 0 ? this.dn(c0) : -1;
         if (c1 < 0) return;
         const t0 = t[c0], t1 = t[c1];
-        if (LIQ[t0] || LIQ[t1] || BUILT[t0] || BUILT[t1] || WALL[t0] || WALL[t1] || t0 === CROP) return;
+        const inside = Math.abs(a) <= Ra && Math.abs(b) <= Rb;
+        if ((inside && (LIQ[t0] || LIQ[t1])) || BUILT[t0] || BUILT[t1] || WALL[t0] || WALL[t1] || t0 === CROP) return fail();
         if (t0 !== EMPTY && !PLANT[t0] && !GASK[t0] && !CRITTER[t0]) hill++;
         if (t1 === EMPTY || GASK[t1]) gap++;
         n++;
       }
-    if (hill > n * 0.4 || gap > n * 0.4) return;
+    const tol = 0.45 + Math.min(0.4, (civ.fails || 0) / 400);
+    if (hill > n * tol || gap > n * (tol + 0.15)) return fail();
+    civ.fails = 0;
     const cells = [], types = [];
     for (const [a, b, h, type] of plan.list) {
       if (this.S === 2 && b !== 0) continue;
@@ -1912,6 +1941,14 @@ export class World {
     if (civ.sites.length > 300) civ.sites.shift();
     civ.xp += 25 * (civ.era + 1);
     civ.events.push({ built: pr.name, n: civ.built });
+    // a family moves in at the door
+    for (let k = 0; k < 2 && this.counts[PERSON] < this.homeCap(); k++) {
+      const c = this.offset(pr.site, pr.Ra + 1 + k, 0, 0);
+      if (c >= 0 && this.t[c] === EMPTY) {
+        this.place(c, PERSON);
+        this.counts[PERSON]++;
+      }
+    }
   }
 }
 

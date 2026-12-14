@@ -371,10 +371,12 @@ const CLOTH = [
   ['#7a8a4a', '#5a6a3a', '#9a7a4a'],
   ['#3a5aa8', '#a83a3a', '#5a8a3a'],
   ['#2a2a34', '#4a4a5a', '#6a4a3a'],
+  ['#2a5ab8', '#d8d8d0', '#c83a3a'],
+  ['#1e1e24', '#e8e8ec', '#3aa8c8'],
 ].map((a) => a.map(lin));
 const SKIN = ['#f1c9a5', '#d9a273', '#a86e46', '#6e4529'].map(lin);
 const HAIR = ['#2a1a10', '#5a3a1e', '#141010', '#b08a4a'].map(lin);
-const LEGS = ['#5a3a22', '#7a5a34', '#4a4a3a', '#2a2a4a', '#1e1e28'].map(lin);
+const LEGS = ['#5a3a22', '#7a5a34', '#4a4a3a', '#2a2a4a', '#1e1e28', '#2a3a5a', '#3a3a44'].map(lin);
 // what a person carries: nothing, wood, stone, snow, earth, sand, ore, coal
 const CARRY = ['#000', '#8a5a2e', '#8a8a92', '#f4f8ff', '#7a5232', '#e8d08a', '#c46a3a', '#1e1e22'].map(lin);
 const BERRY = lin('#e0304a');

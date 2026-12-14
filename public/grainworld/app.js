@@ -309,11 +309,11 @@ const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 $('#save').onclick = () => {
   const w = world();
   if (!w) return;
-  const ok = store.set('save3.' + state.mode, { n: w.n, size: state.mode === 'flat' ? flatSize : globeSize, t: b64(w.t), m: b64(w.m), civ: { ...w.civ, events: [] } });
+  const ok = store.set('save4.' + state.mode, { n: w.n, size: state.mode === 'flat' ? flatSize : globeSize, t: b64(w.t), m: b64(w.m), civ: { ...w.civ, events: [] } });
   toast(ok ? 'World saved on this device' : 'Could not save here (storage is full or blocked)');
 };
 $('#load').onclick = () => {
-  const s = store.get('save3.' + state.mode, null);
+  const s = store.get('save4.' + state.mode, null);
   const w = world();
   if (!s || !w) return toast('Nothing saved yet');
   if (state.mode === 'flat' && s.size !== flatSize) setFlatSize(s.size, false);

@@ -24,6 +24,8 @@ const CLOTH = [
   ['#7a8a4a', '#5a6a3a', '#9a7a4a'],
   ['#3a5aa8', '#a83a3a', '#5a8a3a'],
   ['#2a2a34', '#4a4a5a', '#6a4a3a'],
+  ['#2a5ab8', '#d8d8d0', '#c83a3a'],
+  ['#1e1e24', '#e8e8ec', '#3aa8c8'],
 ].map((a) => a.map((h) => pack(...hex(h))));
 
 export class Flat {
