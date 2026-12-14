@@ -693,7 +693,17 @@ export class World {
     if (this.m[i] >= 10 && a !== LAVA && a !== ACID) {
       // settled: stay put unless the ground below has opened up
       const d = this.dn(i);
-      if (d >= 0 && !this.sinks(a, t[d]) && rnd() < 0.94) return;
+      if (d >= 0 && !this.sinks(a, t[d])) {
+        // a lone drop resting on open water just becomes part of it
+        if ((a === WATER || a === SALTWATER) && (t[d] === WATER || t[d] === SALTWATER)) {
+          const sdn = this.sd(i, ri(this.S));
+          if (sdn >= 0 && t[sdn] === EMPTY) {
+            this.set(i, EMPTY);
+            return;
+          }
+        }
+        if (rnd() < 0.94) return;
+      }
     }
     const j = this.nb(i);
     if (j >= 0) {

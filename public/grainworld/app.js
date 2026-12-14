@@ -342,6 +342,7 @@ function newPlanet(kind) {
     terraform(globe.world, kind);
     if (globe.world.focus !== undefined) {
       globe.lookAt(globe.world.focus);
+      globe.time = (((Math.PI / 2 - globe.yaw) / (2 * Math.PI)) % 1 + 1) % 1; // start at midday over the camp
       delete globe.world.focus;
       toast('A band of hunter-gatherers has made camp on the coast. Watch them grow.', 5000);
     }
@@ -357,11 +358,11 @@ function setFlatSize(k, fresh = true) {
   undo.flat = [];
   if (fresh) flat.scene('garden');
 }
-const GLOBE_SIZES = { small: 96, normal: 160, big: 224 };
-let globeSize = store.get('globeSize3', 'normal');
+const GLOBE_SIZES = { small: 128, normal: 192, big: 256 };
+let globeSize = store.get('globeSize4', 'normal');
 function setGlobeSize(k, fresh = true) {
   globeSize = k;
-  store.set('globeSize3', k);
+  store.set('globeSize4', k);
   globe.build(GLOBE_SIZES[k]);
   undo.globe = [];
   if (fresh) newPlanet('people');
@@ -507,7 +508,8 @@ function frame(now) {
     if (!state.paused) {
       acc += dt * 14 * state.speed;
       let n = 0;
-      while (acc >= 1 && n < 4) {
+      const t0 = performance.now();
+      while (acc >= 1 && n < 4 && (n === 0 || performance.now() - t0 < 14)) {
         globe.world.step();
         acc -= 1;
         n++;

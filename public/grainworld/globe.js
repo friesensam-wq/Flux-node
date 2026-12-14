@@ -59,6 +59,13 @@ export class GlobeWorld extends World {
           });
           width[c] = (wsum / 4) * R;
         }
+    // directions of the grid corners between columns, for drawing faces
+    const N1 = N + 1;
+    const corner = new Float32Array(6 * N1 * N1 * 3);
+    for (let f = 0; f < 6; f++)
+      for (let j = 0; j <= N; j++)
+        for (let i = 0; i <= N; i++) corner.set(point(f, (i / N) * 2 - 1, (j / N) * 2 - 1), ((f * N1 + j) * N1 + i) * 3);
+    this.corner = corner;
     const cw = (R * Math.PI) / 2 / N;
     Object.assign(this, { dir, east, north, nbr, width, cw, h: cw * 0.9 });
     this.top = new Uint8Array(C);
@@ -227,14 +234,32 @@ export function terraform(w, kind) {
   };
   const lift = { earth: 0, ocean: -0.12, desert: 0.08, ice: 0, lava: 0.02, bare: 0 }[kind];
   const camps = [];
+  // heights first: continents, ridged mountain ranges and fine bumps
+  const H = new Int8Array(C);
   for (let c = 0; c < C; c++) {
     const x = dir[c * 3], y = dir[c * 3 + 1], z = dir[c * 3 + 2];
-    const e = fbm(x * 1.6, y * 1.6, z * 1.6, seed);
-    let top = Math.round(4 + (e + lift - 0.2) * L * 0.95);
+    // warp the coordinates a little so coasts wiggle
+    const wx = x + 0.25 * (noise(x * 3 + seed, y * 3, z * 3) - 0.5), wy = y + 0.25 * (noise(x * 3, y * 3 + seed, z * 3) - 0.5);
+    const e = fbm(wx * 1.6, wy * 1.6, z * 1.6, seed, 7);
+    const ridge = 1 - Math.abs(fbm(x * 3.2, y * 3.2, z * 3.2, seed + 17, 5) * 2 - 1);
+    const mount = Math.max(0, e - 0.5) * 2.2 * ridge * ridge;
+    const fine = (noise(x * 40 + seed, y * 40, z * 40) - 0.5) * 1.2;
+    let top = Math.round(4 + (e + lift - 0.2) * L * 0.85 + mount * L * 0.55 + fine);
     if (kind === 'bare') top = 4 + Math.round(e * 4);
-    top = Math.max(2, Math.min(L - 7, top));
+    H[c] = Math.max(2, Math.min(L - 5, top));
+  }
+  for (let c = 0; c < C; c++) {
+    const x = dir[c * 3], y = dir[c * 3 + 1], z = dir[c * 3 + 2];
+    const top = H[c];
+    let steep = 0;
+    for (let s = 0; s < 4; s++) steep = Math.max(steep, Math.abs(top - H[w.nbr[c * 4 + s]]));
     const polar = Math.abs(y) > 0.84;
     const shore = top >= sea - 1 && top <= sea + 1;
+    // climate: warm at the equator, cold at the poles and up high; moisture from noise
+    const temp = 1 - Math.abs(y) * 1.0 - Math.max(0, top - sea - 4) / L * 1.1 + (noise(x * 5 + seed, y * 5, z * 5) - 0.5) * 0.25;
+    const wet = fbm(x * 2.4, y * 2.4, z * 2.4, seed + 61, 4);
+    const biome = top <= sea + 1 ? 'shore' : temp < 0.1 || polar ? 'snow' : steep >= 3 ? 'rock' : wet < 0.4 && temp > 0.45 ? 'desert' : wet > 0.56 ? 'forest' : 'meadow';
+    const pebble = noise(x * 60 + seed, y * 60, z * 60);
     for (let k = 0; k <= top; k++) {
       const depth = top - k;
       let m = T.STONE;
@@ -245,10 +270,12 @@ export function terraform(w, kind) {
       }
       if (m === T.STONE) {
         if (kind === 'earth' || kind === 'ocean') {
-          if (top <= sea + 1) m = depth < 2 ? (shore && R0() < 0.35 ? T.CLAY : T.SAND) : T.STONE;
-          else if (top > L * 0.66 || polar) m = depth < 2 ? T.SNOW : T.STONE;
-          else m = depth < 3 ? T.DIRT : T.STONE;
-        } else if (kind === 'desert') m = depth < 4 ? T.SAND : T.STONE;
+          if (biome === 'shore') m = depth < 2 ? (shore && pebble > 0.7 ? T.GRAVEL : shore && R0() < 0.25 ? T.CLAY : T.SAND) : T.STONE;
+          else if (biome === 'snow') m = depth < 2 ? T.SNOW : T.STONE;
+          else if (biome === 'rock') m = depth < 1 && pebble > 0.55 ? T.GRAVEL : T.STONE;
+          else if (biome === 'desert') m = depth < 4 ? T.SAND : T.STONE;
+          else m = depth < 3 ? (depth === 0 && biome === 'meadow' && pebble > 0.85 ? T.GRAVEL : T.DIRT) : T.STONE;
+        } else if (kind === 'desert') m = depth < 4 ? T.SAND : steep >= 3 && depth < 1 ? T.GRAVEL : T.STONE;
         else if (kind === 'ice') m = depth < 3 ? T.SNOW : depth < 5 ? T.DIRT : T.STONE;
         else if (kind === 'lava') m = depth < 1 && R0() < 0.3 ? T.ASH : T.STONE;
       }
@@ -263,23 +290,42 @@ export function terraform(w, kind) {
         else if (r < 0.07) put(c, top + 1, T.KELP);
         else if (r < 0.11 && sea - top < 5) put(c, top + 1, T.CORAL);
         else if (r < 0.13) put(c, sea - 1, T.FISH);
-      } else if (!polar && top <= L * 0.66) {
-        if (top > sea + 1) {
-          put(c, top + 1, T.GRASS);
-          if (r < 0.025) put(c, top + 2, T.SAPLING);
-          else if (r < 0.05) put(c, top + 2, T.SEED);
-          else if (r < 0.06) put(c, top + 2, T.BUSH);
-          else if (r < 0.063) put(c, top + 2, T.RABBIT);
-          else if (r < 0.065) put(c, top + 2, T.DEER);
-          else if (r < 0.0655) put(c, top + 2, T.WOLF);
-          else if (r < 0.068) put(c, top + 2, T.ANT);
-          else if (r < 0.07) put(c, top + 5, T.BEE);
-          else if (r < 0.072) put(c, top + 6, T.BIRD);
-          else if (r < 0.074) put(c, top + 4, T.FIREFLY);
-          else if (r < 0.076) put(c, top + 2, T.MUSHROOM);
-          if (R0() < 0.02) put(c, top - 1, T.WORM);
-          if (tribe && top === sea + 2) camps.push(c);
-        } else if (r < 0.03) put(c, top + 1, T.FROG);
+      } else if (biome === 'forest' || biome === 'meadow') {
+        put(c, top + 1, T.GRASS);
+        const forest = biome === 'forest';
+        const gr = top + 2;
+        if (forest) {
+          if (r < 0.07) put(c, gr, T.SAPLING);
+          else if (r < 0.09) put(c, gr, T.MUSHROOM);
+          else if (r < 0.11) put(c, gr, T.BUSH);
+          else if (r < 0.112) put(c, gr, T.DEER);
+          else if (r < 0.113) put(c, gr, T.WOLF);
+          else if (r < 0.118) put(c, gr + 4, T.FIREFLY);
+          else if (r < 0.12) put(c, gr + 6, T.BIRD);
+        } else {
+          if (r < 0.006) put(c, gr, T.SAPLING);
+          else if (r < 0.05) put(c, gr, T.FLOWER);
+          else if (r < 0.07) put(c, gr, T.SEED);
+          else if (r < 0.08) put(c, gr, T.BUSH);
+          else if (r < 0.084) put(c, gr, T.RABBIT);
+          else if (r < 0.086) put(c, gr, T.DEER);
+          else if (r < 0.0865) put(c, gr, T.WOLF);
+          else if (r < 0.09) put(c, gr, T.ANT);
+          else if (r < 0.093) put(c, gr + 3, T.BEE);
+          else if (r < 0.095) put(c, gr + 6, T.BIRD);
+        }
+        if (R0() < 0.02) put(c, top - 1, T.WORM);
+        if (tribe && top >= sea + 2 && top <= sea + 3 && !forest) camps.push(c);
+      } else if (biome === 'desert') {
+        if (r < 0.012) put(c, top + 1, T.CACTUS);
+        else if (r < 0.016) put(c, top + 1, T.ANT);
+      } else if (biome === 'snow') {
+        if (r < 0.002) put(c, top + 1, T.WOLF);
+      } else if (biome === 'rock') {
+        if (r < 0.01) put(c, top + 1, T.BUSH);
+      } else if (biome === 'shore' && land) {
+        if (r < 0.03) put(c, top + 1, T.FROG);
+        else if (r < 0.05) put(c, top + 1, T.GRASS);
       }
     } else if (kind === 'desert') {
       if (top < sea - 3) for (let k = top + 1; k <= sea - 3; k++) put(c, k, T.WATER);
@@ -300,6 +346,7 @@ export function terraform(w, kind) {
     if (kind !== 'bare' && kind !== 'lava' && cl > 0.66) put(c, L - 3 - (cl > 0.7 ? 1 : 0), T.CLOUD);
   }
   // a band of hunter-gatherers on a coast
+  if (tribe && !camps.length) for (let c = 0; c < C; c++) if (H[c] > sea + 1 && H[c] < sea + 6) camps.push(c);
   if (tribe && camps.length) {
     const c0 = camps[ri(camps.length)];
     let placed = 0;
@@ -348,6 +395,11 @@ EL.forEach((e) => {
   OPAQ[e.id] = GROUP[e.id] === 0 && SX[e.id] === 1 && SY[e.id] === 1 && e.kind !== 'critter' ? 1 : 0;
 });
 OPAQ[T.EMPTY] = 0;
+const COVER = new Uint8Array(NT);
+EL.forEach((e) => {
+  COVER[e.id] = GROUP[e.id] === 0 && SX[e.id] === 1 && e.kind !== 'critter' ? 1 : 0;
+});
+COVER[T.EMPTY] = 0;
 // can a solid (SEE0) or a liquid (SEE1) block be seen past a neighbour of this type?
 const SEE0 = Uint8Array.from(OPAQ, (o) => (o ? 0 : 1));
 const SEE1 = Uint8Array.from(OPAQ, (o, id) => (o || LIQ[id] ? 0 : 1));
@@ -401,8 +453,8 @@ export class Globe {
     this.lastTouch = 0;
     this.sun = new THREE.DirectionalLight('#fff1d6', 3.4);
     this.scene.add(this.sun);
-    this.scene.add(new THREE.HemisphereLight('#9fc0ff', '#2a1c30', 0.9));
-    this.scene.add(new THREE.AmbientLight('#3a4080', 0.5));
+    this.scene.add(new THREE.HemisphereLight('#a8c8ff', '#4a3a40', 1.5));
+    this.scene.add(new THREE.AmbientLight('#5a6090', 0.9));
     this.addStars();
     this.box = new THREE.BoxGeometry(1, 1, 1);
     this.mats = [
@@ -418,14 +470,21 @@ export class Globe {
 
   build(N) {
     const R = 10;
-    if (this.chunks) for (const ch of this.chunks) for (const m of ch.meshes) if (m) this.scene.remove(m), m.dispose();
+    if (this.chunks)
+      for (const ch of this.chunks)
+        for (const m of [...ch.meshes, ...ch.inst])
+          if (m) {
+            this.scene.remove(m);
+            if (m.isInstancedMesh) m.dispose();
+            else m.geometry.dispose();
+          }
     if (this.core) this.scene.remove(this.core, this.atmo);
     this.world = new GlobeWorld(N, 32, R);
     const w = this.world;
     // chunks: each face split into 4 x 4
-    const CD = Math.max(4, Math.ceil(N / 24)), CS = Math.ceil(N / CD);
+    const CD = Math.max(4, Math.ceil(N / 32)), CS = Math.ceil(N / CD);
     this.chunkOf = new Uint16Array(w.C);
-    this.chunks = Array.from({ length: 6 * CD * CD }, () => ({ cols: [], meshes: [null, null, null, null], dirty: true }));
+    this.chunks = Array.from({ length: 6 * CD * CD }, () => ({ cols: [], meshes: [null, null, null, null], inst: [null, null], dirty: true }));
     for (let f = 0; f < 6; f++)
       for (let j = 0; j < N; j++)
         for (let i = 0; i < N; i++) {
@@ -441,9 +500,22 @@ export class Globe {
       ch.cx = x / l, ch.cy = y / l, ch.cz = z / l;
     }
     this.cursor = 0;
-    const maxCells = CS * CS * w.L;
-    this.scratchM = this.mats.map(() => new Float32Array(Math.min(maxCells, 200000) * 16));
-    this.scratchC = this.mats.map(() => new Float32Array(Math.min(maxCells, 200000) * 3));
+    if (!this.quads) {
+      // scratch for building one chunk: faces per group, and small things (people, plants, animals) as boxes
+      this.quads = [90000, 40000, 30000, 20000].map((cap) => ({ cap, n: 0, pos: new Float32Array(cap * 12), nor: new Int8Array(cap * 12), col: new Float32Array(cap * 12) }));
+      this.smallCap = 30000;
+      this.scratchM = [0, 1].map(() => new Float32Array(this.smallCap * 16));
+      this.scratchC = [0, 1].map(() => new Float32Array(this.smallCap * 3));
+      const idx = new Uint32Array(90000 * 6);
+      for (let q = 0; q < 90000; q++) idx.set([q * 4, q * 4 + 1, q * 4 + 2, q * 4, q * 4 + 2, q * 4 + 3], q * 6);
+      this.index = new THREE.BufferAttribute(idx, 1);
+      this.faceMats = [
+        new THREE.MeshLambertMaterial({ vertexColors: true }),
+        new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: 0.72, depthWrite: false }),
+        new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: 0.55, depthWrite: false }),
+        new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }),
+      ];
+    }
     this.core = new THREE.Mesh(new THREE.SphereGeometry(R * 0.998, 64, 48), new THREE.MeshBasicMaterial({ color: new THREE.Color('#3a1508') }));
     const top = R + w.L * w.h;
     this.topR = top;
@@ -514,16 +586,18 @@ export class Globe {
 
   rebuildChunk(ch) {
     const w = this.world;
-    const { t, m, v, L, R, h, dir, east, north, width, nbr, SH, top } = w;
-    const SM = this.scratchM, SC = this.scratchC;
-    const caps = SM.map((a) => a.length / 16);
-    const cnt = [0, 0, 0, 0];
+    const { t, m, v, L, R, h, dir, east, north, width, nbr, SH, top, N, corner } = w;
+    const N1 = N + 1, NN = N * N;
     const tick = w.tick;
     const era = w.civ.era;
-    // one box of a little figure: width ww, height hh, centred rc out from the middle, shifted sideways by off
+    const QS = this.quads;
+    for (const q of QS) q.n = 0;
+    const SM = this.scratchM, SC = this.scratchC, cap = this.smallCap;
+    const cnt = [0, 0];
+    // one box of a small thing: width ww, height hh, centred rc out from the middle, shifted sideways by off
     const put = (g, dx, dy, dz, ex, ey, ez, nx, ny, nz, ww, hh, rc, off, col) => {
       const o = cnt[g];
-      if (o >= caps[g]) return;
+      if (o >= cap) return;
       cnt[g]++;
       const M = SM[g], q = o * 16;
       M[q] = ex * ww; M[q + 1] = ey * ww; M[q + 2] = ez * ww; M[q + 3] = 0;
@@ -533,7 +607,41 @@ export class Globe {
       const C3 = SC[g];
       C3[o * 3] = col[0]; C3[o * 3 + 1] = col[1]; C3[o * 3 + 2] = col[2];
     };
+    // one face: corners p0..p3 (corner index into the grid, and radius), outward normal n, colour, darker at the base
+    let fr = 0, fg = 0, fb = 0;
+    const face = (q, i0, r0, i1, r1, i2, r2, i3, r3, nx, ny, nz, base) => {
+      if (q.n >= q.cap) return;
+      const P = q.pos, o = q.n * 12;
+      let ax = corner[i0] * r0, ay = corner[i0 + 1] * r0, az = corner[i0 + 2] * r0;
+      let bx = corner[i1] * r1, by = corner[i1 + 1] * r1, bz = corner[i1 + 2] * r1;
+      let cx = corner[i2] * r2, cy = corner[i2 + 1] * r2, cz = corner[i2 + 2] * r2;
+      let qx = corner[i3] * r3, qy = corner[i3 + 1] * r3, qz = corner[i3 + 2] * r3;
+      // wind the face so it faces outward
+      const ux = bx - ax, uy = by - ay, uz = bz - az, vx = cx - ax, vy = cy - ay, vz = cz - az;
+      const flip = (uy * vz - uz * vy) * nx + (uz * vx - ux * vz) * ny + (ux * vy - uy * vx) * nz < 0;
+      if (flip) {
+        let tx = bx, ty = by, tz = bz;
+        bx = qx; by = qy; bz = qz;
+        qx = tx; qy = ty; qz = tz;
+      }
+      P[o] = ax; P[o + 1] = ay; P[o + 2] = az;
+      P[o + 3] = bx; P[o + 4] = by; P[o + 5] = bz;
+      P[o + 6] = cx; P[o + 7] = cy; P[o + 8] = cz;
+      P[o + 9] = qx; P[o + 10] = qy; P[o + 11] = qz;
+      const Nn = q.nor, X = Math.round(nx * 127), Y = Math.round(ny * 127), Z = Math.round(nz * 127);
+      for (let k = 0; k < 12; k += 3) (Nn[o + k] = X), (Nn[o + k + 1] = Y), (Nn[o + k + 2] = Z);
+      const Cc = q.col;
+      // side faces: corners 0 and (1 or 3 after flipping) are at the bottom
+      const s0 = base, s1 = flip ? 1 : base, s3 = flip ? base : 1;
+      Cc[o] = fr * s0; Cc[o + 1] = fg * s0; Cc[o + 2] = fb * s0;
+      Cc[o + 3] = fr * s1; Cc[o + 4] = fg * s1; Cc[o + 5] = fb * s1;
+      Cc[o + 6] = fr; Cc[o + 7] = fg; Cc[o + 8] = fb;
+      Cc[o + 9] = fr * s3; Cc[o + 10] = fg * s3; Cc[o + 11] = fb * s3;
+      q.n++;
+    };
     for (const c of ch.cols) {
+      const f = (c / NN) | 0, rem = c - f * NN, j = (rem / N) | 0, i = rem - j * N;
+      const v00 = ((f * N1 + j) * N1 + i) * 3, v10 = v00 + 3, v01 = v00 + N1 * 3, v11 = v01 + 3;
       const dx = dir[c * 3], dy = dir[c * 3 + 1], dz = dir[c * 3 + 2];
       const ex = east[c * 3], ey = east[c * 3 + 1], ez = east[c * 3 + 2];
       const nx = north[c * 3], ny = north[c * 3 + 1], nz = north[c * 3 + 2];
@@ -542,13 +650,13 @@ export class Globe {
       const n0 = nbr[c * 4] << SH, n1 = nbr[c * 4 + 1] << SH, n2 = nbr[c * 4 + 2] << SH, n3 = nbr[c * 4 + 3] << SH;
       const hi = Math.min(L - 1, top[c] + 1);
       for (let k = 0; k <= hi; k++) {
-        const i = base + k;
-        const a = t[i];
+        const ii = base + k;
+        const a = t[ii];
         if (a === 0) continue;
         const g = GROUP[a];
         if (a === T.PERSON) {
           // legs, body in the clothes of the age, head, hair, and whatever they carry
-          const vv = v[i], carry = (m[i] >> 2) & 7;
+          const vv = v[ii], carry = (m[ii] >> 2) & 7;
           const b0 = R + k * h, sc = wc * (b0 / R);
           put(0, dx, dy, dz, ex, ey, ez, nx, ny, nz, sc * 0.26, h * 0.4, b0 + h * 0.2, 0, LEGS[era]);
           put(0, dx, dy, dz, ex, ey, ez, nx, ny, nz, sc * 0.4, h * 0.34, b0 + h * 0.57, 0, CLOTH[era][vv % 3]);
@@ -557,35 +665,12 @@ export class Globe {
           if (carry) put(0, dx, dy, dz, ex, ey, ez, nx, ny, nz, sc * 0.22, h * 0.22, b0 + h * 0.6, sc * 0.3, CARRY[carry]);
           continue;
         }
-        if (g <= 1) {
-          const u = k < L - 1 ? t[i + 1] : 0;
-          const S = g === 0 ? SEE0 : SEE1;
-          if (!S[u] && !S[t[n0 | k]] && !S[t[n1 | k]] && !S[t[n2 | k]] && !S[t[n3 | k]]) continue;
-        }
-        const o = cnt[g];
-        if (o >= caps[g]) continue;
-        cnt[g]++;
-        const sx = SX[a], sy = SY[a];
-        const rr = R + (k + (sy < 1 ? sy / 2 : 0.5)) * h;
-        const ww = wc * sx * (rr / R);
-        let hh = h * sy;
-        let rc = rr;
-        if (g === 1 && k < L - 1 && t[i + 1] === 0) {
-          hh = h * 0.85;
-          rc = R + (k + 0.425) * h;
-        }
-        const M = SM[g];
-        const q = o * 16;
-        M[q] = ex * ww; M[q + 1] = ey * ww; M[q + 2] = ez * ww; M[q + 3] = 0;
-        M[q + 4] = dx * hh; M[q + 5] = dy * hh; M[q + 6] = dz * hh; M[q + 7] = 0;
-        M[q + 8] = nx * ww; M[q + 9] = ny * ww; M[q + 10] = nz * ww; M[q + 11] = 0;
-        M[q + 12] = dx * rc; M[q + 13] = dy * rc; M[q + 14] = dz * rc; M[q + 15] = 1;
-        const vv = v[i];
-        let r, gg, b;
+        // colour of this cell
+        const vv = v[ii];
         let ci = a * 8 + (vv & 7);
         switch (a) {
           case T.FIRE:
-            ci = a * 8 + (m[i] > 22 ? 0 : m[i] > 12 ? 1 : m[i] > 5 ? 2 : 3);
+            ci = a * 8 + (m[ii] > 22 ? 0 : m[ii] > 12 ? 1 : m[ii] > 5 ? 2 : 3);
             break;
           case T.LAVA:
             ci = a * 8 + ((vv + (tick >> 2)) & 7);
@@ -599,28 +684,89 @@ export class Globe {
             ci = a * 8 + (vv % (a === T.FLOWER ? 6 : 4));
             break;
         }
-        r = COL[ci * 3];
-        gg = COL[ci * 3 + 1];
-        b = COL[ci * 3 + 2];
-        if (a === T.BUSH && m[i] >= 200 && vv & 1) [r, gg, b] = BERRY;
-        else if (a === T.CROP && m[i] >= 125) {
-          const f = m[i] >= 250 ? 1 : 0.5;
-          r += (RIPE[0] - r) * f;
-          gg += (RIPE[1] - gg) * f;
-          b += (RIPE[2] - b) * f;
+        let r = COL[ci * 3], gg = COL[ci * 3 + 1], b = COL[ci * 3 + 2];
+        if (a === T.BUSH && m[ii] >= 200 && vv & 1) [r, gg, b] = BERRY;
+        else if (a === T.CROP && m[ii] >= 125) {
+          const fq = m[ii] >= 250 ? 1 : 0.5;
+          r += (RIPE[0] - r) * fq;
+          gg += (RIPE[1] - gg) * fq;
+          b += (RIPE[2] - b) * fq;
         }
         let br = 0.85 + 0.15 * (k / L);
         if (a === T.FIREFLY && (tick + vv) % 30 >= 12) br = 0.15;
-        if (a === T.METAL && m[i] > 0) br = 2.2;
-        const C3 = SC[g];
-        C3[o * 3] = r * br;
-        C3[o * 3 + 1] = gg * br;
-        C3[o * 3 + 2] = b * br;
+        if (a === T.METAL && m[ii] > 0) br = 2.2;
+        const sx = SX[a], sy = SY[a];
+        if (sx < 1) {
+          // small things stay little boxes
+          const rr = R + (k + sy / 2) * h;
+          const ww = wc * sx * (rr / R);
+          put(g === 3 ? 1 : 0, dx, dy, dz, ex, ey, ez, nx, ny, nz, ww, h * sy, rr, 0, [r * br, gg * br, b * br]);
+          continue;
+        }
+        // a full-width cell: draw only the faces that can be seen
+        const up = k < L - 1 ? t[ii + 1] : 0;
+        const dw = k > 0 ? t[ii - 1] : T.STONE;
+        const b0 = t[n0 | k], b1 = t[n1 | k], b2 = t[n2 | k], b3 = t[n3 | k];
+        const liq = g === 1;
+        const hid = (x) => OPAQ[x] === 1 || x === a || (liq && GROUP[x] === 1 && SX[x] === 1);
+        const showTop = !(hid(up) || COVER[up]);
+        const showDn = !hid(dw) && sy === 1;
+        const s0 = !hid(b0), s1 = !hid(b1), s2 = !hid(b2), s3 = !hid(b3);
+        if (!(showTop || showDn || s0 || s1 || s2 || s3)) continue;
+        const q = QS[g];
+        fr = r * br;
+        fg = gg * br;
+        fb = b * br;
+        const r0 = R + k * h;
+        let r1 = R + (k + sy) * h;
+        if (liq && up === 0) r1 = R + (k + 0.85) * h;
+        if (showTop) face(q, v00, r1, v10, r1, v11, r1, v01, r1, dx, dy, dz, 1);
+        if (showDn) face(q, v00, r0, v01, r0, v11, r0, v10, r0, -dx, -dy, -dz, 1);
+        const sh = g === 3 ? 1 : 0.72;
+        if (s0) face(q, v10, r0, v11, r0, v11, r1, v10, r1, ex, ey, ez, sh);
+        if (s1) face(q, v00, r0, v01, r0, v01, r1, v00, r1, -ex, -ey, -ez, sh);
+        if (s2) face(q, v01, r0, v11, r0, v11, r1, v01, r1, nx, ny, nz, sh);
+        if (s3) face(q, v00, r0, v10, r0, v10, r1, v00, r1, -nx, -ny, -nz, sh);
       }
     }
+    // faces
     for (let g = 0; g < 4; g++) {
-      const n = cnt[g];
+      const q = QS[g], n = q.n;
       let mesh = ch.meshes[g];
+      if (n === 0) {
+        if (mesh) mesh.visible = false;
+        continue;
+      }
+      if (!mesh || mesh.userData.cap < n) {
+        if (mesh) {
+          this.scene.remove(mesh);
+          mesh.geometry.dispose();
+        }
+        const capq = Math.min(q.cap, Math.ceil(n * 1.4) + 256);
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(capq * 12), 3).setUsage(THREE.DynamicDrawUsage));
+        geo.setAttribute('normal', new THREE.BufferAttribute(new Int8Array(capq * 12), 3, true).setUsage(THREE.DynamicDrawUsage));
+        geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(capq * 12), 3).setUsage(THREE.DynamicDrawUsage));
+        geo.setIndex(this.index);
+        mesh = new THREE.Mesh(geo, this.faceMats[g]);
+        mesh.frustumCulled = false;
+        mesh.renderOrder = g === 1 ? 1 : g === 2 ? 2 : 0;
+        mesh.userData.cap = capq;
+        this.scene.add(mesh);
+        ch.meshes[g] = mesh;
+      }
+      const geo = mesh.geometry;
+      geo.attributes.position.array.set(q.pos.subarray(0, n * 12));
+      geo.attributes.normal.array.set(q.nor.subarray(0, n * 12));
+      geo.attributes.color.array.set(q.col.subarray(0, n * 12));
+      geo.attributes.position.needsUpdate = geo.attributes.normal.needsUpdate = geo.attributes.color.needsUpdate = true;
+      geo.setDrawRange(0, n * 6);
+      mesh.visible = true;
+    }
+    // small things
+    for (let g = 0; g < 2; g++) {
+      const n = cnt[g];
+      let mesh = ch.inst[g];
       if (n === 0) {
         if (mesh) mesh.visible = false;
         continue;
@@ -630,15 +776,14 @@ export class Globe {
           this.scene.remove(mesh);
           mesh.dispose();
         }
-        const cap = Math.ceil(n * 1.5) + 64;
-        mesh = new THREE.InstancedMesh(this.box, this.mats[g], cap);
+        const capn = Math.ceil(n * 1.5) + 64;
+        mesh = new THREE.InstancedMesh(this.box, this.mats[g === 1 ? 3 : 0], capn);
         mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-        mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3);
+        mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(capn * 3), 3);
         mesh.frustumCulled = false;
-        mesh.renderOrder = g === 1 ? 1 : g === 2 ? 2 : 0;
-        mesh.userData.cap = cap;
+        mesh.userData.cap = capn;
         this.scene.add(mesh);
-        ch.meshes[g] = mesh;
+        ch.inst[g] = mesh;
       }
       mesh.instanceMatrix.array.set(SM[g].subarray(0, n * 16));
       mesh.instanceColor.array.set(SC[g].subarray(0, n * 3));
