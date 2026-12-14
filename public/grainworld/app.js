@@ -254,6 +254,7 @@ $('#undo').onclick = () => {
   if (s && w) {
     w.restore(s);
     w.touchAll();
+    if (state.mode === 'globe' && globe) globe.rebuildAll();
   }
 };
 $('#clear').onclick = () => {
@@ -326,6 +327,7 @@ $('#load').onclick = () => {
   for (let i = 0; i < ww.n; i++) ww.v[i] = (Math.random() * 256) | 0;
   if (s.civ) ww.civ = { ...ww.civ, ...s.civ, events: [] };
   ww.touchAll();
+  if (state.mode === 'globe' && globe) globe.rebuildAll();
   toast('World loaded');
 };
 let toastT = 0;
@@ -340,6 +342,7 @@ function toast(msg, ms = 2200) {
 function newPlanet(kind) {
   import('./globe.js').then(({ terraform }) => {
     terraform(globe.world, kind);
+    globe.rebuildAll();
     if (globe.world.focus !== undefined) {
       globe.lookAt(globe.world.focus);
       globe.time = (((Math.PI / 2 - globe.yaw) / (2 * Math.PI)) % 1 + 1) % 1; // start at midday over the camp
@@ -376,13 +379,14 @@ async function setMode(mode) {
   $('#tabFlat').setAttribute('aria-selected', mode === 'flat');
   $('#tabGlobe').setAttribute('aria-selected', mode === 'globe');
   $('#spinWrap').hidden = mode !== 'globe';
+  $('#handMode').hidden = mode !== 'globe';
   if (mode === 'globe' && !globe) {
     $('#loading').hidden = false;
     globeLoading = globeLoading || import('./globe.js');
     const mod = await globeLoading;
     globeScenes = mod.PLANETS;
     globe = new mod.Globe(globeCanvas, {
-      getTool: () => ({ type: state.type, tool: state.tool, size: Math.round((state.size * globe.world.N) / 48) }),
+      getTool: () => ({ type: state.type, tool: state.tool, size: Math.max(1, Math.round((state.size * globe.world.N) / 64)) }),
       onPaintStart: snapshot,
     });
     globe.build(GLOBE_SIZES[globeSize]);
@@ -398,12 +402,7 @@ async function setMode(mode) {
 }
 $('#tabFlat').onclick = () => setMode('flat');
 $('#tabGlobe').onclick = () => setMode('globe');
-$('#spin').onclick = () => {
-  if (!globe) return;
-  globe.mode = globe.mode === 'paint' ? 'spin' : 'paint';
-  $('#spin').textContent = globe.mode === 'paint' ? 'Finger paints' : 'Finger spins';
-  $('#spin').setAttribute('aria-pressed', globe.mode === 'spin');
-};
+$('#spin').onclick = () => globe && setHand(globe.mode === 'paint' ? 'spin' : 'paint');
 $('#zoomIn').onclick = () => globe && globe.zoomBy(0.6);
 $('#zoomOut').onclick = () => globe && globe.zoomBy(1.6);
 $('#autospin').onclick = () => {
@@ -487,6 +486,7 @@ function updateStats() {
 // main loop -------------------------------------------------------------------------------------------------------
 let lastT = performance.now();
 let acc = 0;
+let frameNo = 0;
 let statT = 0;
 function frame(now) {
   const dt = Math.min(0.1, (now - lastT) / 1000);
@@ -507,14 +507,15 @@ function frame(now) {
     globe.holdPaint();
     if (!state.paused) {
       acc += dt * 14 * state.speed;
-      let n = 0;
-      const t0 = performance.now();
-      while (acc >= 1 && n < 4 && (n === 0 || performance.now() - t0 < 14)) {
+      // keep the screen smooth: one tick a frame at most, every other frame while a finger is down,
+      // and none on a frame that already ran slow (the world then just runs a little slower)
+      frameNo++;
+      const touching = globe.pointers.size > 0;
+      if (acc >= 1 && (touching || dt >= 0.05 ? frameNo % 2 === 0 : true)) {
         globe.world.step();
         acc -= 1;
-        n++;
       }
-      if (acc > 4) acc = 0;
+      if (acc > 2) acc = 2;
       if (state.dayCycle) globe.time = (globe.time + dt / 90) % 1;
     }
     globe.render(dt);
@@ -556,5 +557,17 @@ $('#visit').onclick = () => {
   globe.autoSpin = false;
   globe.lookAt(cell >> w.SH, 0.06);
 };
+
+// the Paint / Turn switch on the planet
+function setHand(m) {
+  if (!globe) return;
+  globe.mode = m;
+  $('#handPaint').setAttribute('aria-pressed', m === 'paint');
+  $('#handTurn').setAttribute('aria-pressed', m === 'spin');
+  $('#spin').textContent = m === 'paint' ? 'Finger paints' : 'Finger spins';
+  $('#spin').setAttribute('aria-pressed', m === 'spin');
+}
+$('#handPaint').onclick = () => setHand('paint');
+$('#handTurn').onclick = () => setHand('spin');
 
 window.grainworld = { state, flat, T, get globe() { return globe; }, setMode };

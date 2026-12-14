@@ -793,6 +793,13 @@ export class Globe {
       mesh.instanceColor.needsUpdate = true;
     }
     ch.dirty = false;
+    ch.built = true;
+  }
+
+  // draw every chunk now (a new or loaded world)
+  rebuildAll() {
+    this.collectDirty();
+    for (const ch of this.chunks) this.rebuildChunk(ch);
   }
 
   render(dt) {
@@ -815,28 +822,36 @@ export class Globe {
     this.camera.lookAt(0, 0, 0);
     if (near > 0) this.camera.rotateX(tilt);
     this.collectDirty();
-    // rebuild dirty chunks for a few ms a frame: the ones facing the camera first, taking turns so none starve
+    // Rebuild dirty chunks for a few ms a frame, most important first: ones just painted, then the ones nearest
+    // the middle of the view. Ones out of sight wait.
+    this.camera.updateMatrixWorld();
     const cam = this.camera.position;
+    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
+    // where the middle of the view meets the planet (or the nearest point if it misses)
+    const bq = cam.dot(fwd), disc = bq * bq - (cam.lengthSq() - this.world.R * this.world.R);
+    const hitP = disc > 0 ? fwd.clone().multiplyScalar(-bq - Math.sqrt(disc)).add(cam) : cam.clone();
+    hitP.normalize();
     const cl = cam.length();
     const cx = cam.x / cl, cy = cam.y / cl, cz = cam.z / cl;
-    const chunks = this.chunks, nc = chunks.length;
+    const horizon = this.world.R / cl - 0.25; // chunks further round than this are behind the planet
+    const list = [];
+    for (const ch of this.chunks) {
+      if (!ch.dirty) continue;
+      const facing = ch.cx * cx + ch.cy * cy + ch.cz * cz;
+      const near = ch.cx * hitP.x + ch.cy * hitP.y + ch.cz * hitP.z;
+      const seen = facing >= horizon;
+      ch.wait = (ch.wait || 0) + 1;
+      ch.score = (ch.urgent ? 100 : 0) + (seen ? (ch.built ? 0 : 20) + near + ch.wait * 0.03 : near - 4 + ch.wait * 0.01);
+      list.push(ch);
+    }
+    list.sort((p, q) => q.score - p.score);
     const t0 = performance.now();
-    let done = 0;
-    for (let pass = 0; pass < 2; pass++) {
-      for (let k = 0; k < nc; k++) {
-        const idx = (this.cursor + k) % nc;
-        const ch = chunks[idx];
-        if (!ch.dirty) continue;
-        const facing = ch.cx * cx + ch.cy * cy + ch.cz * cz > -0.1;
-        if (facing !== (pass === 0)) continue;
-        this.rebuildChunk(ch);
-        done++;
-        if (done >= 4 && performance.now() - t0 > 7) {
-          this.cursor = (idx + 1) % nc;
-          pass = 2;
-          break;
-        }
-      }
+    for (let k = 0; k < list.length; k++) {
+      const ch = list[k];
+      if (k >= 2 && performance.now() - t0 > 8 && !ch.urgent) break;
+      this.rebuildChunk(ch);
+      ch.urgent = false;
+      ch.wait = 0;
     }
     this.renderer.render(this.scene, this.camera);
   }
@@ -904,6 +919,7 @@ export class Globe {
     }
     const kind = tool || EL[type].kind;
     const cols = this.brushCols(hit.col, r);
+    for (const c of cols) this.chunks[this.chunkOf[c]].urgent = true;
     const rate = kind === 'critter' ? (type === T.PERSON ? 0.02 : 0.05) : type === T.SEED || type === T.SAPLING ? 0.25 : 1;
     for (const c of cols) {
       if (c !== hit.col && R0() > rate) continue;
@@ -954,7 +970,7 @@ export class Globe {
     };
     const paint = (e) => {
       const now = performance.now();
-      if (now - lastPaint < 60) return;
+      if (now - lastPaint < 80) return;
       lastPaint = now;
       const hit = this.pick(e.clientX, e.clientY);
       if (!hit) return;
