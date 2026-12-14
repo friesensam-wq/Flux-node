@@ -119,6 +119,7 @@ The website lives in `public/`; paths below are inside it.
 | `js/pops/*.js` | The particle (POP) family: `core.js` (particle streams, passes, the shared renderer), `common.js`, `system-emit.js`, `forces.js`, `shade-render.js` |
 | `js/packs/*.js` | Effect packs, one file per family (3D, glitch, organic, particles, touch, scans…) |
 | `js/sources.js`, `js/mods.js` | Source nodes (footage, camera, text) and signal nodes |
+| `js/demo.js`, `media/leaves.mp4` | The demo scenes in Footage: four drawn ones (Glowing tree, Thunderstorm, Dancer, Marble bust) and one filmed, Leaves (video), a 7-second muted loop fetched only when chosen |
 | `js/chops.js` | Signal tools that wire into each other like TouchDesigner's CHOPs: Audio in, Audio spectrum, Analyze, Trigger, Lag, Math, Logic, Speed, Count, Hold, Delay. Signals are worked out every frame in wiring order (`Runner.frame` in `graph.js`) |
 | `js/packs/chops-more.js` | More signal tools: Constant, Clock, Pulse, Beat, Timer, Keyframes, Null, Slope, Limit, Ease, Spring, Filter, Curve lookup, Dynamics, Merge, Switch, Cross fade, Formula (a small safe parser, no eval) and Record and loop |
 | `js/packs/touch-ops.js` | Picture operators from TouchDesigner's TOP list: Blend two pictures, Channel mix, Reorder, Crop, Cross fade, Emboss, Flip, Level, Limit, Luma blur, Mirror, Monochrome, Normal map, Remap, Lookup, Threshold, RGB/HSV, Corner pin, Smooth edges, Matte, Switch, Layout, Cache, Slope and Optical flow |

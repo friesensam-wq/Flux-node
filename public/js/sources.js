@@ -1,6 +1,6 @@
 // Source nodes: footage (demo scenes or your own file), camera, and text.
 import { R, S, C, B, T, G } from './kit.js';
-import { drawDemo, SCENES } from './demo.js';
+import { drawDemo, demoClip, SCENES } from './demo.js';
 
 const FIT = `
 uniform vec2 uMediaSize; uniform float uHasBg;
@@ -69,6 +69,10 @@ export const SOURCE_NODES = [
         } else uploadFit(c, el, el.naturalWidth, el.naturalHeight, el);
         return;
       }
+      // a filmed demo scene goes up as it is, once its first frame is in. If the browser would not start it, the
+      // holding frame asks for a tap instead: a clip frozen on its first frame looks like a still that broke
+      const v = demoClip(c.P.scene);
+      if (v && !v.refused && v.readyState >= 2 && v.videoWidth > 0) return uploadFit(c, v, v.videoWidth, v.videoHeight, null);
       const cv = demoCanvas(c, c.P.scene, c.t);
       uploadFit(c, cv, cv.width, cv.height, null);
     },

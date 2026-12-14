@@ -24,6 +24,7 @@ const TYPES = {
   '.wasm': 'application/wasm',
   '.json': 'application/json',
   '.png': 'image/png',
+  '.mp4': 'video/mp4',
 };
 const only = process.argv[2];
 let failed = 0;
@@ -41,7 +42,22 @@ function serve() {
         r.writeHead(404);
         return r.end();
       }
-      r.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream' });
+      const type = TYPES[path.extname(f)] || 'application/octet-stream',
+        size = fs.statSync(f).size,
+        m = /bytes=(\d*)-(\d*)/.exec(q.headers.range || '');
+      // byte ranges, as a real host serves them: a browser asks for a video in pieces
+      if (m) {
+        const a = m[1] ? +m[1] : Math.max(0, size - +m[2]),
+          z = m[1] && m[2] ? Math.min(+m[2], size - 1) : size - 1;
+        r.writeHead(206, {
+          'content-type': type,
+          'content-range': `bytes ${a}-${z}/${size}`,
+          'content-length': z - a + 1,
+          'accept-ranges': 'bytes',
+        });
+        return fs.createReadStream(f, { start: a, end: z }).pipe(r);
+      }
+      r.writeHead(200, { 'content-type': type, 'content-length': size, 'accept-ranges': 'bytes' });
       fs.createReadStream(f).pipe(r);
     });
     srv.listen(0, () => res(srv));
@@ -1397,6 +1413,102 @@ async function page(b, url, opts = {}) {
       ok(heard.on && heard.unmuted && heard.src === 3, 'choosing The video’s own sound from the menu starts listening, no extra button');
       ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
       await p.ctx.close();
+    }
+
+    if (!only || only === 'democlip') {
+      // The leaves scene is filmed, not drawn: a short clip that ships with the app. It has to arrive, play and
+      // move, stop decoding when nothing shows it, and on a phone that will not start it, say so and start on a tap.
+      console.log('A filmed demo scene');
+      const file = fs.readFileSync(path.join(ROOT, 'media', 'leaves.mp4'));
+      ok(file.length < 3 * 1024 * 1024, `the clip is small (${(file.length / 1048576).toFixed(1)} MB)`);
+      // nothing about the phone it was filmed on: no sound track, no location, no maker's notes
+      ok(!/soun|©xyz|com\.apple|iPhone/.test(file.toString('latin1')), 'the clip carries no sound, location or phone details');
+      const setUp = pg =>
+        pg.evaluate(async () => {
+          const f = window.__flux,
+            g = f.graph;
+          for (const id of [...g.nodes.keys()]) g.remove(id);
+          const m = g.add('media', { x: 200, y: 60 }),
+            o = g.add('output', { x: 560, y: 60 });
+          m.params.scene = 4;
+          g.connect(m.id, o.id, 0);
+          g.viewId = o.id;
+          f.editor.sync();
+          window.__clipNode = m.id;
+          window.__clip = (await import('/js/demo.js')).demoClip(4);
+        });
+      // the picture the Footage node puts out: how bright on average, its brightest spot, how green, and the pixels
+      const look = pg =>
+        pg.evaluate(() => {
+          const f = window.__flux,
+            px = f.runner.eng.readSmall(f.runner.res.get(window.__clipNode), 96, 96, {});
+          let l = 0,
+            top = 0,
+            gr = 0;
+          for (let i = 0; i < px.length; i += 4) {
+            const v = (px[i] + px[i + 1] + px[i + 2]) / 3;
+            l += v;
+            top = Math.max(top, v);
+            gr += px[i + 1] - (px[i] + px[i + 2]) / 2;
+          }
+          const n = px.length / 4;
+          return { lum: l / n, top, green: gr / n, px: Array.from(px) };
+        });
+      const clip = pg =>
+        pg.evaluate(() => {
+          const v = window.__clip;
+          return { paused: v.paused, ready: v.readyState, ct: v.currentTime, w: v.videoWidth, h: v.videoHeight, refused: !!v.refused };
+        });
+      const p = await page(b, url, { viewport: { width: 900, height: 600 } });
+      await setUp(p);
+      await p
+        .waitForFunction(() => window.__clip.readyState >= 2 && window.__clip.currentTime > 0.3, null, { timeout: 20000 })
+        .catch(() => {});
+      const c1 = await clip(p);
+      ok(c1.ready >= 2 && !c1.paused, 'choosing Leaves (video) fetches the clip and plays it');
+      ok(c1.w === 720 && c1.h === 1280, `it is upright, as filmed (${c1.w}×${c1.h})`);
+      const a = await look(p);
+      await p.waitForTimeout(600);
+      const z = await look(p),
+        moved = a.px.reduce((s, v, i) => s + Math.abs(v - z.px[i]), 0) / a.px.length;
+      ok(a.lum > 25 && a.green > 2, `the Footage node shows the leaves (brightness ${a.lum.toFixed(0)}, green ${a.green.toFixed(1)})`);
+      ok(moved > 1, `and they move (${moved.toFixed(1)} levels between two moments)`);
+      await p.evaluate(() => {
+        window.__flux.graph.nodes.get(window.__clipNode).params.scene = 0;
+      });
+      await p.waitForTimeout(3000);
+      ok((await clip(p)).paused, 'picking a drawn scene again stops the clip, so a phone is not left decoding it');
+      ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
+      await p.ctx.close();
+      // the same phone refusal as above: play() is rejected until the page has been touched
+      const q = await page(b, url, {
+        viewport: { width: 900, height: 600 },
+        init: () => {
+          window.__lowPower = true;
+          addEventListener('pointerdown', () => (window.__lowPower = false), { capture: true });
+          const real = HTMLMediaElement.prototype.play;
+          HTMLMediaElement.prototype.play = function () {
+            if (window.__lowPower) return Promise.reject(new DOMException('low power', 'NotAllowedError'));
+            return real.call(this);
+          };
+        },
+      });
+      await setUp(q);
+      await q.waitForTimeout(1500);
+      const h = await clip(q),
+        held = await look(q);
+      ok(h.paused && h.refused, 'on a phone that will not start it, the clip waits');
+      ok(
+        held.lum < 25 && held.top > 120,
+        `and the scene shows a dark frame with a line asking for a tap (brightest ${held.top.toFixed(0)})`,
+      );
+      await q.mouse.click(450, 200);
+      await q.waitForFunction(() => window.__clip.readyState >= 2 && !window.__clip.paused, null, { timeout: 15000 }).catch(() => {});
+      await q.waitForTimeout(500);
+      const r = await look(q);
+      ok(!(await clip(q)).paused && r.lum > 25, `one tap starts it (brightness ${r.lum.toFixed(0)})`);
+      ok(q.errs.length === 0, 'no console errors' + (q.errs.length ? ': ' + q.errs.slice(0, 3).join(' | ') : ''));
+      await q.ctx.close();
     }
 
     if (!only || only === 'files') {

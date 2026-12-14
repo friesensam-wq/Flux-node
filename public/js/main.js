@@ -6,6 +6,7 @@ import { Engine } from './engine.js';
 import { Graph, Runner, History, ASPECTS, innerOf } from './graph.js';
 import { Editor, NODE_W } from './editor.js';
 import { Inputs } from './inputs.js';
+import { playClips } from './demo.js';
 import { LOOKS, surprise } from './looks.js';
 import { NODE_TYPES } from './nodes.js';
 import { isSigDef } from './kit.js';
@@ -1269,13 +1270,14 @@ let touchHold = 0,
   fastMs = 0;
 // Any tap anywhere is a chance to start a video the browser would not start on its own (iOS refuses
 // in Low Power Mode, and refuses again once loading the file has carried us outside the tap that
-// opened the picker). Restarting an already-running video costs nothing, so this just runs on
-// every tap rather than trying to guess when it is needed.
+// opened the picker), and the same goes for a filmed demo scene. Restarting an already-running video
+// costs nothing, so this just runs on every tap rather than trying to guess when it is needed.
 for (const ev of ['pointerdown', 'touchend'])
   addEventListener(
     ev,
     () => {
       inputs.playVideos();
+      playClips();
     },
     { capture: true, passive: true },
   );
