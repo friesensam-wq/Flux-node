@@ -61,6 +61,11 @@ label.sel{display:flex;flex-direction:column;font-size:13px;color:var(--mute);ga
 .track{height:10px;background:#0c0b20;border-radius:5px;margin:8px 0 6px;overflow:hidden}
 .track i{display:block;height:100%;width:0;background:linear-gradient(90deg,#ffd23f,#ff8a3a);border-radius:5px}
 .civ p{margin:0;font-size:14px;color:var(--ink)}
+.btn.small{padding:6px 10px;font-size:13px;white-space:nowrap}
+.needs{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:13px;color:var(--mute);margin-bottom:6px}
+.needs .ok{color:#7fd67a}
+.needs .ok::before{content:'✓ '}
+.bld{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:14px;color:var(--acc);margin-bottom:6px}
 @media(min-width:960px){
   main{grid-template-columns:minmax(0,1fr) 400px;align-items:start}
   #stage{height:calc(100vh - 120px);max-height:none}
@@ -88,6 +93,8 @@ label.sel{display:flex;flex-direction:column;font-size:13px;color:var(--mute);ga
     <div id="civ" class="civ" hidden>
       <div class="civtop"><b id="era"></b><span id="eraNext"></span></div>
       <div class="track"><i id="eraBar"></i></div>
+      <div class="needs" id="eraNeeds"></div>
+      <div class="bld"><span id="building"></span><button id="visit" class="btn small" hidden>Visit village</button></div>
       <p id="eraText"></p>
     </div>
   </section>

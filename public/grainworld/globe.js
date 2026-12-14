@@ -372,6 +372,11 @@ const CLOTH = [
   ['#3a5aa8', '#a83a3a', '#5a8a3a'],
   ['#2a2a34', '#4a4a5a', '#6a4a3a'],
 ].map((a) => a.map(lin));
+const SKIN = ['#f1c9a5', '#d9a273', '#a86e46', '#6e4529'].map(lin);
+const HAIR = ['#2a1a10', '#5a3a1e', '#141010', '#b08a4a'].map(lin);
+const LEGS = ['#5a3a22', '#7a5a34', '#4a4a3a', '#2a2a4a', '#1e1e28'].map(lin);
+// what a person carries: nothing, wood, stone, snow, earth, sand, ore, coal
+const CARRY = ['#000', '#8a5a2e', '#8a8a92', '#f4f8ff', '#7a5232', '#e8d08a', '#c46a3a', '#1e1e22'].map(lin);
 const BERRY = lin('#e0304a');
 const RIPE = lin('#e8c040');
 
@@ -459,12 +464,12 @@ export class Globe {
   }
 
   // point the camera at a column (used to show a new tribe)
-  lookAt(col) {
+  lookAt(col, alt = 1.3) {
     const w = this.world;
     const x = w.dir[col * 3], y = w.dir[col * 3 + 1], z = w.dir[col * 3 + 2];
     this.yaw = Math.atan2(x, z);
     this.pitch = Math.asin(Math.max(-0.95, Math.min(0.95, y)));
-    this.alt = this.topR * 1.3;
+    this.alt = this.topR * alt;
   }
 
   addStars() {
@@ -513,6 +518,19 @@ export class Globe {
     const cnt = [0, 0, 0, 0];
     const tick = w.tick;
     const era = w.civ.era;
+    // one box of a little figure: width ww, height hh, centred rc out from the middle, shifted sideways by off
+    const put = (g, dx, dy, dz, ex, ey, ez, nx, ny, nz, ww, hh, rc, off, col) => {
+      const o = cnt[g];
+      if (o >= caps[g]) return;
+      cnt[g]++;
+      const M = SM[g], q = o * 16;
+      M[q] = ex * ww; M[q + 1] = ey * ww; M[q + 2] = ez * ww; M[q + 3] = 0;
+      M[q + 4] = dx * hh; M[q + 5] = dy * hh; M[q + 6] = dz * hh; M[q + 7] = 0;
+      M[q + 8] = nx * ww; M[q + 9] = ny * ww; M[q + 10] = nz * ww; M[q + 11] = 0;
+      M[q + 12] = dx * rc + ex * off; M[q + 13] = dy * rc + ey * off; M[q + 14] = dz * rc + ez * off; M[q + 15] = 1;
+      const C3 = SC[g];
+      C3[o * 3] = col[0]; C3[o * 3 + 1] = col[1]; C3[o * 3 + 2] = col[2];
+    };
     for (const c of ch.cols) {
       const dx = dir[c * 3], dy = dir[c * 3 + 1], dz = dir[c * 3 + 2];
       const ex = east[c * 3], ey = east[c * 3 + 1], ez = east[c * 3 + 2];
@@ -526,6 +544,17 @@ export class Globe {
         const a = t[i];
         if (a === 0) continue;
         const g = GROUP[a];
+        if (a === T.PERSON) {
+          // legs, body in the clothes of the age, head, hair, and whatever they carry
+          const vv = v[i], carry = (m[i] >> 2) & 7;
+          const b0 = R + k * h, sc = wc * (b0 / R);
+          put(0, dx, dy, dz, ex, ey, ez, nx, ny, nz, sc * 0.26, h * 0.4, b0 + h * 0.2, 0, LEGS[era]);
+          put(0, dx, dy, dz, ex, ey, ez, nx, ny, nz, sc * 0.4, h * 0.34, b0 + h * 0.57, 0, CLOTH[era][vv % 3]);
+          put(0, dx, dy, dz, ex, ey, ez, nx, ny, nz, sc * 0.26, h * 0.22, b0 + h * 0.85, 0, SKIN[(vv >> 2) & 3]);
+          put(0, dx, dy, dz, ex, ey, ez, nx, ny, nz, sc * 0.29, h * 0.07, b0 + h * 0.97, 0, HAIR[(vv >> 4) & 3]);
+          if (carry) put(0, dx, dy, dz, ex, ey, ez, nx, ny, nz, sc * 0.22, h * 0.22, b0 + h * 0.6, sc * 0.3, CARRY[carry]);
+          continue;
+        }
         if (g <= 1) {
           const u = k < L - 1 ? t[i + 1] : 0;
           const S = g === 0 ? SEE0 : SEE1;
@@ -571,8 +600,7 @@ export class Globe {
         r = COL[ci * 3];
         gg = COL[ci * 3 + 1];
         b = COL[ci * 3 + 2];
-        if (a === T.PERSON) [r, gg, b] = CLOTH[era][vv % 3];
-        else if (a === T.BUSH && m[i] >= 200 && vv & 1) [r, gg, b] = BERRY;
+        if (a === T.BUSH && m[i] >= 200 && vv & 1) [r, gg, b] = BERRY;
         else if (a === T.CROP && m[i] >= 125) {
           const f = m[i] >= 250 ? 1 : 0.5;
           r += (RIPE[0] - r) * f;
@@ -630,13 +658,15 @@ export class Globe {
     this.atmo.material.uniforms.uSun.value.set(...w.sunDir);
     if (this.autoSpin && performance.now() - this.lastTouch > 3500) this.yaw += dt * 0.05 * Math.min(1, this.alt / this.topR);
     const dist = this.topR + this.alt;
-    const cp = Math.cos(this.pitch);
-    this.camera.position.set(Math.sin(this.yaw) * cp * dist, Math.sin(this.pitch) * dist, Math.cos(this.yaw) * cp * dist);
+    // close to the ground, tilt toward the horizon, and step back so the tilted view still centres on the target
+    const near = 1 - Math.min(1, this.alt / (this.topR * 0.35));
+    const tilt = near * 1.05;
+    const pe = Math.max(-1.5, Math.min(1.5, this.pitch - (near > 0 ? Math.atan(((this.alt + (this.topR - this.world.R) * 0.4) * Math.tan(tilt)) / this.topR) : 0)));
+    const cp = Math.cos(pe);
+    this.camera.position.set(Math.sin(this.yaw) * cp * dist, Math.sin(pe) * dist, Math.cos(this.yaw) * cp * dist);
     this.camera.up.set(0, 1, 0);
     this.camera.lookAt(0, 0, 0);
-    // close to the ground, tilt toward the horizon
-    const near = 1 - Math.min(1, this.alt / (this.topR * 0.35));
-    if (near > 0) this.camera.rotateX(near * 1.05);
+    if (near > 0) this.camera.rotateX(tilt);
     this.collectDirty();
     // rebuild dirty chunks for a few ms a frame: the ones facing the camera first, taking turns so none starve
     const cam = this.camera.position;

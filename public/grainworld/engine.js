@@ -139,13 +139,67 @@ const {
 // Ages of a people. Each needs enough knowledge (earned by gathering, hunting, building, farming, mining,
 // smelting) and enough people.
 export const ERAS = [
-  { name: 'Stone Age', xp: 0, pop: 0, text: 'Hunter-gatherers: they forage, hunt, light campfires and build huts from whatever is near.' },
-  { name: 'Farming Age', xp: 300, pop: 8, text: 'They have learned to farm. Wheat fields and villages of mud brick, timber and thatch appear.' },
-  { name: 'Bronze & Iron Age', xp: 1500, pop: 16, text: 'They quarry stone, mine ore and coal, and smelt metal in furnaces. Sand becomes glass.' },
-  { name: 'Middle Ages', xp: 4500, pop: 28, text: 'Brick houses with tiled roofs, paved roads and lamps at night. Towns grow taller.' },
-  { name: 'Industrial Revolution', xp: 11000, pop: 45, text: 'Coal-fired factories, smoke over the towns, and the people multiply fast.' },
+  { name: 'Stone Age', xp: 0, pop: 0, homes: 0, text: 'Hunter-gatherers: they forage, hunt, light campfires and build log huts with thatch roofs.' },
+  { name: 'Farming Age', xp: 400, pop: 10, homes: 4, text: 'They have learned to farm. Wheat fields and bigger mud-brick houses with pitched thatch roofs.' },
+  { name: 'Bronze & Iron Age', xp: 1800, pop: 16, homes: 9, text: 'They quarry stone, mine ore and coal, and smelt metal. Stone houses with glass windows and furnaces.' },
+  { name: 'Middle Ages', xp: 5000, pop: 24, homes: 15, text: 'Tall brick town houses with tiled roofs, paved roads and lamps at night.' },
+  { name: 'Industrial Revolution', xp: 11000, pop: 34, homes: 22, text: 'Brick factories with smoking chimneys and apartment blocks. The town keeps growing.' },
 ];
-const MAXH = [1, 2, 2, 3, 5]; // how tall walls get in each age
+
+// What each age builds. Offsets: a and b across the ground (the flat world only has a), h up from the ground.
+const P_CLEAR = -1, P_FOUND = -2;
+export function newCiv() {
+  return { xp: 0, era: 0, events: [], built: 0, sites: [], projects: [] };
+}
+function makePlan(era, n, cold) {
+  let P = [
+    { name: 'Log hut', Ra: 1, Rb: 1, wall: T.LOGWALL, wallH: 1, roof: T.THATCH, pitch: true },
+    { name: 'Mud-brick house', Ra: 2, Rb: 2, wall: T.ADOBE, wallH: 2, roof: T.THATCH, pitch: true },
+    { name: 'Stone house', Ra: 2, Rb: 2, wall: T.STONEWALL, wallH: 3, roof: T.THATCH, pitch: true, windows: true, furnace: true },
+    { name: 'Brick town house', Ra: 3, Rb: 2, wall: T.BRICK, wallH: 4, roof: T.ROOF, pitch: true, windows: true, road: true },
+    { name: 'Factory', Ra: 3, Rb: 3, wall: T.BRICK, wallH: 4, roof: T.ROOF, pitch: false, windows: true, chimney: true, road: true },
+  ][era];
+  if (era === 4 && n % 2 === 1) P = { name: 'Apartment block', Ra: 2, Rb: 2, wall: T.BRICK, wallH: 7, roof: T.ROOF, pitch: true, windows: true, road: true };
+  if (era === 0 && cold) P = { ...P, name: 'Igloo', wall: T.SNOWBLOCK, roof: T.SNOWBLOCK };
+  const { Ra, Rb, wallH } = P;
+  const out = [];
+  for (let a = -Ra; a <= Ra; a++) for (let b = -Rb; b <= Rb; b++) out.push([a, b, -1, P_FOUND]);
+  out.push([Ra + 1, 0, -1, P_FOUND]);
+  for (let h = 0; h < wallH; h++) for (let a = -Ra; a <= Ra; a++) for (let b = -Rb; b <= Rb; b++) if (Math.abs(a) < Ra && Math.abs(b) < Rb) out.push([a, b, h, P_CLEAR]);
+  for (let h = 0; h < Math.min(2, wallH + 1); h++) out.push([Ra + 1, 0, h, P_CLEAR]);
+  for (let h = 0; h < wallH; h++)
+    for (let a = -Ra; a <= Ra; a++)
+      for (let b = -Rb; b <= Rb; b++) {
+        if (Math.abs(a) < Ra && Math.abs(b) < Rb) continue;
+        const corner = Math.abs(a) === Ra && Math.abs(b) === Rb;
+        let type = P.wall;
+        if (a === Ra && b === 0 && h < Math.min(2, wallH)) type = P_CLEAR; // the door
+        else if (P.windows && !corner && h % 2 === 1 && h < wallH && (a + b) % 2 === 0) type = T.GLASS;
+        out.push([a, b, h, type]);
+      }
+  if (P.pitch) {
+    for (let st = 0; Ra - st >= 0; st++) {
+      const ra = Ra - st, h = wallH + st;
+      for (let a = -Ra; a <= Ra; a++)
+        for (let b = -Rb; b <= Rb; b++) {
+          const aa = Math.abs(a);
+          if (st === 0 || aa === ra) out.push([a, b, h, P.roof]);
+          else if (aa < ra && Math.abs(b) === Rb) out.push([a, b, h, P.wall]); // gable ends
+        }
+    }
+  } else for (let a = -Ra; a <= Ra; a++) for (let b = -Rb; b <= Rb; b++) out.push([a, b, wallH, P.roof]);
+  if (P.furnace) out.push([Ra + 1, Rb, -1, P_FOUND], [Ra + 1, Rb, 0, T.FURNACE]);
+  if (P.road) {
+    for (let a = Ra + 1; a <= Ra + 4; a++) out.push([a, 0, -1, T.ROAD]);
+    out.push([Ra + 1, 1, -1, P_FOUND], [Ra + 1, 1, 0, T.LAMP]);
+  }
+  if (P.chimney) {
+    for (let h = wallH + 1; h < wallH + 5; h++) out.push([-Ra, -Rb, h, T.BRICK]);
+    out.push([-Ra, -Rb, wallH + 5, T.FACTORY]);
+    out.push([-1, 0, 0, T.FACTORY], [1, 0, 0, T.METAL]);
+  }
+  return { name: P.name, Ra, Rb, top: out.reduce((x, e) => Math.max(x, e[2]), 0), list: out };
+}
 // what a person carries (3 bits): nothing, wood, stone, snow, earth, sand, ore, coal
 const C_NONE = 0, C_WOOD = 1, C_STONE = 2, C_SNOW = 3, C_EARTH = 4, C_SAND = 5, C_ORE = 6, C_COAL = 7;
 
@@ -171,7 +225,7 @@ export class World {
     this.scale = 1; // plant heights, crown sizes and blasts scale with the world's detail
     this.fallSteps = 1;
     this.hd = 0;
-    this.civ = { xp: 0, era: 0, events: [] };
+    this.civ = newCiv();
   }
 
   // neighbour API; the flat world and the planet each provide these
@@ -216,19 +270,19 @@ export class World {
   clear() {
     this.t.fill(0);
     this.m.fill(0);
-    this.civ = { xp: 0, era: 0, events: [] };
+    this.civ = newCiv();
     this.touchAll();
   }
 
   snapshot() {
-    return { t: this.t.slice(), m: this.m.slice(), v: this.v.slice(), civ: { ...this.civ, events: [] } };
+    return { t: this.t.slice(), m: this.m.slice(), v: this.v.slice(), civ: JSON.parse(JSON.stringify({ ...this.civ, events: [] })) };
   }
 
   restore(s) {
     this.t.set(s.t);
     this.m.set(s.m);
     this.v.set(s.v);
-    if (s.civ) this.civ = { ...s.civ, events: [] };
+    if (s.civ) this.civ = { ...newCiv(), ...s.civ, events: [] };
     this.touchAll();
   }
 
@@ -515,7 +569,7 @@ export class World {
   civStep() {
     const civ = this.civ;
     const next = ERAS[civ.era + 1];
-    if (next && civ.xp >= next.xp && this.counts[PERSON] >= next.pop) {
+    if (next && civ.xp >= next.xp && this.counts[PERSON] >= next.pop && civ.built >= next.homes) {
       civ.era++;
       civ.events.push(civ.era);
     }
@@ -1558,7 +1612,7 @@ export class World {
     let hunger = mm >> 5;
     const era = civ.era;
     if (rnd() < 0.003) hunger++;
-    civ.xp += 0.012 + 0.004 * era; // everyday learning: more people, faster progress
+    civ.xp += 0.006 + 0.002 * era; // everyday learning: more people, faster progress
     if (hunger > 7 || rnd() < 0.00002) {
       this.set(i, EMPTY); // starved, or old age
       return;
@@ -1608,18 +1662,20 @@ export class World {
         civ.xp += food;
         // well fed near a hearth or home, families grow
         const settled = this.near(i, (x) => FIRELIKE[x] === 1 || BUILT[x] === 1, 6);
-        if (rnd() < (settled ? 0.3 : 0.12) + 0.03 * era) this.breed(i, PERSON, 3000);
+        if (rnd() < (settled ? 0.3 : 0.12) + 0.03 * era) this.breed(i, PERSON, this.homeCap());
       } else if (carry === C_NONE && j !== d) {
         // gather building stuff from what is around
-        let got = 0;
+        const building = civ.projects.length > 0;
+        let got = 0, pc = 0.3;
         if (tj === TRUNK || tj === WOOD) got = C_WOOD;
-        else if (tj === GRAVEL || (tj === STONE && era >= 1)) got = C_STONE;
+        else if (tj === GRAVEL || tj === STONE) (got = C_STONE), (pc = era >= 1 ? 0.2 : 0.06);
         else if (tj === SNOW || tj === ICE) got = C_SNOW;
-        else if (tj === CLAY || tj === MUD || (tj === DIRT && rnd() < 0.2)) got = C_EARTH;
-        else if (tj === SAND && era >= 2 && rnd() < 0.3) got = C_SAND;
+        else if (tj === CLAY || tj === MUD) got = C_EARTH;
+        else if (tj === DIRT || tj === GRASS) (got = C_EARTH), (pc = building ? 0.15 : 0.01);
+        else if (tj === SAND) (got = C_SAND), (pc = building || era >= 2 ? 0.12 : 0);
         else if (tj === ORE && era >= 2) got = C_ORE;
         else if (tj === COAL && era >= 2) got = C_COAL;
-        if (got && rnd() < 0.3) {
+        if (got && rnd() < pc) {
           this.set(j, EMPTY);
           carry = got;
           civ.xp += got >= C_ORE ? 3 : 1;
@@ -1630,8 +1686,37 @@ export class World {
         civ.xp += 2;
       }
     }
-    if (hunger <= 1 && rnd() < 0.0008 && this.near(i, (x) => FIRELIKE[x] === 1 || BUILT[x] === 1, 5)) this.breed(i, PERSON, 3000);
-    // craft, fuel and build with what we carry
+    if (hunger <= 1 && rnd() < 0.0008 && this.near(i, (x) => FIRELIKE[x] === 1 || BUILT[x] === 1, 5)) this.breed(i, PERSON, this.homeCap());
+    // the building sites: start one now and then, carry loads there and build
+    const prs = civ.projects;
+    if (prs.length < 1 + Math.floor(this.counts[PERSON] / 14) && rnd() < 0.015 && d >= 0 && !LIQ[under] && under !== EMPTY) this.startProject(i);
+    let pr = null, pd = 1e9;
+    for (const q of prs) {
+      const dq = this.dist2(i, q.site);
+      if (dq < pd) (pd = dq), (pr = q);
+    }
+    if (pr) {
+      if (pd <= (pr.Ra + 3.5) ** 2) {
+        if (rnd() < 0.45) {
+          if (this.workProject(pr, carry !== C_NONE)) {
+            carry = C_NONE;
+            civ.xp += 2;
+          }
+          if (pr.next >= pr.cells.length) this.finishProject(pr);
+        }
+      } else if ((carry !== C_NONE && rnd() < 0.8) || (pd > 15 * 15 && rnd() < 0.3)) {
+        // head for the site
+        let best = -1, bd = pd;
+        for (let s = 0; s < S; s++) {
+          const n = this.sd(i, s);
+          if (n < 0) continue;
+          const dn2 = this.dist2(n, pr.site);
+          if (dn2 < bd) (bd = dn2), (best = s);
+        }
+        if (best >= 0) dir = best;
+      }
+    }
+    // craft and fuel with what we carry
     if (carry !== C_NONE && rnd() < 0.08) {
       const done = this.useCarry(i, carry, era);
       if (done) {
@@ -1726,32 +1811,107 @@ export class World {
       this.place(spot, carry === C_ORE ? METAL : GLASS);
       return 8;
     }
-    if (spot < 0) return 0;
-    // build with what we carry, shaped by what our people know
-    let block = 0;
-    if (carry === C_WOOD) block = LOGWALL;
-    else if (carry === C_STONE) block = era >= 3 ? BRICK : era >= 1 ? STONEWALL : 0;
-    else if (carry === C_SNOW) block = SNOWBLOCK;
-    else if (carry === C_EARTH) block = era >= 3 ? BRICK : era >= 1 ? ADOBE : 0;
-    if (!block) {
-      if (rnd() < 0.05) {
-        // no use for it yet: put it down
-        this.place(spot, carry === C_STONE ? GRAVEL : carry === C_SAND ? SAND : carry === C_EARTH ? DIRT : carry === C_COAL ? COAL : ORE);
-        return 0.0001;
+    if (spot < 0 || this.civ.projects.length) return 0; // loads are for the building site
+    if (rnd() < 0.03) {
+      // no use for it now: put it down
+      this.place(spot, carry === C_STONE ? GRAVEL : carry === C_SAND ? SAND : carry === C_EARTH ? DIRT : carry === C_COAL ? COAL : carry === C_SNOW ? SNOW : carry === C_WOOD ? WOOD : ORE);
+      return 0.0001;
+    }
+    return 0;
+  }
+
+  // Building projects -----------------------------------------------------------------------------------------------
+  homeCap() {
+    const c = this.civ;
+    return 8 + c.built * (c.era >= 3 ? 4 : 3);
+  }
+
+  offset(g, a, b, h) {
+    let c = g;
+    for (let k = 0; k < Math.abs(a) && c >= 0; k++) c = this.sd(c, a > 0 ? 0 : 1);
+    if (this.S > 2) for (let k = 0; k < Math.abs(b) && c >= 0; k++) c = this.sd(c, b > 0 ? 2 : 3);
+    for (let k = 0; k < Math.abs(h) && c >= 0; k++) c = h > 0 ? this.up(c) : this.dn(c);
+    return c;
+  }
+
+  // a person standing at g looks for room for the next building here
+  startProject(g) {
+    const { t, civ } = this;
+    const cold = this.near(g, (x) => x === SNOW || x === ICE, 6);
+    const plan = makePlan(civ.era, civ.built + civ.projects.length, cold);
+    const { Ra, Rb } = plan;
+    let nearest = 1e9;
+    for (const s of civ.sites) nearest = Math.min(nearest, this.dist2(g, s));
+    if (nearest < (Ra + 5) ** 2) return;
+    if (civ.sites.length && nearest > 28 * 28) return; // keep the village together
+    for (const q of civ.projects) if (this.dist2(g, q.site) < (Ra + q.Ra + 4) ** 2) return;
+    if (this.offset(g, 0, 0, plan.top + 2) < 0) return; // no headroom
+    const bm = this.S > 2 ? Rb + 1 : 0;
+    let hill = 0, gap = 0, n = 0;
+    for (let a = -Ra - 1; a <= Ra + 1; a++)
+      for (let b = -bm; b <= bm; b++) {
+        const c0 = this.offset(g, a, b, 0);
+        const c1 = c0 >= 0 ? this.dn(c0) : -1;
+        if (c1 < 0) return;
+        const t0 = t[c0], t1 = t[c1];
+        if (LIQ[t0] || LIQ[t1] || BUILT[t0] || BUILT[t1] || WALL[t0] || WALL[t1] || t0 === CROP) return;
+        if (t0 !== EMPTY && !PLANT[t0] && !GASK[t0] && !CRITTER[t0]) hill++;
+        if (t1 === EMPTY || GASK[t1]) gap++;
+        n++;
       }
-      return 0;
+    if (hill > n * 0.4 || gap > n * 0.4) return;
+    const cells = [], types = [];
+    for (const [a, b, h, type] of plan.list) {
+      if (this.S === 2 && b !== 0) continue;
+      const c = this.offset(g, a, b, h);
+      if (c < 0) continue;
+      cells.push(c);
+      types.push(type);
     }
-    const below = this.dn(spot);
-    if (below >= 0 && (t[below] === ROOF || t[below] === THATCH)) return 0;
-    // how tall is the wall under this spot already?
-    let h = 0;
-    for (let q = below; q >= 0 && WALL[t[q]] && h < 9; q = this.dn(q)) h++;
-    if (h >= MAXH[era]) {
-      this.place(spot, era >= 3 ? ROOF : THATCH);
-      return 4;
+    civ.projects.push({ site: g, name: plan.name, Ra, cells, types, next: 0, blocks: types.filter((x) => x >= 0).length, laid: 0 });
+  }
+
+  // Do the next steps of a building. Clearing and foundations are free; a block needs a load. True if it used one.
+  workProject(pr, loaded) {
+    const { t } = this;
+    let free = 0;
+    while (pr.next < pr.cells.length) {
+      const c = pr.cells[pr.next], ty = pr.types[pr.next];
+      const tc = t[c];
+      if (ty === P_FOUND) {
+        if (tc === EMPTY || LIQ[tc] || GASK[tc] || PLANT[tc] || (CRITTER[tc] && tc !== PERSON)) this.set(c, this.civ.era >= 2 ? STONE : DIRT);
+      } else if (tc === PERSON) {
+        // someone is standing there: come back to it later
+        pr.cells.push(c);
+        pr.types.push(ty);
+        pr.next++;
+        if (pr.cells.length > 4000) pr.next = pr.cells.length;
+        return false;
+      } else if (ty === P_CLEAR) {
+        if (tc !== EMPTY) this.set(c, EMPTY);
+      } else if (tc === ty) {
+        pr.laid++;
+      } else {
+        if (!loaded) return false;
+        this.place(c, ty);
+        pr.next++;
+        pr.laid++;
+        return true;
+      }
+      pr.next++;
+      if (++free > 10) return false;
     }
-    this.place(spot, block);
-    return 3;
+    return false;
+  }
+
+  finishProject(pr) {
+    const civ = this.civ;
+    civ.projects.splice(civ.projects.indexOf(pr), 1);
+    civ.built++;
+    civ.sites.push(pr.site);
+    if (civ.sites.length > 300) civ.sites.shift();
+    civ.xp += 25 * (civ.era + 1);
+    civ.events.push({ built: pr.name, n: civ.built });
   }
 }
 

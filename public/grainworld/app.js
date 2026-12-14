@@ -309,7 +309,7 @@ const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 $('#save').onclick = () => {
   const w = world();
   if (!w) return;
-  const ok = store.set('save3.' + state.mode, { n: w.n, size: state.mode === 'flat' ? flatSize : globeSize, t: b64(w.t), m: b64(w.m), civ: { xp: w.civ.xp, era: w.civ.era } });
+  const ok = store.set('save3.' + state.mode, { n: w.n, size: state.mode === 'flat' ? flatSize : globeSize, t: b64(w.t), m: b64(w.m), civ: { ...w.civ, events: [] } });
   toast(ok ? 'World saved on this device' : 'Could not save here (storage is full or blocked)');
 };
 $('#load').onclick = () => {
@@ -324,7 +324,7 @@ $('#load').onclick = () => {
   ww.t.set(unb64(s.t));
   ww.m.set(unb64(s.m));
   for (let i = 0; i < ww.n; i++) ww.v[i] = (Math.random() * 256) | 0;
-  if (s.civ) ww.civ = { ...s.civ, events: [] };
+  if (s.civ) ww.civ = { ...ww.civ, ...s.civ, events: [] };
   ww.touchAll();
   toast('World loaded');
 };
@@ -455,15 +455,28 @@ function updateStats() {
   // civilisation
   const civ = w.civ;
   const pop = w.counts[T.PERSON];
-  for (const e of civ.events.splice(0)) toast(`${ERAS[e].name}! ${ERAS[e].text}`, 7000);
+  for (const e of civ.events.splice(0)) {
+    if (typeof e === 'number') toast(`${ERAS[e].name}! ${ERAS[e].text}`, 7000);
+    else toast(`${e.built} finished (${e.n} built)`, 3500);
+  }
   const cv = $('#civ');
   cv.hidden = !(pop > 0 || civ.era > 0);
   if (!cv.hidden) {
     const next = ERAS[civ.era + 1];
-    const prog = next ? Math.min(1, Math.min(civ.xp / next.xp, pop / Math.max(1, next.pop))) : 1;
+    const built = civ.built || 0;
+    const prog = next ? Math.min(1, civ.xp / next.xp, pop / Math.max(1, next.pop), built / Math.max(1, next.homes)) : 1;
     $('#era').textContent = ERAS[civ.era].name;
     $('#eraText').textContent = ERAS[civ.era].text;
-    $('#eraNext').textContent = next ? `Next: ${next.name} (needs ${next.pop}+ people)` : 'The most advanced age';
+    $('#eraNext').textContent = next ? `Next: ${next.name}` : 'The most advanced age';
+    $('#eraNeeds').innerHTML = next
+      ? [`${Math.min(built, next.homes)}/${next.homes} buildings`, `${Math.min(pop, next.pop)}/${next.pop} people`, `${Math.min(Math.floor(civ.xp), next.xp)}/${next.xp} knowledge`]
+          .map((x, k) => `<span class="${[built >= next.homes, pop >= next.pop, civ.xp >= next.xp][k] ? 'ok' : ''}">${x}</span>`).join('')
+      : `${built} buildings`;
+    const prs = civ.projects || [];
+    $('#building').textContent = prs.length
+      ? 'Building: ' + prs.map((p) => `${p.name} ${Math.round((100 * p.laid) / Math.max(1, p.blocks))}%`).join(', ')
+      : 'Looking for a good place to build';
+    $('#visit').hidden = state.mode !== 'globe' || !(prs.length || (civ.sites && civ.sites.length));
     $('#eraBar').style.width = Math.round(prog * 100) + '%';
   }
   const lab = state.mode === 'flat' ? (flat.sunLevel() > 0.5 ? 'Day' : flat.sunLevel() > 0.05 ? 'Dusk' : 'Night') : 'Sun circling';
@@ -532,4 +545,14 @@ fillScenes();
 $('#res').value = flatSize;
 setMode(location.hash === '#planet' ? 'globe' : 'flat');
 requestAnimationFrame(frame);
+$('#visit').onclick = () => {
+  const w = globe && globe.world;
+  if (!w) return;
+  const civ = w.civ;
+  const cell = civ.projects.length ? civ.projects[0].site : civ.sites[civ.sites.length - 1];
+  if (cell === undefined) return;
+  globe.autoSpin = false;
+  globe.lookAt(cell >> w.SH, 0.06);
+};
+
 window.grainworld = { state, flat, T, get globe() { return globe; }, setMode };
