@@ -540,12 +540,12 @@ void main(){
   float fade=(uFadeIn>0.?smoothstep(0.,uFadeIn,P.w):1.)*(uFadeOut>0.?1.-smoothstep(1.-uFadeOut,1.,lf):1.);
   float sz=uSize*(A.w>0.?A.w:1.)*mix(1.,k,uAtten)*uH/700.;
   gl_Position=vec4(cp.xyz,1.);
-  gl_PointSize=clamp(sz,1.,256.);
+  float ps=clamp(sz,1.,256.); gl_PointSize=ps;
   vCol=vec4(C.rgb,C.a*fade*clamp(sz,uMinA,1.));
   float sd=fract(A.x); vSeed=sd; vPiece=uPieceRand>.5?vec2(h11(sd*3.7+.1),h11(sd*9.1+.7)):A.yz;
   // particles that are a whole picture (uPieceFit = its size) get pieces as big as they are drawn, so together
   // they rebuild the picture exactly, at any aspect, count or zoom
-  vPieceS=uPieceFit>0.? uSize*(A.w>0.?A.w:1.)/(700.*uPieceFit*uZoom) : uPieceSize;
+  vPieceS=uPieceFit>0.? ps/(uPieceFit*uZoom*k*uH) : uPieceSize;
   int om=int(uOrient+.5);
   if(om==1){ float k2; vec4 c2=project(P.xyz+V.xyz*.05,k2); vec2 d=(c2.xy-cp.xy)*vec2(uAspect,1.); vAng=atan(d.y,d.x); }
   else if(om==2) vAng=sd*6.2832;

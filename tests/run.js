@@ -329,6 +329,7 @@ async function page(b, url, opts = {}) {
             miny: Math.min(...alive.map(i => P[i * 4 + 1])),
             maxy: Math.max(...alive.map(i => P[i * 4 + 1])),
             red: avg(C, 0),
+            far: alive.filter(i => !(Math.abs(P[i * 4]) < 1.5 && Math.abs(P[i * 4 + 1]) < 1.5 && Math.abs(P[i * 4 + 2]) < 1.5)).length,
             band: (r0, rr) => alive.filter(i => i >= r0 * 256 && i < (r0 + rr) * 256).length,
           };
         };
@@ -400,6 +401,44 @@ async function page(b, url, opts = {}) {
           60,
         );
         res.tint = read(ids[1]);
+        // a strange attractor keeps its particles on it: steering towards a fast flow once flung them off to infinity
+        ids = build(
+          [
+            ['popemitprim', { shape: 5, scale: 1.4, rate: 4000, life: 6, speed: 0, outward: 0 }],
+            ['popfield', { field: 6, amount: 1, scale: 1 }],
+          ],
+          150,
+        );
+        res.lorenz = read(ids[1]);
+        // the picture emitter fills every spot of its grid at once and, with no force on it, holds the picture still
+        ids = build(
+          [
+            ['media', { scene: 0 }],
+            ['popemittop', { layout: 0, cap: 1, jit: 0 }],
+          ],
+          20,
+        );
+        res.grid = read(ids[1]);
+        // trails start where a particle was born, not at the middle of the scene: particles born up at 0.6 with no
+        // speed draw no line through the middle (a slot never used yet sat there, and trails joined to it)
+        ids = build(
+          [
+            ['popemitprim', { ...still, py: 0.6 }],
+            ['poptrails', { len: 8, bright: 4, dots: false, spin: 0, swing: 0 }],
+          ],
+          6,
+        );
+        {
+          const { W, H } = g.size(),
+            d = f.eng.snapshot(f.runner.res.get(g.output().id), W, H).data;
+          let mid = 0;
+          for (let y = -3; y <= 3; y++)
+            for (let x = -3; x <= 3; x++) {
+              const i = (((H / 2 + y) | 0) * W + ((W / 2 + x) | 0)) * 4;
+              mid = Math.max(mid, d[i] + d[i + 1] + d[i + 2]);
+            }
+          res.trailMid = mid;
+        }
         res.errors = f.runner.errors.size;
         res.multiBands = res.multi ? [res.multi.band(0, 16), res.multi.band(16, 64)] : [0, 0];
         for (const k in res) if (res[k]?.band) delete res[k].band;
@@ -411,6 +450,15 @@ async function page(b, url, opts = {}) {
         `collision keeps them on the floor (lowest ${r.collide?.miny.toFixed(3)})`,
       );
       ok(r.kill && r.kill.n === 0, 'kill area removes particles');
+      ok(
+        r.lorenz && r.lorenz.n > 1000 && r.lorenz.far < r.lorenz.n * 0.02,
+        `the Lorenz attractor keeps its particles on it (${r.lorenz?.far} of ${r.lorenz?.n} strayed)`,
+      );
+      ok(
+        r.grid && r.grid.n > 16384 * 0.98 && r.grid.maxy < 1.03 && r.grid.maxy > 0.97 && r.grid.miny > -1.03 && r.grid.miny < -0.97,
+        `the picture emitter puts a particle on every spot and holds them there (${r.grid?.n} particles, ${r.grid?.miny.toFixed(3)} to ${r.grid?.maxy.toFixed(3)})`,
+      );
+      ok(r.trailMid < 30, `trails do not draw back to the middle of the scene (brightest there ${r.trailMid})`);
       ok(r.multi && r.multi.rows === 80 && r.multiBands[0] > 0 && r.multiBands[1] > 0, `multi spawn joins two systems (${r.multiBands})`);
       ok(
         r.multi && r.multiFirst && r.multiFirst.my < -0.05,

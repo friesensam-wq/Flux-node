@@ -245,6 +245,7 @@ void spawn(inout Pt q, inout vec3 n, inout vec3 inh){
   q.p=homeAt(best,l);
   q.c.rgb=mix(p_color,col*p_bright,p_usepic); q.a.yz=best; n=vec3(0.,0.,1.);
 }`;
+const held = P => Math.round(+P.layout) === 0 && +P.hold > 0;
 const picEmit = emitDef({
   type: 'popemittop',
   label: 'Picture emitter',
@@ -257,7 +258,8 @@ const picEmit = emitDef({
     G('From the picture'),
     S('layout', 'Particles', ['The whole picture, one on every spot', 'Born at random spots'], 0),
     W(R('hold', 'Hold the picture together', 0, 1, 0.35), { layout: [0] }),
-    W(R('snap', 'Let go when pulled this far (0 = never)', 0, 2, 0.25), { layout: [0] }),
+    // letting go only means something while the picture is held
+    W(R('snap', 'Let go when pulled this far (0 = never)', 0, 2, 0.25), held),
     W(R('jit', 'Break up the grid', 0, 1, 0.7), { layout: [0] }),
     W(
       S(
@@ -266,11 +268,9 @@ const picEmit = emitDef({
         ['Off', 'Left to right', 'Right to left', 'From the top', 'From the bottom', 'From the middle out'],
         0,
       ),
-      {
-        layout: [0],
-      },
+      held,
     ),
-    W(R('sweept', 'Sweep takes (seconds)', 1, 20, 5), { layout: [0], sweep: [1, 2, 3, 4, 5] }),
+    W(R('sweept', 'Sweep takes (seconds)', 1, 20, 5), P => held(P) && Math.round(+P.sweep) > 0),
     S('where', 'Show where the picture is', ['Bright', 'Dark', 'Anywhere', 'On edges'], 2),
     ...PIC_LOOK,
   ],
