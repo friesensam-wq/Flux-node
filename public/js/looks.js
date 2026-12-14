@@ -1242,11 +1242,13 @@ const defs = [
         type: 'popemitprim',
         col: 0,
         row: 0,
-        p: { shape: 7, py: 0.2, scale: 0.8, mode: 2, cap: 1, life: 30, lifevar: 0, speed: 0, spread: 0, outward: 0, color: '#3fa8ff' },
+        p: { shape: 7, py: 0.2, scale: 0.8, mode: 2, cap: 0, life: 30, lifevar: 0, speed: 0, spread: 0, outward: 0, color: '#3fa8ff' },
       },
-      { k: 'f', type: 'popflip', col: 1, row: 0, in: ['e'] },
+      // a tall phone picture has a third of the tank a wide one has: 4 thousand particles at 2 to a cell settle
+      // just over half way up a phone's tank and about a quarter of the way up a wide one, leaving room to splash
+      { k: 'f', type: 'popflip', col: 1, row: 0, in: ['e'], p: { rest: 2 } },
       { k: 'v', type: 'popvel', col: 2, row: 0, in: ['f'], p: { c0: '#1550ff', c1: '#c8f4ff', max: 1.5 } },
-      { k: 'r', type: 'poppoint', col: 3, row: 0, in: ['v'], p: { size: 3.5, rx: 0, ry: 0, fadein: 0, fadeout: 0 } },
+      { k: 'r', type: 'poppoint', col: 3, row: 0, in: ['v'], p: { size: 6.5, rx: 0, ry: 0, fadein: 0, fadeout: 0 } },
       { k: 'out', type: 'output', col: 4, row: 0, in: ['r'] },
     ],
   },
