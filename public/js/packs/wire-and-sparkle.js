@@ -3181,7 +3181,7 @@ void main(){ vec4 q=texture(uC,vUv); vec3 bg=p_bg+T0(vUv)*p_dim; vec3 c=mix(bg,q
     R('thr', 'Drop dark parts', 0, 1, 0.08),
     R('depth', 'Depth (match Depth ghost)', 0, 2.5, 0.9),
     G('Breaking off'),
-    R('loose', 'How many come loose', 0, 1, 0.3),
+    R('loose', 'How many come loose', 0, 1, 0.15),
     S('dir', 'They fly', ['Outwards', 'Falling down', 'Rising up', 'Towards you'], 0),
     R('spread', 'Distance', 0, 3, 1),
     R('life', 'Life', 0.5, 8, 3, 0.1, 's'),

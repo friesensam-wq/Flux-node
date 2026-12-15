@@ -556,7 +556,7 @@ void main(){ vec4 q=texture(uP,vUv); vec3 b=p_bg+T0(vUv)*p_ghost*uHas.x; fragCol
     C('col', 'Color', '#8fe8ff'),
     S('gate', 'Show particles', ['Everywhere', 'Only where picture is bright', 'Only where picture is dark'], 0),
     R('thr', 'Gate level', 0, 1, 0.4),
-    R('ghost', 'Picture behind', 0, 1, 0.15),
+    R('ghost', 'Flat picture behind', 0, 1, 0),
     C('bg', 'Background', '#03050a'),
   ],
   render(c) {
