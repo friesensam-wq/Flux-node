@@ -1733,7 +1733,7 @@ export class World {
     if (hunger <= 1 && rnd() < 0.003 && this.near(i, (x) => FIRELIKE[x] === 1 || BUILT[x] === 1, 5)) this.breed(i, PERSON, this.homeCap());
     // the building sites: start one now and then, carry loads there and build
     const prs = civ.projects;
-    if (prs.length < 1 + Math.floor(this.counts[PERSON] / 14) && rnd() < 0.015 && d >= 0 && !LIQ[under] && under !== EMPTY) this.startProject(i);
+    if (prs.length < Math.min(5, 1 + Math.floor(this.counts[PERSON] / 14)) && rnd() < 0.015 && d >= 0 && !LIQ[under] && under !== EMPTY) this.startProject(i);
     let pr = null, pd = 1e9;
     for (const q of prs) {
       const dq = this.dist2(i, q.site);
@@ -1867,7 +1867,7 @@ export class World {
   // Building projects -----------------------------------------------------------------------------------------------
   homeCap() {
     const c = this.civ;
-    return 8 + c.built * (c.era >= 3 ? 4 : 3);
+    return Math.min(160, 8 + c.built * (c.era >= 3 ? 4 : 3)); // a ceiling keeps big towns quick to run
   }
 
   offset(g, a, b, h) {
