@@ -1353,7 +1353,7 @@ const defs = [
         col: 2,
         row: 2.6,
         in: ['cw'],
-        p: { ...CAM3D, dim: 0, depth: 1, count: 320, size: 1.7, alpha: 0.45, boost: 0.9, thr: 0.3, spread: 0.5 },
+        p: { ...CAM3D, keep: false, loose: 0.06, res: 150, fill: 0.7, depth: 1, alpha: 0.45, boost: 0.9, thr: 0.3, spread: 0.5, glow: 0.6 },
       },
       { k: 'c2', type: 'composite', col: 4, row: 1, in: ['c1', 'sq'], p: { mode: 1, amount: 1 } },
       // the lattice follows the finished picture it is drawn over (ghost, swivelling bands and all): its lines run
