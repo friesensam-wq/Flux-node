@@ -442,34 +442,78 @@ void main(){
 });
 
 // ---------------------------------------------------------------- 3D particle swarm
+// With a picture plugged in, the picture itself becomes the particles: one per spot, in that spot's color, set in
+// depth by brightness, and a flow field pulls them apart and lets them settle back. With nothing plugged in (or
+// in Flythrough mode) it is the old endless flight through layered dust.
+const PART_VERT = `#version 300 es
+precision highp float; precision highp int;
+uniform sampler2D uH; uniform vec2 uGrid; uniform float uAspect; uniform float uTime; uniform vec3 uRot; uniform float uCam;
+uniform float uDepth; uniform float uScatter; uniform float uMove; uniform float uSpeed; uniform float uTurb; uniform float uSize;
+uniform float uPaint; uniform vec3 uCol; uniform float uGate; uniform float uThr; uniform float uTrail; uniform vec2 uRes; uniform float uZoom;
+out vec3 vCol; out float vA;
+float h21(vec2 p){vec3 p3=fract(vec3(p.xyx)*.1031);p3+=dot(p3,p3.yzx+33.33);return fract((p3.x+p3.y)*p3.z);}
+float vn(vec3 p){ vec3 i=floor(p), f=fract(p); f=f*f*(3.-2.*f); float n=i.x+i.y*57.+i.z*113.;
+  vec4 a=fract(sin(vec4(n,n+1.,n+57.,n+58.))*43758.5453), b=fract(sin(vec4(n+113.,n+114.,n+170.,n+171.))*43758.5453);
+  vec4 m=mix(a,b,f.z); vec2 m2=mix(m.xy,m.zw,f.y); return mix(m2.x,m2.y,f.x); }
+vec3 flow(vec3 p,float t){ return vec3(vn(p+vec3(0.,t,0.)),vn(p+vec3(17.,t*.9,3.)),vn(p+vec3(5.,-t,31.)))-.5; }
+vec3 rotv(vec3 p){ float cx=cos(uRot.x),sx=sin(uRot.x),cy=cos(uRot.y),sy=sin(uRot.y),cz=cos(uRot.z),sz=sin(uRot.z);
+  p=vec3(p.x,p.y*cx-p.z*sx,p.y*sx+p.z*cx); p=vec3(p.x*cy+p.z*sy,p.y,-p.x*sy+p.z*cy); return vec3(p.x*cz-p.y*sz,p.x*sz+p.y*cz,p.z); }
+vec3 hsv(vec3 c){ vec3 p=abs(fract(c.xxx+vec3(1.,2./3.,1./3.))*6.-3.); return c.z*mix(vec3(1.),clamp(p-1.,0.,1.),c.y); }
+// where a particle is at time t
+vec3 placeAt(vec3 home, vec2 uv, float h, float t, out float k){
+  float sp=uSpeed;
+  vec3 f=flow(home*vec3(2.2,2.2,2.)+h*.3,t*sp*.35)*(.4+uTurb);
+  vec3 p=home;
+  if(uMove<.5){            // breathes apart and back together, in slow waves across the picture
+    k=pow(.5-.5*cos(t*sp*.55+uv.x*1.8+uv.y*1.1+h*.6),2.);
+    p+=f*k*uScatter*1.6+vec3(0.,0.,k*uScatter*.35*(h-.3));
+  } else if(uMove<1.5){    // blown away by the wind, a little at a time, and built back
+    float age=fract(t*sp*.11+h*.45+uv.x*.6+uv.y*.15); k=smoothstep(.6,1.,age);
+    p+=(vec3(1.,.35,.25)*k*k*2.4+f*k*1.2)*uScatter;
+  } else if(uMove<2.5){    // bursts out from the middle and falls back in
+    k=pow(max(0.,sin(t*sp*.45)),3.); vec3 d=normalize(home+vec3(0.,0.,.4)+(vec3(h,h21(uv+3.),h21(uv+7.))-.5)*.6);
+    p+=(d*(.6+h)*1.4+f*.6)*k*uScatter;
+  } else {                 // a slow whirlpool round the middle
+    float r=length(home.xy); k=.5-.5*cos(t*sp*.4+h*.3);
+    float a=k*uScatter*2.2/(.4+r); float c=cos(a),s=sin(a); p.xy=mat2(c,-s,s,c)*p.xy; p+=f*k*uScatter*.5;
+  }
+  return p;
+}
+void main(){
+  int id=gl_VertexID, tr=id%3, pid=id/3; int nx=int(uGrid.x);
+  vec2 ij=vec2(float(pid%nx),float(pid/nx)); vec2 uv=(ij+.5)/uGrid; float h=h21(ij);
+  vec2 jit=(vec2(h,h21(ij+9.))-.5)/uGrid;
+  vec3 c=texture(uH,uv+jit).rgb; float l=dot(c,vec3(.299,.587,.114));
+  float g=uGate<.5?1.:(uGate<1.5?smoothstep(uThr-.08,uThr+.08,l):1.-smoothstep(uThr-.08,uThr+.08,l));
+  gl_PointSize=1.;
+  if(g<.02||(tr>0&&uTrail<.5)){ gl_Position=vec4(2.,2.,2.,1.); vCol=vec3(0.); vA=0.; return; }
+  vec3 home=vec3(((uv+jit).x-.5)*2.*uAspect,((uv+jit).y-.5)*2.,(l-.4)*uDepth);
+  float k; vec3 p=placeAt(home,uv,h,uTime-float(tr)*.06,k);
+  vec3 col=uPaint<.5?c:(uPaint<1.5?hsv(vec3(fract(h+uv.x*.3+uTime*.05),.7,1.)):uCol);
+  vCol=col; vA=g*(1.-float(tr)*.3)*(1.-k*.35);
+  vec3 q=rotv(p)*uZoom; float d=uCam-q.z; float kk=uCam/max(d,.1);
+  gl_Position=vec4(q.x/uAspect*kk,q.y*kk,0.,1.);
+  gl_PointSize=max(1.,uSize*uRes.x/uGrid.x*kk*(1.-k*.4)*(tr>0?.7:1.));  // about one grid step, so the picture reads whole
+}`;
+const PART_FRAG = `#version 300 es
+precision highp float; in vec3 vCol; in float vA; out vec4 o; uniform float uStyle; uniform float uBright;
+void main(){ vec2 q=gl_PointCoord-.5; float d=length(q), m;
+  if(uStyle<.5) m=exp(-d*d*14.)*3.;                          // soft glow
+  else if(uStyle<1.5) m=1.-smoothstep(.38,.5,d);             // hard dot
+  else if(uStyle<2.5) m=(1.-smoothstep(.4,.5,max(abs(q.x),abs(q.y))))*.75;  // square
+  else m=exp(-d*d*10.)*1.2;                                  // streak (trails do the stretching)
+  if(m<.004) discard;
+  o=vec4(vCol*m*vA*uBright,m*vA); }`;
 add({
   type: 'particles3d',
   label: '3D particles',
   cat: 'd3',
   inputs: 1,
   optionalInput: true,
-  inputNames: ['picture to paint with'],
-  desc: 'A flythrough of thousands of glowing particles in layered depth. They take colors from your footage, or only appear where the picture is bright, so the image forms out of dust.',
-  params: [
-    G('Swarm'),
-    R('layers', 'Depth layers', 8, 48, 32, 1),
-    R('speed', 'Fly speed', -3, 3, 0.7),
-    R('density', 'Density', 1.5, 16, 6),
-    R('size', 'Particle size', 0.05, 0.6, 0.22),
-    S('style', 'Particle look', ['Soft glow', 'Hard dot', 'Square', 'Streak'], 0),
-    R('turb', 'Turbulence', 0, 3, 0.6),
-    R('drift', 'Camera drift', 0, 3, 0.8),
-    R('roll', 'Camera roll', -2, 2, 0.15),
-    R('bright', 'Brightness', 0.3, 4, 1.6),
-    G('Picture'),
-    S('paint', 'Particles use', ['Picture colors', 'Rainbow', 'One color'], 0),
-    C('col', 'Color', '#8fe8ff'),
-    S('gate', 'Show particles', ['Everywhere', 'Only where picture is bright', 'Only where picture is dark'], 0),
-    R('thr', 'Gate level', 0, 1, 0.4),
-    R('ghost', 'Picture behind', 0, 1, 0.15),
-    C('bg', 'Background', '#03050a'),
-  ],
-  frag: `
+  inputNames: ['picture to turn into particles'],
+  desc: 'Turns your picture into tens of thousands of glowing particles in 3D, each in its own spot’s color and set forward by brightness, then pulls them apart and lets them settle back: breathing, blown away, bursting out or swirling, while the camera drifts. With nothing plugged in it flies through layered dust.',
+  frags: {
+    fly: `
 void main(){
   vec2 p=(vUv-.5)*vec2(uAspect,1.); p=rot(p_roll*uTime*.3)*p; p-=vec2(sin(uTime*.3),cos(uTime*.23))*p_drift*.15;
   vec3 acc=vec3(0.); int L=int(p_layers); vec2 rdir=normalize(p+1e-4);
@@ -488,6 +532,85 @@ void main(){
   vec3 base=p_bg+(uHas.x>.5?T0(vUv)*p_ghost:vec3(0.));
   fragColor=vec4(clamp(base+acc*p_bright*.35,0.,1.),1.);
 }`,
+    comp: `uniform sampler2D uP;
+void main(){ vec4 q=texture(uP,vUv); vec3 b=p_bg+T0(vUv)*p_ghost*uHas.x; fragColor=vec4(clamp(b*(1.-clamp(q.a,0.,1.)*.6)+q.rgb,0.,1.),1.); }`,
+  },
+  params: [
+    G('Particles'),
+    S('mode', 'What it does', ['Your picture turns into particles', 'Flythrough (old dust)'], 0),
+    W(R('detail', 'Particles across', 60, 420, 220, 1), { mode: [0] }),
+    W(S('move', 'How they move', ['Breathe apart and back', 'Blown away by the wind', 'Burst out and fall back', 'Swirl'], 0), { mode: [0] }),
+    W(R('scatter', 'How far they go', 0, 2, 0.7), { mode: [0] }),
+    W(R('depth', 'Depth', 0, 2.5, 0.9), { mode: [0] }),
+    R('speed', 'Speed', -3, 3, 0.7),
+    R('size', 'Particle size', 0.05, 0.6, 0.22),
+    S('style', 'Particle look', ['Soft glow', 'Hard dot', 'Square', 'Streak'], 0),
+    R('turb', 'Turbulence', 0, 3, 0.6),
+    R('drift', 'Camera drift', 0, 3, 0.8),
+    R('roll', 'Camera roll', -2, 2, 0.15),
+    R('bright', 'Brightness', 0.3, 4, 1.6),
+    W(R('layers', 'Depth layers', 8, 48, 32, 1), { mode: [1] }),
+    W(R('density', 'Density', 1.5, 16, 6), { mode: [1] }),
+    G('Picture'),
+    S('paint', 'Particles use', ['Picture colors', 'Rainbow', 'One color'], 0),
+    C('col', 'Color', '#8fe8ff'),
+    S('gate', 'Show particles', ['Everywhere', 'Only where picture is bright', 'Only where picture is dark'], 0),
+    R('thr', 'Gate level', 0, 1, 0.4),
+    R('ghost', 'Picture behind', 0, 1, 0.15),
+    C('bg', 'Background', '#03050a'),
+  ],
+  render(c) {
+    const P = c.P;
+    if (!c.ins[0] || (P.mode | 0) === 1) return void c.run('fly');
+    const e = c.eng,
+      gl = e.gl,
+      tmp = c.tmp('parts');
+    const pm = e.program('3d:particles3d', { vert: PART_VERT, frag: PART_FRAG });
+    gl.bindFramebuffer(gl.FRAMEBUFFER, tmp.fbo);
+    gl.viewport(0, 0, tmp.w, tmp.h);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    if (pm) {
+      const nx = Math.round(P.detail),
+        ny = Math.max(2, Math.round(nx / c.aspect)),
+        t = c.t,
+        dr = P.drift;
+      gl.useProgram(pm.prog);
+      e.setUniforms(
+        pm,
+        {
+          uGrid: [nx, ny],
+          uAspect: c.aspect,
+          uTime: t,
+          uRot: [Math.sin(t * 0.3) * dr * 0.12, Math.sin(t * 0.23 + 1) * dr * 0.2, P.roll * t * 0.3],
+          uCam: 3.2,
+          uZoom: 0.92,
+          uDepth: P.depth,
+          uScatter: P.scatter,
+          uMove: P.move,
+          uSpeed: P.speed,
+          uTurb: P.turb,
+          uSize: (P.size / 0.22) * 1.3,
+          uPaint: P.paint,
+          uCol: hx(P.col),
+          uGate: P.gate,
+          uThr: P.thr,
+          uTrail: (P.style | 0) === 3 ? 1 : 0,
+          uRes: [tmp.w, tmp.h],
+          uStyle: P.style,
+          uBright: P.bright * 0.62,
+        },
+        { uH: c.ins[0].tex },
+      );
+      gl.disable(gl.DEPTH_TEST);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE);
+      gl.drawArrays(gl.POINTS, 0, nx * ny * 3);
+      gl.disable(gl.BLEND);
+    }
+    c.run('comp', c.out, {}, { uP: tmp.tex });
+  },
 });
 
 // ---------------------------------------------------------------- 3D scene (many objects, carving, folds, floor, materials)
