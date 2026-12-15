@@ -8,6 +8,11 @@ import * as THREE from './three.module.min.js';
 import { World, EL, T, NT, KINDS, ERAS, INERT } from './engine.js';
 
 const { LIQ, GASK, CRITTER } = KINDS;
+// liquids that settle; deep settled water in a quiet column has nothing to do
+const SETL = Uint8Array.from(LIQ, (l, id) => (l && id !== T.LAVA && id !== T.ACID ? 1 : 0));
+// loose ground that only moves when something next to it changes
+const HEAP = new Uint8Array(SETL.length);
+for (const k of ['SAND', 'DIRT', 'CLAY', 'GRAVEL', 'SNOW']) HEAP[T[k]] = 1;
 const ri = (n) => (Math.random() * n) | 0;
 const R0 = Math.random;
 
@@ -139,7 +144,7 @@ export class GlobeWorld extends World {
 
   step() {
     this.beginTick();
-    const { C, chg, awake, nbr, perm, t, c: cc, top, SH, LM } = this;
+    const { C, chg, awake, nbr, perm, t, m, c: cc, top, SH, LM } = this;
     for (let c = 0; c < C; c++) {
       const q = c << 2;
       awake[c] = chg[c] | chg[nbr[q]] | chg[nbr[q + 1]] | chg[nbr[q + 2]] | chg[nbr[q + 3]];
@@ -150,7 +155,8 @@ export class GlobeWorld extends World {
     const lazy = this.tick & 15;
     for (let p = 0; p < C; p++) {
       const c = perm[fwd ? p : C - 1 - p];
-      if (!awake[c] && ((c + lazy) & 15) !== 0) continue;
+      const lz = !awake[c];
+      if (lz && ((c + lazy) & 15) !== 0) continue;
       const base = c << SH;
       const hi = Math.min(LM, top[c] + 1);
       let nt = 0;
@@ -160,6 +166,9 @@ export class GlobeWorld extends World {
         if (a === 0) continue;
         nt = k;
         if (INERT[a] || cc[i] === tb) continue;
+        // In a quiet column nothing around loose ground has changed, so it cannot slide or fall.
+        if (lz && HEAP[a]) continue;
+        if (k > 0 && k < LM && SETL[a] && m[i] >= 10 && LIQ[t[i + 1]] && (lz || t[i - 1] === a)) continue; // inside still water
         this.update(i, a);
       }
       if (top[c] > nt + 1) top[c] = nt + 1;
@@ -365,7 +374,10 @@ export function terraform(w, kind) {
     });
     w.focus = c0;
   }
+  // the seas start out settled, so a new planet does not spend its first minutes stirring them
+  for (let i = 0; i < w.n; i++) if (LIQ[w.t[i]] && w.t[i] !== T.LAVA) w.m[i] = 12;
   w.touchAll();
+  w.census();
 }
 
 // Rendering -------------------------------------------------------------------------------------------------------

@@ -307,14 +307,53 @@ const b64 = (u8) => {
   return btoa(s);
 };
 const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
-$('#save').onclick = () => {
+// Saves go into IndexedDB: a planet is many megabytes, far more than localStorage holds.
+const idb = {
+  db: null,
+  open() {
+    if (this.db) return this.db;
+    this.db = new Promise((ok, bad) => {
+      const r = indexedDB.open('grainworld', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('saves');
+      r.onsuccess = () => ok(r.result);
+      r.onerror = () => bad(r.error);
+    });
+    this.db.catch(() => (this.db = null));
+    return this.db;
+  },
+  async run(mode, fn) {
+    const db = await this.open();
+    return new Promise((ok, bad) => {
+      const tx = db.transaction('saves', mode);
+      const r = fn(tx.objectStore('saves'));
+      tx.oncomplete = () => ok(r.result);
+      tx.onerror = tx.onabort = () => bad(tx.error);
+    });
+  },
+  put: (k, v) => idb.run('readwrite', (s) => s.put(v, k)),
+  get: (k) => idb.run('readonly', (s) => s.get(k)),
+};
+async function readSave(mode) {
+  try {
+    const s = await idb.get('save5.' + mode);
+    if (s) return s;
+  } catch {}
+  const old = store.get('save4.' + mode, null); // saves from before IndexedDB
+  return old && { ...old, t: unb64(old.t), m: unb64(old.m) };
+}
+$('#save').onclick = async () => {
   const w = world();
   if (!w) return;
-  const ok = store.set('save4.' + state.mode, { n: w.n, size: state.mode === 'flat' ? flatSize : globeSize, t: b64(w.t), m: b64(w.m), civ: { ...w.civ, events: [] } });
-  toast(ok ? 'World saved on this device' : 'Could not save here (storage is full or blocked)');
+  const civ = { ...w.civ, events: [] };
+  try {
+    await idb.put('save5.' + state.mode, { n: w.n, size: state.mode === 'flat' ? flatSize : globeSize, t: w.t.slice(), m: w.m.slice(), civ });
+    toast('World saved on this device');
+  } catch {
+    toast('Could not save here (storage is full or blocked)');
+  }
 };
-$('#load').onclick = () => {
-  const s = store.get('save4.' + state.mode, null);
+$('#load').onclick = async () => {
+  const s = await readSave(state.mode);
   const w = world();
   if (!s || !w) return toast('Nothing saved yet');
   if (state.mode === 'flat' && s.size !== flatSize) setFlatSize(s.size, false);
@@ -322,11 +361,12 @@ $('#load').onclick = () => {
   const ww = world();
   if (s.n !== ww.n) return toast('That save does not fit this world size');
   snapshot();
-  ww.t.set(unb64(s.t));
-  ww.m.set(unb64(s.m));
+  ww.t.set(s.t);
+  ww.m.set(s.m);
   for (let i = 0; i < ww.n; i++) ww.v[i] = (Math.random() * 256) | 0;
   if (s.civ) ww.civ = { ...ww.civ, ...s.civ, events: [] };
   ww.touchAll();
+  if (ww.census) ww.census();
   if (state.mode === 'globe' && globe) globe.rebuildAll();
   toast('World loaded');
 };

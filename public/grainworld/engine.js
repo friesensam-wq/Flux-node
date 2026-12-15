@@ -126,6 +126,7 @@ const FIRELIKE = tab(['FIRE', 'EMBER', 'LAVA', 'CAMPFIRE', 'FURNACE']);
 const FOODISH = tab(['BUSH', 'CROP', 'RABBIT', 'DEER', 'FISH', 'MUSHROOM']);
 // solids with no rule of their own (stone, ore, walls...): the step loops skip them
 const ACTIVE_SOLID = ['EMBER', 'CAMPFIRE', 'FURNACE', 'FACTORY', 'LAMP', 'ICE', 'METAL', 'CLONE', 'VOID', 'VIRUS', 'SNOWBLOCK'];
+const RAIN = 201; // counter value that marks a falling raindrop on the planet
 export const INERT = new Uint8Array(EL.length);
 EL.forEach((e) => { if (e.kind === 'solid' && !ACTIVE_SOLID.includes(e.key)) INERT[e.id] = 1; });
 INERT[0] = 1;
@@ -604,7 +605,7 @@ export class World {
       if (i < 0 || this.t[i] !== EMPTY) continue;
       if (w === 'snow') {
         if (rnd() < 0.5) this.set(i, SNOW);
-      } else this.set(i, WATER);
+      } else this.set(i, WATER, this.S === 4 ? RAIN : 0);
     }
     if (w === 'storm' && rnd() < 0.006) {
       const i = this.spawnTop();
@@ -690,6 +691,18 @@ export class World {
 
   liquid(i, a) {
     const { t } = this;
+    if (this.m[i] === RAIN) {
+      // a raindrop on the planet: fall, and when it lands on the sea become part of it
+      const d = this.dn(i);
+      if (d >= 0 && this.sinks(a, t[d])) {
+        const p = this.fall(i, a);
+        if (p >= 0) return;
+      } else if (d >= 0 && (t[d] === WATER || t[d] === SALTWATER)) {
+        this.set(i, EMPTY);
+        return;
+      }
+      this.m[i] = 0;
+    }
     if (this.m[i] >= 10 && a !== LAVA && a !== ACID) {
       // settled: stay put unless the ground below has opened up
       const d = this.dn(i);
@@ -766,7 +779,7 @@ export class World {
     if (m[i] >= 10 && rnd() < 0.94) return;
     if (def.visc && rnd() < def.visc) return;
     const q = this.flow(i, a, def.flow);
-    if (q !== i && m[q] < 250) m[q]++;
+    if (q !== i && m[q] < 200) m[q]++; // stays below RAIN
   }
 
   gas(i, a) {
@@ -842,7 +855,8 @@ export class World {
     const d = this.dn(i);
     if (m[i] > 0) {
       if (d >= 0 && t[d] === EMPTY && rnd() < 0.006) {
-        this.set(d, this.weather === 'snow' ? SNOW : WATER);
+        if (this.weather === 'snow') this.set(d, SNOW);
+        else this.set(d, WATER, this.S === 4 ? RAIN : 0);
         m[i]--;
       }
     } else if (rnd() < 0.0004) {

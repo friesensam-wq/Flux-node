@@ -1,5 +1,5 @@
 // The flat world: a falling-sand box drawn pixel by pixel over a sky that turns from day to night.
-import { EL, T, NT, makeFlat } from './engine.js';
+import { EL, T, NT, KINDS, makeFlat } from './engine.js';
 
 const hex = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
 const pack = (r, g, b, a = 255) => ((a << 24) | (b << 16) | (g << 8) | r) >>> 0;
@@ -18,7 +18,7 @@ EL.forEach((e) => {
 });
 const GLOW = Float32Array.from(EL, (e) => e.glow || 0);
 // what people wear in each age
-const CLOTH = [
+const CLOTH_HEX = [
   ['#8a5a3a', '#6e4a2e', '#a07050'],
   ['#c8a060', '#a88050', '#d8b878'],
   ['#7a8a4a', '#5a6a3a', '#9a7a4a'],
@@ -26,7 +26,13 @@ const CLOTH = [
   ['#2a2a34', '#4a4a5a', '#6a4a3a'],
   ['#2a5ab8', '#d8d8d0', '#c83a3a'],
   ['#1e1e24', '#e8e8ec', '#3aa8c8'],
-].map((a) => a.map((h) => pack(...hex(h))));
+];
+const CLOTH = CLOTH_HEX.map((a) => a.map((h) => pack(...hex(h))));
+const SKIN = ['#f1c9a5', '#d9a273', '#a86e46', '#6e4529'];
+const LEGS = ['#5a3a22', '#7a5a34', '#4a4a3a', '#2a2a4a', '#1e1e28', '#2a3a5a', '#3a3a44'];
+const CRIT = KINDS.CRITTER;
+// animals drawn as little sprites on top: [width, height] in sprite pixels
+const CRIT_SIZE = { [T.DEER]: [4, 3], [T.WOLF]: [4, 2], [T.RABBIT]: [2, 2], [T.BIRD]: [3, 1], [T.FROG]: [2, 1], [T.FISH]: [3, 2] };
 
 export class Flat {
   constructor(canvas, W, H) {
@@ -103,8 +109,11 @@ export class Flat {
     const night = 1 - sun;
     const n = W * H;
     let glowing = 0;
+    const crit = this.crit || (this.crit = []);
+    crit.length = 0;
     for (let i = 0; i < n; i++) {
       const a = t[i];
+      if (CRIT[a] && a !== T.FIREFLY && crit.length < 4000) crit.push(i);
       if (a === 0) {
         px[i] = 0;
         gpx[i] = 0;
@@ -208,6 +217,38 @@ export class Flat {
     if (night > 0.05) {
       ctx.fillStyle = `rgba(10,12,40,${night * 0.35})`;
       ctx.fillRect(0, 0, cw, ch);
+    }
+    // people and animals are smaller than a screen pixel at fine sizes: draw them as little figures on top
+    const cell = cw / W;
+    const sp = Math.max(1, Math.round(cell * 1.3)); // one sprite pixel
+    for (const i of crit) {
+      const a = t[i];
+      const x = (i % W) * cell + cell / 2, y = ((i / W) | 0) * cell + cell; // bottom middle of the cell
+      if (a === T.PERSON) {
+        const vv = v[i], carry = (m[i] >> 2) & 7;
+        const X = Math.round(x - sp * 1.5), Y = Math.round(y - sp * 7);
+        ctx.fillStyle = '#1a1220';
+        ctx.fillRect(X - 1, Y - 1, sp * 3 + 2, sp * 7 + 2);
+        ctx.fillStyle = SKIN[(vv >> 2) & 3];
+        ctx.fillRect(X + sp, Y, sp, sp * 2);
+        ctx.fillStyle = CLOTH_HEX[era][vv % 3];
+        ctx.fillRect(X, Y + sp * 2, sp * 3, sp * 3);
+        ctx.fillStyle = LEGS[era];
+        ctx.fillRect(X, Y + sp * 5, sp, sp * 2);
+        ctx.fillRect(X + sp * 2, Y + sp * 5, sp, sp * 2);
+        if (carry) {
+          ctx.fillStyle = '#c8a060';
+          ctx.fillRect(X + sp * 3, Y + sp * 2, sp, sp);
+        }
+      } else {
+        const [w0, h0] = CRIT_SIZE[a] || [1, 1];
+        const c = RGB[a][0];
+        const X = Math.round(x - (sp * w0) / 2), Y = Math.round(y - sp * h0);
+        ctx.fillStyle = 'rgba(20,14,24,.85)';
+        ctx.fillRect(X - 1, Y - 1, sp * w0 + 2, sp * h0 + 2);
+        ctx.fillStyle = `rgb(${c})`;
+        ctx.fillRect(X, Y, sp * w0, sp * h0);
+      }
     }
   }
 

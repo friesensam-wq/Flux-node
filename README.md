@@ -59,15 +59,22 @@ link that opens live for anyone. Everything runs on the device with WebGL 2; not
 ## Grainworld (falling-sand game)
 
 `public/grainworld/` is a separate game that ships alongside Spectra (served at `/grainworld/`). It is a falling-sand
-sandbox with about forty elements (powders, liquids, fire and weather, plants, ants, worms, bees, fish, fireflies, cloners,
-viruses, explosives) and a **Planet** mode that runs the same rules on a small 3D globe made of stacked columns.
+sandbox with over seventy elements (powders, liquids, fire and weather, plants, animals, people, building materials,
+explosives) and a **Planet** mode that runs the same rules on a 3D globe made of stacked columns.
+
+People start as hunter-gatherers. They gather what is around them and put up buildings block by block, moving through
+seven ages: Stone Age, Farming, Bronze and Iron, Middle Ages, Industrial, Modern and Information. Each age needs
+experience, people and finished buildings, and brings its own buildings, from log huts up to glass skyscrapers.
+
+On the planet, one finger turns it, two fingers zoom, and press and hold pours. Saves go to IndexedDB, because a planet
+is many megabytes.
 
 | File | What it is |
 | :- | :- |
-| `engine.js` | The elements and every rule. Cells only know the cell above, below and beside them, so one rule set runs both worlds |
+| `engine.js` | The elements and every rule, people and the ages. Cells only know the cell above, below and beside them, so one rule set runs both worlds |
 | `flat.js` | The flat world: pixel renderer, sky with day and night, brush, ready-made scenes |
-| `globe.js` | The planet: cube-sphere columns, terrain generator, instanced 3D blocks, touch spin, zoom and painting |
-| `app.js`, `index.html` | Palette, toolbar, save and load, undo |
+| `globe.js` | The planet: cube-sphere columns, terrain and biomes, face meshes per chunk, gestures, zoom and painting |
+| `app.js`, `index.html` | Palette, toolbar, the people panel, save and load, undo |
 | `three.module.min.js` | three.js r170 (MIT), loaded only when Planet is opened |
 
 ## Run it
