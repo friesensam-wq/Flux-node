@@ -38,8 +38,10 @@ function grid(c, gw, slot = 0) {
     gh = Math.max(8, Math.round(gw / c.aspect));
   if (!c.ins[slot]) return null;
   s.hold = s.hold || {};
-  const buf = c.eng.readSmall(c.ins[slot], gw, gh, s.hold),
-    L = new Float32Array(gw * gh),
+  return gridFrom(c.eng.readSmall(c.ins[slot], gw, gh, s.hold), gw, gh);
+}
+function gridFrom(buf, gw, gh) {
+  const L = new Float32Array(gw * gh),
     RGB = new Uint8ClampedArray(gw * gh * 3);
   for (let y = 0; y < gh; y++) {
     const row = gh - 1 - y;
@@ -1573,19 +1575,26 @@ void main(){
 
 // ---- the shared measuring frame -------------------------------------------------------------------------------
 // Wire lattice 3D and 3D axes measure the picture the same way, each from its own input: they find the subject in
-// horizontal parts, box each part, and snap the boxes to eighths of the frame (so corners land on 0.25, 0.375, 0.5 ...).
-// With the same Subject settings, the axes start exactly at the lattice's main corner and their ticks fall on its lines.
+// horizontal parts and box each part. With the same Subject settings, the axes start exactly at the lattice's main
+// corner. Everything is measured on the picture as it is on screen, every frame, so the boxes sit on the subject
+// wherever it goes, whatever turns or moves it.
 const eighth = h => Math.round(h * 8) / 8;
 const fracLabel = v => v.toFixed(3).replace(/0+$/, '').replace(/\.$/, '');
+// a measurement that does not land on an eighth is given to two places, so the number shown is the real one
+const measureLabel = v => (Math.abs(v * 8 - Math.round(v * 8)) < 0.004 ? fracLabel(v) : v.toFixed(2));
 const MEASURE_PARAMS = () => [
   G('Subject (keep these the same on Wire lattice 3D and 3D axes)'),
   R('parts', 'Parts to box', 1, 12, 2, 1),
   R('thr', 'What counts as the subject', 0, 1, 0.22),
   R('depth', 'Depth (match Depth ghost 3D)', 0, 2.5, 0.9),
+  B('snap', 'Snap boxes to eighths', false),
 ];
-// boxes in picture fractions (x across, y down from the top) and depth, biggest first
+// One box per horizontal part of the subject, top to bottom, in picture fractions (x across, y down from the
+// top) and depth. A part with nothing in it is null, so a box keeps its place in the list from frame to frame
+// and can glide instead of swapping with its neighbour.
 function measure(g, P) {
-  const { L, gw, gh } = g;
+  const { L, gw, gh } = g,
+    parts = Math.max(1, P.parts | 0);
   let r0 = gh,
     r1 = -1;
   for (let y = 0; y < gh; y++)
@@ -1595,9 +1604,8 @@ function measure(g, P) {
         r1 = Math.max(r1, y);
         break;
       }
-  if (r1 < 0) return [];
-  const parts = P.parts | 0,
-    out = [];
+  const out = [];
+  if (r1 < 0) return new Array(parts).fill(null);
   for (let k = 0; k < parts; k++) {
     const a = Math.floor(r0 + ((r1 + 1 - r0) * k) / parts),
       b = Math.floor(r0 + ((r1 + 1 - r0) * (k + 1)) / parts);
@@ -1620,40 +1628,584 @@ function measure(g, P) {
         lo = Math.min(lo, l);
         hi = Math.max(hi, l);
       }
-    if (n < 3) continue;
-    const bx0 = Math.floor((x0 / gw) * 8) / 8,
-      bx1 = Math.max(bx0 + 0.125, Math.ceil(((x1 + 1) / gw) * 8) / 8),
-      by0 = Math.floor((y0 / gh) * 8) / 8,
-      by1 = Math.max(by0 + 0.125, Math.ceil(((y1 + 1) / gh) * 8) / 8);
+    if (n < 3) {
+      out.push(null);
+      continue;
+    }
+    let bx0 = x0 / gw,
+      bx1 = (x1 + 1) / gw,
+      by0 = y0 / gh,
+      by1 = (y1 + 1) / gh;
+    if (P.snap) {
+      bx0 = Math.floor(bx0 * 8) / 8;
+      bx1 = Math.max(bx0 + 0.125, Math.ceil(bx1 * 8) / 8);
+      by0 = Math.floor(by0 * 8) / 8;
+      by1 = Math.max(by0 + 0.125, Math.ceil(by1 * 8) / 8);
+    }
     let z0 = depthOf(lo, P.depth),
       z1 = depthOf(hi, P.depth);
     if (z1 - z0 < 0.1) z1 = z0 + 0.1;
     out.push({ x0: bx0, x1: Math.min(1, bx1), y0: by0, y1: Math.min(1, by1), z0, z1 });
   }
-  return out.sort((p, q) => (q.x1 - q.x0) * (q.y1 - q.y0) - (p.x1 - p.x0) * (p.y1 - p.y0));
+  return out;
 }
-// boxes glide to their new place instead of jumping
-function settle(s, target) {
-  if (!s.boxes || s.boxes.length !== target.length) return (s.boxes = target.map(b => ({ ...b })));
-  s.boxes.forEach((b, i) => {
-    for (const k in b) b[k] += (target[i][k] - b[k]) * 0.25;
+const areaOf = b => (b.x1 - b.x0) * (b.y1 - b.y0);
+const biggestFirst = boxes => boxes.filter(Boolean).sort((p, q) => areaOf(q) - areaOf(p));
+// boxes follow the subject closely but without the shiver of a measurement taken fresh every frame
+function settle(s, target, dt) {
+  const k = 1 - Math.exp(-dt * 14);
+  s.boxes = target.map((b, i) => {
+    const o = s.boxes && s.boxes[i];
+    if (!b) return null;
+    if (!o) return { ...b };
+    for (const q in b) o[q] += (b[q] - o[q]) * k;
+    return o;
   });
-  return s.boxes;
 }
-function measured(c, P, gw) {
-  const s = c.state;
-  if (due(c, 8)) {
-    // measure the flat picture in the second port when there is one (a 3D render in the first one would be
-    // measured from an angle); otherwise the picture underneath
-    const g = grid(c, gw, c.ins[1] ? 1 : 0);
-    if (g) {
-      s.g = g;
-      settle(s, measure(g, P));
+
+// ---- following the picture ------------------------------------------------------------------------------------
+// Every lattice box hangs on a point of the picture: a corner, a highlight, an edge crossing — somewhere with
+// detail in two directions, so it can be found again. Each frame the little patch around every point is looked
+// for in the new picture (roughly on a half-size copy first, then exactly) and the point moves to where its patch
+// went. So the boxes move because the picture moved: with a turning 3D render, a video, a swivelling panel,
+// whatever node is underneath. A point that loses its patch, or wanders off the subject, fades out, and a new
+// one fades in on another detail. Points on smooth areas, where there is nothing to lock onto, ride along with
+// the movement of all the others.
+const TR_SHORT = 72; // cells across the short side of the picture
+const TPL = 3; // patch radius on the full grid (7 x 7)
+const TPL2 = 2; // patch radius on the half grid (5 x 5)
+function halfOf(L, gw, gh) {
+  const hw = gw >> 1,
+    hh = gh >> 1,
+    out = new Float32Array(hw * hh);
+  for (let y = 0; y < hh; y++)
+    for (let x = 0; x < hw; x++) {
+      const o = 2 * y * gw + 2 * x;
+      out[y * hw + x] = (L[o] + L[o + 1] + L[o + gw] + L[o + gw + 1]) * 0.25;
+    }
+  return { L: out, gw: hw, gh: hh };
+}
+// how well a patch of `a` around (ax, ay) matches `b` around (bx, by): mean absolute difference once each
+// patch's own average brightness is taken away, so a picture that pulses or fades is still followed
+function zsad(a, aw, ax, ay, b, bw, bx, by, r, am) {
+  let bm = 0;
+  for (let j = -r; j <= r; j++) {
+    const ob = (by + j) * bw + bx;
+    for (let i = -r; i <= r; i++) bm += b[ob + i];
+  }
+  bm /= (2 * r + 1) * (2 * r + 1);
+  let e = 0;
+  for (let j = -r; j <= r; j++) {
+    const oa = (ay + j) * aw + ax,
+      ob = (by + j) * bw + bx;
+    for (let i = -r; i <= r; i++) e += Math.abs(a[oa + i] - am - (b[ob + i] - bm));
+  }
+  return e / ((2 * r + 1) * (2 * r + 1));
+}
+function patchMean(a, aw, ax, ay, r) {
+  let m = 0,
+    m2 = 0;
+  for (let j = -r; j <= r; j++)
+    for (let i = -r; i <= r; i++) {
+      const v = a[(ay + j) * aw + ax + i];
+      m += v;
+      m2 += v * v;
+    }
+  const n = (2 * r + 1) * (2 * r + 1);
+  m /= n;
+  return [m, Math.sqrt(Math.max(0, m2 / n - m * m))];
+}
+// best place for the patch at (ax, ay) of `a` within `rad` of (cx, cy) in `b`, with a sub-cell refinement
+function search(a, b, w, h, ax, ay, cx, cy, rad, r) {
+  const am = patchMean(a, w, ax, ay, r)[0],
+    lo = r,
+    hx = w - 1 - r,
+    hy = h - 1 - r;
+  let best = Infinity,
+    bx = cx,
+    by = cy;
+  const E = new Float32Array((2 * rad + 1) * (2 * rad + 1)).fill(Infinity);
+  for (let j = -rad; j <= rad; j++)
+    for (let i = -rad; i <= rad; i++) {
+      const x = cx + i,
+        y = cy + j;
+      if (x < lo || y < lo || x > hx || y > hy) continue;
+      const e = zsad(a, w, ax, ay, b, w, x, y, r, am);
+      E[(j + rad) * (2 * rad + 1) + i + rad] = e;
+      if (e < best) {
+        best = e;
+        bx = x;
+        by = y;
+      }
+    }
+  // a parabola through the best score and its two neighbours puts the answer between cells
+  const at = (x, y) => {
+    const i = x - cx + rad,
+      j = y - cy + rad;
+    return i < 0 || j < 0 || i > 2 * rad || j > 2 * rad ? Infinity : E[j * (2 * rad + 1) + i];
+  };
+  const sub = (m, c0, p) => {
+    if (!Number.isFinite(m) || !Number.isFinite(p)) return 0;
+    const d = m - 2 * c0 + p;
+    return d > 1e-6 ? Math.max(-0.5, Math.min(0.5, (0.5 * (m - p)) / d)) : 0;
+  };
+  return {
+    x: bx + sub(at(bx - 1, by), best, at(bx + 1, by)),
+    y: by + sub(at(bx, by - 1), best, at(bx, by + 1)),
+    e: best,
+  };
+}
+function bil(L, w, h, x, y) {
+  x = Math.max(0, Math.min(w - 1.001, x));
+  y = Math.max(0, Math.min(h - 1.001, y));
+  const x0 = x | 0,
+    y0 = y | 0,
+    fx = x - x0,
+    fy = y - y0,
+    o = y0 * w + x0;
+  return (L[o] * (1 - fx) + L[o + 1] * fx) * (1 - fy) + (L[o + w] * (1 - fx) + L[o + w + 1] * fx) * fy;
+}
+// Exactly where the patch of `a` around (px, py) now is in `b`, starting from (gx, gy): a few steps of
+// Lucas-Kanade (each step solves for the shift that best explains the difference by the patch's own slopes).
+// Brightness is matched per patch, as in zsad. Returns [x, y]; stays at the start if the patch is too smooth.
+const LK_T = new Float32Array(49),
+  LK_X = new Float32Array(49),
+  LK_Y = new Float32Array(49);
+function refine(a, b, w, h, px, py, gx, gy, r) {
+  let k = 0,
+    tm = 0,
+    hxx = 0,
+    hxy = 0,
+    hyy = 0;
+  for (let j = -r; j <= r; j++)
+    for (let i = -r; i <= r; i++, k++) {
+      const x = px + i,
+        y = py + j;
+      LK_T[k] = bil(a, w, h, x, y);
+      LK_X[k] = (bil(a, w, h, x + 1, y) - bil(a, w, h, x - 1, y)) * 0.5;
+      LK_Y[k] = (bil(a, w, h, x, y + 1) - bil(a, w, h, x, y - 1)) * 0.5;
+      tm += LK_T[k];
+    }
+  const n = k;
+  tm /= n;
+  let gxm = 0,
+    gym = 0;
+  for (k = 0; k < n; k++) {
+    gxm += LK_X[k];
+    gym += LK_Y[k];
+  }
+  gxm /= n;
+  gym /= n;
+  for (k = 0; k < n; k++) {
+    const X = LK_X[k] - gxm,
+      Y = LK_Y[k] - gym;
+    hxx += X * X;
+    hxy += X * Y;
+    hyy += Y * Y;
+  }
+  const det = hxx * hyy - hxy * hxy;
+  if (det < 1e-7) return [gx, gy];
+  let x = gx,
+    y = gy;
+  for (let it = 0; it < 5; it++) {
+    let im = 0;
+    const I = LK_I;
+    k = 0;
+    for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++, k++) im += I[k] = bil(b, w, h, x + i, y + j);
+    im /= n;
+    let bx = 0,
+      by = 0;
+    for (k = 0; k < n; k++) {
+      const e = I[k] - im - (LK_T[k] - tm);
+      bx += (LK_X[k] - gxm) * e;
+      by += (LK_Y[k] - gym) * e;
+    }
+    const ux = (hyy * bx - hxy * by) / det,
+      uy = (hxx * by - hxy * bx) / det;
+    x -= Math.max(-1, Math.min(1, ux));
+    y -= Math.max(-1, Math.min(1, uy));
+    if (Math.abs(ux) + Math.abs(uy) < 0.01) break;
+  }
+  // a refinement that wandered off is not believed: keep the whole-cell answer
+  return Math.abs(x - gx) > 1.5 || Math.abs(y - gy) > 1.5 ? [gx, gy] : [x, y];
+}
+const LK_I = new Float32Array(49);
+// how much detail there is in two directions around each cell (the smaller eigenvalue of the local gradient
+// matrix): high on corners and crossings, low along a plain edge, zero on a flat area
+function detailOf(g) {
+  const { L, gw, gh } = g,
+    n = gw * gh,
+    XX = new Float32Array(n),
+    YY = new Float32Array(n),
+    XY = new Float32Array(n),
+    S = new Float32Array(n);
+  for (let y = 1; y < gh - 1; y++)
+    for (let x = 1; x < gw - 1; x++) {
+      const o = y * gw + x,
+        ix = L[o + 1] - L[o - 1],
+        iy = L[o + gw] - L[o - gw];
+      XX[o] = ix * ix;
+      YY[o] = iy * iy;
+      XY[o] = ix * iy;
+    }
+  for (let y = 2; y < gh - 2; y++)
+    for (let x = 2; x < gw - 2; x++) {
+      let a = 0,
+        b = 0,
+        c = 0;
+      for (let j = -1; j <= 1; j++)
+        for (let i = -1; i <= 1; i++) {
+          const o = (y + j) * gw + x + i;
+          a += XX[o];
+          b += XY[o];
+          c += YY[o];
+        }
+      S[y * gw + x] = (a + c) / 2 - Math.sqrt(((a - c) / 2) ** 2 + b * b);
+    }
+  return S;
+}
+// is this cell part of the subject: bright enough itself or right beside something that is
+function onSubject(g, x, y, thr) {
+  const { L, gw, gh } = g,
+    cx = Math.round(x),
+    cy = Math.round(y);
+  for (let j = -1; j <= 1; j++)
+    for (let i = -1; i <= 1; i++) {
+      const xx = cx + i,
+        yy = cy + j;
+      if (xx >= 0 && yy >= 0 && xx < gw && yy < gh && L[yy * gw + xx] > thr) return true;
+    }
+  return false;
+}
+// is there an edge here, however dark: so a dark subject against dark ground still gets points along its outline
+function onEdge(g, x, y) {
+  const { L, gw, gh } = g,
+    cx = Math.max(1, Math.min(gw - 2, Math.round(x))),
+    cy = Math.max(1, Math.min(gh - 2, Math.round(y))),
+    o = cy * gw + cx;
+  return Math.abs(L[o + 1] - L[o - 1]) + Math.abs(L[o + gw] - L[o - gw]) > 0.06;
+}
+// want: how many points to keep. Returns the tracker: { g, pts, vel, tp (when its picture was made), ... }. Each
+// point is { id, x, y (grid cells), vx, vy (cells per second), sx, sy (where it is drawn), life (0..1), die, flat }.
+function follow(c, P, want) {
+  const s = c.state,
+    src = c.ins[1] || c.ins[0],
+    T = s.trk || (s.trk = { pts: [], id: 1, vel: [0, 0], t: c.t, tp: c.t });
+  if (!src) return T;
+  const A = c.aspect,
+    gw = A >= 1 ? Math.round(TR_SHORT * A) : TR_SHORT,
+    gh = A >= 1 ? TR_SHORT : Math.round(TR_SHORT / A);
+  s.hold = s.hold || {};
+  const buf = c.eng.readSmallLater(src, gw, gh, s.hold, c.t),
+    restart = !T.g || T.g.gw !== gw || T.g.gh !== gh || c.t < T.t - 1e-3;
+  T.t = c.t;
+  if (!s.hold.fresh && !restart) {
+    place(T, c.t);
+    return T;
+  }
+  // the copy that just arrived may be a frame or two old: the time it was made is what counts for speeds
+  const tp = s.hold.stamp ?? c.t,
+    g = gridFrom(buf, gw, gh),
+    dt = restart ? 1 / 30 : Math.max(1 / 120, Math.min(0.5, tp - T.tp));
+  if (restart) T.pts = [];
+  const prev = restart ? null : T.g;
+  T.g = g;
+  T.tp = tp;
+  s.g = g;
+  settle(s, measure(g, P), restart ? 1 : dt);
+  if (want <= 0) {
+    T.pts = [];
+    return T;
+  }
+  // the subject's area, widened by Spread: points may sit on detail anywhere in it
+  const U = (s.boxes || [])
+      .filter(Boolean)
+      .reduce(
+        (u, b) =>
+          u ? { x0: Math.min(u.x0, b.x0), x1: Math.max(u.x1, b.x1), y0: Math.min(u.y0, b.y0), y1: Math.max(u.y1, b.y1) } : { ...b },
+        null,
+      ),
+    sp = P.spread || 0,
+    // the lines style keeps to the subject itself, so its web doesn't spread over empty dark ground
+    boxed = P.style === undefined || P.style >= 0.5,
+    inReach = (x, y) =>
+      onSubject(g, x, y, P.thr) ||
+      (boxed ? U && x / gw > U.x0 - sp && x / gw < U.x1 + sp && y / gh > U.y0 - sp && y / gh < U.y1 + sp : onEdge(g, x, y)),
+    minD = Math.max(2.5, Math.sqrt((gw * gh) / Math.max(1, want)) * 0.55);
+  // --- move every point to where its patch went
+  const moves = [];
+  for (const p of T.pts) ((p.ox = p.x), (p.oy = p.y));
+  if (prev) {
+    const ph = halfOf(prev.L, gw, gh),
+      ch = halfOf(g.L, gw, gh);
+    for (const p of T.pts) {
+      if (p.die || p.flat) continue;
+      const ax = Math.round(p.x),
+        ay = Math.round(p.y);
+      if (ax < TPL + 1 || ay < TPL + 1 || ax > gw - TPL - 2 || ay > gh - TPL - 2) {
+        p.die = true;
+        continue;
+      }
+      // roughly first, on the half-size copy, around where it was heading; then exactly, close to that
+      const hx = Math.round(ax / 2),
+        hy = Math.round(ay / 2),
+        rough = search(
+          ph.L,
+          ch.L,
+          ph.gw,
+          ph.gh,
+          Math.max(TPL2, Math.min(ph.gw - 1 - TPL2, hx)),
+          Math.max(TPL2, Math.min(ph.gh - 1 - TPL2, hy)),
+          Math.round((p.x + p.vx * dt) / 2),
+          Math.round((p.y + p.vy * dt) / 2),
+          3,
+          TPL2,
+        ),
+        fine = search(prev.L, g.L, gw, gh, ax, ay, Math.round(rough.x * 2), Math.round(rough.y * 2), 2, TPL),
+        [, sd] = patchMean(prev.L, gw, ax, ay, TPL);
+      // a match much worse than the detail in the patch means the patch is gone (covered, cut, flashed)
+      if (fine.e > 0.6 * sd + 0.025) {
+        p.die = true;
+        continue;
+      }
+      // then to a fraction of a cell. Without this the small moves of a slow turn are rounded away a little
+      // every frame, and the boxes slide slowly off what they are meant to be holding
+      const q = refine(prev.L, g.L, gw, gh, p.x, p.y, p.x + Math.round(fine.x) - ax, p.y + Math.round(fine.y) - ay, TPL),
+        dx = q[0] - p.x,
+        dy = q[1] - p.y;
+      p.x = q[0];
+      p.y = q[1];
+      p.vx = p.vx * 0.4 + (dx / dt) * 0.6;
+      p.vy = p.vy * 0.4 + (dy / dt) * 0.6;
+      p.mx = dx;
+      p.my = dy;
+      moves.push([dx, dy, p.x, p.y]);
     }
   }
-  return s.boxes || [];
+  // the movement of the picture as a whole: the middle of all the points' moves, so a few lost ones don't count
+  const med = a => {
+    if (!a.length) return 0;
+    const q = [...a].sort((x, y) => x - y);
+    return q[q.length >> 1];
+  };
+  const mdx = med(moves.map(m => m[0])),
+    mdy = med(moves.map(m => m[1])),
+    kv = 1 - Math.exp(-dt * 6);
+  T.vel[0] += (mdx / gw / dt - T.vel[0]) * kv;
+  T.vel[1] += (mdy / gh / dt - T.vel[1]) * kv;
+  // a point on a smooth area moves the way the tracked points nearest it moved, so it turns, grows and bends
+  // with the picture around it instead of only following the picture's average slide
+  for (const p of T.pts)
+    if (p.flat && !p.die) {
+      let sx = 0,
+        sy = 0,
+        sw = 0;
+      for (const m of moves) {
+        const w = 1 / (1 + ((m[2] - p.x) ** 2 + (m[3] - p.y) ** 2) / (minD * minD));
+        const w2 = w * w;
+        sx += m[0] * w2;
+        sy += m[1] * w2;
+        sw += w2;
+      }
+      const dx = sw > 0 ? sx / sw : mdx,
+        dy = sw > 0 ? sy / sw : mdy;
+      p.x += dx;
+      p.y += dy;
+      p.vx = dx / dt;
+      p.vy = dy / dt;
+      p.mx = dx;
+      p.my = dy;
+    }
+  // how much each point moves against the picture as a whole (so a camera that drifts doesn't count): what
+  // marks the parts of the picture that are doing something, smoothed over about a third of a second
+  const km = 1 - Math.exp(-dt * 3);
+  for (const p of T.pts) {
+    if (p.die) continue;
+    const m = prev ? Math.hypot((p.mx || 0) - mdx, (p.my || 0) - mdy) / dt : 0;
+    p.mv = (p.mv || 0) + (m - (p.mv || 0)) * km;
+    p.mx = p.my = 0;
+  }
+  // --- each point also turns and grows with the picture around it: compare how the lines to its neighbours
+  // have turned and stretched. So a box hanging on a turning picture turns with it, instead of staying square
+  // to the screen while the picture spins underneath it
+  if (moves.length > 2) {
+    const R2 = (minD * 3) ** 2,
+      tracked = T.pts.filter(q => !q.die && !q.flat);
+    for (const p of T.pts) {
+      if (p.die) continue;
+      let sn = 0,
+        cs = 0,
+        ls = 0,
+        wsum = 0;
+      for (const q of tracked) {
+        if (q === p) continue;
+        const rx = q.ox - p.ox,
+          ry = q.oy - p.oy,
+          d2 = rx * rx + ry * ry;
+        if (d2 > R2 || d2 < 4) continue;
+        const nx = q.x - p.x,
+          ny = q.y - p.y,
+          w = Math.sqrt(d2) * Math.exp(-d2 / R2),
+          a = Math.atan2(rx * ny - ry * nx, rx * nx + ry * ny);
+        sn += Math.sin(a) * w;
+        cs += Math.cos(a) * w;
+        ls += Math.log(Math.max(0.5, Math.min(2, Math.sqrt((nx * nx + ny * ny) / d2)))) * w;
+        wsum += w;
+      }
+      if (wsum <= 0) continue;
+      p.rot = (p.rot || 0) + Math.atan2(sn, cs);
+      p.sc = Math.max(0.5, Math.min(2, (p.sc || 1) * Math.exp(ls / wsum)));
+    }
+  }
+  // --- where the picture is still, each point crawls slowly along the line it sits on (across the slope of the
+  // picture's brightness), one way or the other, so the lines keep drawing the picture's own shapes instead of
+  // freezing; where the picture moves, the movement carries the point and the crawl fades out
+  if (P.crawl > 0) {
+    const step = P.crawl * 5 * dt;
+    for (const p of T.pts) {
+      if (p.die || p.flat) continue;
+      const gx = bil(g.L, gw, gh, p.x + 1, p.y) - bil(g.L, gw, gh, p.x - 1, p.y),
+        gy = bil(g.L, gw, gh, p.x, p.y + 1) - bil(g.L, gw, gh, p.x, p.y - 1),
+        m = Math.hypot(gx, gy);
+      if (m < 0.02) continue;
+      const still = Math.max(0, 1 - Math.hypot(p.vx, p.vy) / 6),
+        dir = hash(p.id * 3.7) < 0.5 ? -1 : 1;
+      p.x += (-gy / m) * dir * step * still;
+      p.y += (gx / m) * dir * step * still;
+    }
+  }
+  // --- fade, and let go of points that have left the subject, crowded onto one spot or faded right out
+  const fadeIn = dt / 0.3,
+    fadeOut = dt / 0.35;
+  for (const p of T.pts) {
+    if (!p.die && (p.x < 1 || p.y < 1 || p.x > gw - 2 || p.y > gh - 2 || !inReach(p.x, p.y))) p.die = true;
+    p.life = p.die ? p.life - fadeOut : Math.min(1, p.life + fadeIn);
+  }
+  const live = T.pts.filter(p => !p.die).sort((a, b) => a.id - b.id);
+  for (let i = 0; i < live.length; i++)
+    for (let j = i + 1; j < live.length; j++) {
+      const a = live[i],
+        b = live[j];
+      if (!b.die && Math.abs(a.x - b.x) < minD * 0.5 && Math.abs(a.y - b.y) < minD * 0.5) b.die = true;
+    }
+  T.pts = T.pts.filter(p => p.life > 0);
+  // --- new points on fresh detail, spread out, a few a frame so they arrive gradually
+  let need = want - T.pts.filter(p => !p.die).length;
+  if (need > 0) {
+    const S = detailOf(g),
+      bs = Math.max(3, Math.ceil(minD)),
+      cand = [];
+    let top = 0;
+    for (let i = 0; i < S.length; i++) top = Math.max(top, S[i]);
+    const floor = Math.max(4e-4, top * 0.04);
+    // the best detail in each little square of the grid, so the points spread over the subject
+    for (let by = 2; by < gh - 2; by += bs)
+      for (let bx = 2; bx < gw - 2; bx += bs) {
+        let best = -1,
+          at = -1;
+        for (let y = by; y < Math.min(gh - 2, by + bs); y++)
+          for (let x = bx; x < Math.min(gw - 2, bx + bs); x++) {
+            const v = S[y * gw + x];
+            if (v > best) {
+              best = v;
+              at = y * gw + x;
+            }
+          }
+        if (at < 0) continue;
+        const x = at % gw,
+          y = (at / gw) | 0;
+        if (!inReach(x, y)) continue;
+        // smooth squares still get a point, which rides with the rest, so a soft subject is not left bare
+        cand.push({ x, y, v: best, flat: best < floor || x < TPL + 2 || y < TPL + 2 || x > gw - TPL - 3 || y > gh - TPL - 3 });
+      }
+    // detail first, best first, with a little shuffle so the same picture doesn't always fill the same way
+    cand.sort((a, b) => a.flat - b.flat || b.v * (0.6 + 0.8 * hash(a.x * 7.1 + a.y)) - a.v * (0.6 + 0.8 * hash(b.x * 7.1 + b.y)));
+    let budget = restart || !prev ? need : Math.max(2, Math.ceil(want / 10));
+    for (const q of cand) {
+      if (need <= 0 || budget <= 0) break;
+      if (T.pts.some(p => !p.die && Math.abs(p.x - q.x) < minD && Math.abs(p.y - q.y) < minD)) continue;
+      // a new point starts at the speed of the points around it, so it doesn't lag behind them at first
+      // and turned and sized like them, so it sits in the picture the same way they do
+      let vx = 0,
+        vy = 0,
+        rs = 0,
+        rc = 0,
+        ls = 0,
+        sw = 0;
+      for (const o of T.pts) {
+        if (o.die) continue;
+        const w = (1 / (1 + ((o.x - q.x) ** 2 + (o.y - q.y) ** 2) / (minD * minD))) ** 2;
+        vx += o.vx * w;
+        vy += o.vy * w;
+        rs += Math.sin(o.rot || 0) * w;
+        rc += Math.cos(o.rot || 0) * w;
+        ls += Math.log(o.sc || 1) * w;
+        sw += w;
+      }
+      const rot = sw > 0 ? Math.atan2(rs, rc) : 0,
+        sc = sw > 0 ? Math.exp(ls / sw) : 1;
+      if (sw > 0) ((vx /= sw), (vy /= sw));
+      T.pts.push({
+        id: T.id++,
+        x: q.x,
+        y: q.y,
+        vx,
+        vy,
+        sx: q.x,
+        sy: q.y,
+        rot,
+        sc,
+        life: restart || !prev ? 1 : 0,
+        die: false,
+        flat: q.flat,
+      });
+      need--;
+      budget--;
+    }
+  }
+  place(T, c.t);
+  return T;
 }
-const toWorld = (A, u, v, z) => [(u * 2 - 1) * A, 1 - v * 2, z];
+// Where each point is drawn: the picture read back is a frame or so old, so the point is carried on by its own
+// speed to where the picture is now, then eased a little, so it doesn't shiver by a fraction of a cell.
+function place(T, now) {
+  const ahead = Math.max(0, Math.min(0.4, now - T.tp));
+  for (const p of T.pts) {
+    const tx = p.x + p.vx * ahead,
+      ty = p.y + p.vy * ahead,
+      sp = Math.hypot(p.vx, p.vy) / 30, // cells per frame at 30 frames a second
+      k = Math.min(1, 0.45 + sp * 0.5);
+    p.sx += (tx - p.sx) * k;
+    p.sy += (ty - p.sy) * k;
+  }
+}
+const disposeTrack = (st, e) => {
+  e.freeHold(st.hold);
+  if (st.texB) e.gl.deleteTexture(st.texB);
+  if (st.texF) e.gl.deleteTexture(st.texF);
+  st.texB = st.texF = null;
+};
+// Undoing the camera's turn: the world point that the camera shows at picture point (u, v) — u across and v
+// down, both 0 to 1 — at depth z. A box built from these lands exactly on the picture underneath, wherever the
+// camera is turned, and only its depth shows the turn.
+function unrotv([x, y, z], r) {
+  const cx = Math.cos(r[0]),
+    sx = Math.sin(r[0]),
+    cy = Math.cos(r[1]),
+    sy = Math.sin(r[1]),
+    cz = Math.cos(r[2]),
+    sz = Math.sin(r[2]);
+  [x, y] = [x * cz + y * sz, -x * sz + y * cz];
+  [x, z] = [x * cy - z * sy, x * sy + z * cy];
+  [y, z] = [y * cx + z * sx, -y * sx + z * cx];
+  return [x, y, z];
+}
+function pinAt(V, u, v, z) {
+  const k = V.cam / Math.max(V.cam - z * V.scale, 0.1);
+  return unrotv([((u * 2 - 1) * V.asp) / k / V.scale, (1 - v * 2) / k / V.scale, z], V.rot);
+}
+// a point a distance d further back from p, along the scene's own depth, which is what shows the turn
+const backOf = (p, d) => [p[0], p[1], p[2] - d];
 function line3(ctx, a, b, V, cam) {
   const p = proj(a, V),
     q = proj(b, V);
@@ -1718,23 +2270,27 @@ function note(L, z) {
   if (z > L.hi) L.hi = z;
 }
 const behindTest = (s, p3, V, P) => depthOf(pixAt(s, p3[0], p3[1], V.W, V.H).l, P.depth);
-function addEdge(L, a, b, V, P, s, wmul = 1, fixed = null) {
+// zh: the depth the edge stands for, where its points were pinned to the picture (their own z is then
+// turned with the camera); fade: 0 to 1, for boxes arriving and leaving
+function addEdge(L, a, b, V, P, s, wmul = 1, fixed = null, zh = null, fade = 1) {
+  if (fade < 0.125) return;
   const p = proj(a, V),
     q = proj(b, V);
   if (p[3] > P.cam * 0.9 || q[3] > P.cam * 0.9) return;
   const mid = [(p[0] + q[0]) * 0.5, (p[1] + q[1]) * 0.5],
     px = pixAt(s, mid[0], mid[1], V.W, V.H),
     z = (p[3] + q[3]) * 0.5,
-    B = (a[2] + b[2]) * 0.5 >= depthOf(px.l, P.depth) - 0.02 ? L.front : L.back;
-  B.s.push([p[0], p[1], q[0], q[1], z, fixed || tone(px.rgb, P), wmul]);
+    B = (zh ?? (a[2] + b[2]) * 0.5) >= depthOf(px.l, P.depth) - 0.02 ? L.front : L.back;
+  B.s.push([p[0], p[1], q[0], q[1], z, fixed || tone(px.rgb, P), wmul, fade]);
   note(L, z);
 }
-function addDot(L, p3, V, P, s, r, fixed = null) {
+function addDot(L, p3, V, P, s, r, fixed = null, zh = null, fade = 1) {
+  if (fade < 0.125) return null;
   const p = proj(p3, V);
   if (p[3] > P.cam * 0.9) return null;
   const px = pixAt(s, p[0], p[1], V.W, V.H),
-    B = p3[2] >= depthOf(px.l, P.depth) - 0.02 ? L.front : L.back;
-  B.d.push([p[0], p[1], r * p[2], p[3], fixed || tone(px.rgb, P)]);
+    B = (zh ?? p3[2]) >= depthOf(px.l, P.depth) - 0.02 ? L.front : L.back;
+  B.d.push([p[0], p[1], r * p[2], p[3], fixed || tone(px.rgb, P), fade]);
   note(L, p[3]);
   return p;
 }
@@ -1747,17 +2303,18 @@ function flushBag(B, ctx, o, L) {
   for (const g of B.s) {
     const band = Math.min(Z_BANDS - 1, (((g[4] - L.lo) / span) * Z_BANDS) | 0),
       c = g[5],
-      wk = Math.round(g[6] * 4);
-    // one stroke per depth band, colour and width, so a few dozen strokes cover thousands of edges
-    const key = ((band * 9 + wk) << 9) | ((c[0] >> 5) << 6) | ((c[1] >> 5) << 3) | (c[2] >> 5);
+      wk = Math.min(15, Math.round(g[6] * 4)),
+      fq = Math.round((g[7] ?? 1) * 4);
+    // one stroke per depth band, colour, width and fade, so a few dozen strokes cover thousands of edges
+    const key = ((((band * 16 + wk) * 5 + fq) << 9) | ((c[0] >> 5) << 6) | ((c[1] >> 5) << 3) | (c[2] >> 5)) >>> 0;
     let a = groups.get(key);
-    if (!a) groups.set(key, (a = { band, c, w: g[6], segs: [] }));
+    if (!a) groups.set(key, (a = { band, c, w: g[6], f: fq / 4, segs: [] }));
     a.segs.push(g);
   }
   for (const grp of [...groups.values()].sort((x, y) => x.band - y.band)) {
     const f = (grp.band + 0.5) / Z_BANDS, // 0 at the very back, 1 at the front
       haze = o.far + (1 - o.far) * f * f; // quadratic, so the back of the lattice really does recede
-    ctx.strokeStyle = `rgba(${grp.c[0]},${grp.c[1]},${grp.c[2]},${(o.alpha * haze).toFixed(3)})`;
+    ctx.strokeStyle = `rgba(${grp.c[0]},${grp.c[1]},${grp.c[2]},${(o.alpha * haze * grp.f).toFixed(3)})`;
     ctx.lineWidth = Math.max(0.35, o.lw * grp.w * (o.thin + (1 - o.thin) * f));
     ctx.beginPath();
     for (const g of grp.segs) {
@@ -1769,7 +2326,7 @@ function flushBag(B, ctx, o, L) {
   for (const d of B.d) {
     const f = (d[3] - L.lo) / span,
       haze = o.far + (1 - o.far) * f * f;
-    ctx.fillStyle = `rgba(${d[4][0]},${d[4][1]},${d[4][2]},${(o.alpha * haze).toFixed(3)})`;
+    ctx.fillStyle = `rgba(${d[4][0]},${d[4][1]},${d[4][2]},${(o.alpha * haze * (d[5] ?? 1)).toFixed(3)})`;
     ctx.beginPath();
     ctx.arc(d[0], d[1], Math.max(0.5, d[2] * (0.6 + 0.4 * f)), 0, 7);
     ctx.fill();
@@ -1793,6 +2350,382 @@ void main(){
   fragColor=vec4(c,1.);
 }`;
 
+// ---- tracked lines and still boxes ---------------------------------------------------------------------------
+// The other way to use the tracking: nothing is carried along as a solid shape. The points ride on the parts of
+// the picture that move — a wave, a hand, a swinging branch — and stay put where the picture is still. Lines run
+// from point to point between neighbours, a few points are marked, and each marked point is joined by two thin
+// lines to a box that does not move: the box shows that part of the picture, enlarged, as it is, as a line
+// drawing or as a hard threshold. So the boxes are still and only the lines move, and they move because the
+// picture did.
+const PANEL_MAX = 6;
+const OVP = `uniform sampler2D uOvB, uOvF;
+uniform vec4 uPR0,uPR1,uPR2,uPR3,uPR4,uPR5,uPS0,uPS1,uPS2,uPS3,uPS4,uPS5;
+vec3 bloom(sampler2D t, vec2 uv){ vec3 s=vec3(0.); for(int i=0;i<10;i++){ float a=float(i)*.6283+.3;
+  for(int r=1;r<=2;r++){ vec2 o=vec2(cos(a),sin(a))*float(r*r)*.0016*vec2(1./uAspect,1.); vec4 q=texture(t,uv+o); s+=q.rgb*q.a/float(r); } } return s/11.; }
+float lumA(vec3 c){ return dot(c,vec3(.299,.587,.114)); }
+// what a box shows of the picture at q: as it is, as a line drawing of its edges, or as a hard threshold
+vec3 boxLook(vec2 q, float mode, float zoom){
+  vec3 c=T0(q);
+  if(mode<.5) return c*1.06;
+  if(mode<1.5){
+    vec2 px=1./(uRes*zoom);
+    float tl=lumA(T0(q+px*vec2(-1.,1.))), tc=lumA(T0(q+px*vec2(0.,1.))), tr=lumA(T0(q+px*vec2(1.,1.)));
+    float ml=lumA(T0(q+px*vec2(-1.,0.))), mr=lumA(T0(q+px*vec2(1.,0.)));
+    float bl=lumA(T0(q+px*vec2(-1.,-1.))), bc=lumA(T0(q+px*vec2(0.,-1.))), br=lumA(T0(q+px*vec2(1.,-1.)));
+    float gx=(tr+2.*mr+br)-(tl+2.*ml+bl), gy=(tl+2.*tc+tr)-(bl+2.*bc+br);
+    return vec3(smoothstep(.06,.32,length(vec2(gx,gy))));
+  }
+  // against the brightness around it rather than a fixed level, so a dark or a pale part still breaks up
+  vec2 r=10./(uRes*zoom); float m=0.;
+  for(int i=0;i<8;i++){ float a=float(i)*.7854; m+=lumA(T0(q+r*vec2(cos(a),sin(a)))); }
+  return vec3(step(m/8.+.015,lumA(c)));
+}
+#define BOX(R,S) if(vUv.x>R.x&&vUv.x<R.z&&vUv.y>R.y&&vUv.y<R.w){ c=boxLook(S.xy+(vUv-(R.xy+R.zw)*.5)/S.z,S.w,S.z); inBox=1.; }
+void main(){
+  vec3 pic=T0(vUv); vec3 c=pic*p_dim; float inBox=0.;
+  BOX(uPR0,uPS0) BOX(uPR1,uPS1) BOX(uPR2,uPS2) BOX(uPR3,uPS3) BOX(uPR4,uPS4) BOX(uPR5,uPS5)
+  vec4 ob=texture(uOvB,vUv), of=texture(uOvF,vUv);
+  // lines behind the subject are swallowed where it is bright, as with the measured boxes; never inside a box
+  float occ=smoothstep(.015,.30,lumA(pic))*p_occ*(1.-inBox);
+  c+=ob.rgb*p_gain*(1.-occ);
+  c=c*(1.-of.a*.30)+of.rgb*p_gain;
+  if(p_glow>.002) c+=bloom(uOvF,vUv)*p_gain*p_glow;
+  fragColor=vec4(c,1.);
+}`;
+const NO_BOXES = (() => {
+  const u = {};
+  for (let i = 0; i < PANEL_MAX; i++) {
+    u['uPR' + i] = [-1, -1, -1, -1];
+    u['uPS' + i] = [0.5, 0.5, 1, 0];
+  }
+  return u;
+})();
+// where the still boxes sit, in overlay pixels: a row along the bottom or the top, or a column down the side
+function boxLayout(P, CW, CH) {
+  const n = Math.max(0, Math.min(PANEL_MAX, P.panels | 0)),
+    out = [];
+  if (!n) return out;
+  const side = (P.pplace | 0) === 2,
+    m = Math.min(CW, CH) * 0.045,
+    along = side ? CH : CW,
+    size = Math.min((along - 2 * m) / n - m * 0.6, (side ? CW : CH) * 0.24) * P.psize;
+  for (let i = 0; i < n; i++) {
+    const t = n === 1 ? 0.5 : i / (n - 1),
+      a = m + (along - 2 * m - size) * t;
+    if (side) out.push({ x: CW - m - size, y: a, w: size, h: size });
+    else out.push({ x: a, y: (P.pplace | 0) === 1 ? m * 2.2 : CH - m * 1.4 - size, w: size, h: size });
+  }
+  return out;
+}
+function drawCallouts(c, s, P, T, V, bctx, fctx, CW, CH) {
+  const g = T.g;
+  if (!g) return NO_BOXES;
+  const { gw, gh } = g,
+    dt = Math.max(0, Math.min(0.1, c.t - (s.ct ?? c.t))),
+    lw = Math.max(0.6, (P.lw * CH) / 900),
+    pc = hex(P.pcol).map(v => Math.round(v * 255)),
+    hc = hex(P.hcol).map(v => Math.round(v * 255)),
+    col = (k, a) => `rgba(${k[0]},${k[1]},${k[2]},${a.toFixed(3)})`;
+  s.ct = c.t;
+  // the points as they are drawn, in overlay pixels
+  const pts = [];
+  for (const p of T.pts) {
+    const f = Math.max(0, Math.min(1, p.life));
+    if (f < 0.12) continue;
+    // a: how much it is moving against the rest of the picture, 0 to 1
+    pts.push({ p, x: ((p.sx + 0.5) / gw) * CW, y: ((p.sy + 0.5) / gh) * CH, f, a: Math.min(1, (p.mv || 0) / 2.5) });
+  }
+  // --- the still room: a big wire box standing in the scene, turned off square and reaching past the frame,
+  // behind everything. It only moves if the camera is set to turn
+  if (P.room) {
+    const V0 = { ...V, rot: [0, 0, 0] },
+      zf = 0.6,
+      zb = zf - P.rdepth,
+      zc = (zf + zb) / 2,
+      a = pinAt(V0, 0.02, 0.02, zf),
+      b = pinAt(V0, 0.98, 0.98, zf),
+      turn = [0.12, 0.34, 0],
+      at = (x, y, z) => {
+        const r = rotv([x, y, z - zc], turn);
+        return [r[0], r[1], r[2] + zc];
+      },
+      F = [at(a[0], a[1], zf), at(b[0], a[1], zf), at(b[0], b[1], zf), at(a[0], b[1], zf)],
+      B = [at(a[0], a[1], zb), at(b[0], a[1], zb), at(b[0], b[1], zb), at(a[0], b[1], zb)],
+      seg = (p3, q3) => {
+        const p = proj(p3, V),
+          q = proj(q3, V);
+        if (p[3] > P.cam * 0.9 || q[3] > P.cam * 0.9) return;
+        bctx.moveTo(p[0], p[1]);
+        bctx.lineTo(q[0], q[1]);
+      };
+    bctx.lineWidth = lw;
+    bctx.strokeStyle = 'rgba(235,240,248,.4)';
+    bctx.beginPath();
+    for (let k = 0; k < 4; k++) {
+      seg(F[k], F[(k + 1) % 4]);
+      seg(B[k], B[(k + 1) % 4]);
+      seg(F[k], B[k]);
+    }
+    bctx.stroke();
+    s.roomBack = B.map(p => proj(p, V));
+  } else s.roomBack = null;
+  // --- lines from point to point: each point to its nearest neighbours, fainter the longer they are
+  const links = P.links | 0,
+    reach = P.ldist * CH,
+    reach2 = reach * reach;
+  if (links > 0 && pts.length > 1) {
+    const buckets = [[], [], [], []],
+      seen = new Set();
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i],
+        near = [];
+      for (let j = 0; j < pts.length; j++) {
+        if (j === i) continue;
+        const b = pts[j],
+          d2 = (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
+        if (d2 < reach2) near.push([d2, j]);
+      }
+      near.sort((x, y) => x[0] - y[0]);
+      for (const [d2, j] of near.slice(0, links)) {
+        const key = i < j ? i * 4096 + j : j * 4096 + i;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const b = pts[j],
+          // the web is brightest where the picture moves and stays faint where it is still
+          a2 = Math.min(a.f, b.f) * (1 - 0.7 * Math.sqrt(d2 / reach2)) * (0.3 + 0.7 * Math.max(a.a, b.a));
+        buckets[Math.min(3, a2 * 4) | 0].push([a.x, a.y, b.x, b.y]);
+      }
+    }
+    fctx.lineWidth = lw;
+    buckets.forEach((bk, i) => {
+      if (!bk.length) return;
+      fctx.strokeStyle = col(pc, P.palpha * ((i + 0.5) / 4));
+      fctx.beginPath();
+      for (const q of bk) {
+        fctx.moveTo(q[0], q[1]);
+        fctx.lineTo(q[2], q[3]);
+      }
+      fctx.stroke();
+    });
+  }
+  // a small dot on every point, the knots of the web
+  if (P.dot > 0) {
+    const r = Math.max(1, (P.dot * CH) / 480);
+    for (const moving of [false, true]) {
+      fctx.fillStyle = col(pc, Math.min(1, P.palpha + 0.3) * (moving ? 1 : 0.45));
+      fctx.beginPath();
+      for (const q of pts) {
+        if (q.f < 0.5 || q.a >= 0.3 !== moving) continue;
+        const rr = moving ? r * 1.25 : r;
+        fctx.moveTo(q.x + rr, q.y);
+        fctx.arc(q.x, q.y, rr, 0, 7);
+      }
+      fctx.fill();
+    }
+  }
+  // --- the still boxes, each showing the part of the picture around the point it follows. Boxes prefer points
+  // on real detail; failing that any point; failing that they keep showing where they last looked, so a box is
+  // never left empty
+  const lay = boxLayout(P, CW, CH),
+    usable = new Map(pts.filter(q => !q.p.die && q.f >= 0.5).map(q => [q.p.id, q])),
+    live = new Map([...usable].filter(([, q]) => !q.p.flat && q.f >= 0.99));
+  s.pan = (s.pan || []).slice(0, lay.length);
+  const taken = new Set(s.pan.map(b => b && usable.has(b.pid) && b.pid));
+  const u = { ...NO_BOXES },
+    marked = [];
+  let U = null;
+  for (const b of (s.boxes || []).filter(Boolean))
+    U = U ? { x0: Math.min(U.x0, b.x0), x1: Math.max(U.x1, b.x1), y0: Math.min(U.y0, b.y0), y1: Math.max(U.y1, b.y1) } : { ...b };
+  const moverFree = () => [...live.values()].some(q => !taken.has(q.p.id) && q.a > 0.5);
+  lay.forEach((R, i) => {
+    let b = s.pan[i];
+    // a box also moves on from a point that has stood still a while when something else is moving
+    const stale = b && usable.has(b.pid) && usable.get(b.pid).a < 0.15 && Math.abs(c.t - (b.t0 ?? c.t)) > 2.5 && moverFree();
+    if (!b || !usable.has(b.pid) || stale) {
+      // a box takes a new point when its own has gone: one not already shown, as near above it as there is, so
+      // the lines to it don't cross the whole frame; it glides there rather than jumping
+      let best = null,
+        bs = Infinity;
+      for (const pool of [live, usable]) {
+        for (const q of pool.values()) {
+          if (taken.has(q.p.id)) continue;
+          // near the box, but above all moving
+          const sc = Math.abs(q.x - (R.x + R.w / 2)) / CW + (0.15 * Math.abs(q.y - R.y)) / CH - 0.6 * q.a + (q.p.id % 7) * 0.002;
+          if (sc < bs) ((bs = sc), (best = q));
+        }
+        if (best) break;
+      }
+      if (best) {
+        taken.add(best.p.id);
+        b = s.pan[i] = { pid: best.p.id, cx: b ? b.cx : best.x / CW, cy: b ? b.cy : best.y / CH, t0: c.t };
+      } else if (!b) {
+        // nothing followed yet: look at the subject, spread across it
+        const x0 = U ? U.x0 : 0.25,
+          x1 = U ? U.x1 : 0.75,
+          y0 = U ? U.y0 : 0.3,
+          y1 = U ? U.y1 : 0.7;
+        b = s.pan[i] = { pid: -1, cx: x0 + ((x1 - x0) * (i + 0.5)) / lay.length, cy: (y0 + y1) / 2 };
+      }
+    }
+    const q = usable.get(b.pid),
+      kf = 1 - Math.exp(-dt * 10);
+    if (q) {
+      b.cx += (q.x / CW - b.cx) * (dt > 0 ? kf : 1);
+      b.cy += (q.y / CH - b.cy) * (dt > 0 ? kf : 1);
+    }
+    // keep the enlarged part inside the picture
+    const z = P.pzoom,
+      hx = R.w / CW / 2 / z,
+      hy = R.h / CH / 2 / z,
+      cx = Math.max(hx, Math.min(1 - hx, b.cx)),
+      cy = Math.max(hy, Math.min(1 - hy, b.cy)),
+      mode = P.pmode < 0.5 ? i % 3 : (P.pmode | 0) - 1;
+    u['uPR' + i] = [R.x / CW, 1 - (R.y + R.h) / CH, (R.x + R.w) / CW, 1 - R.y / CH];
+    u['uPS' + i] = [cx, 1 - cy, z, mode];
+    if (!q) return;
+    // where the point is inside its box, and the box's two corners that face the point
+    const ix = R.x + R.w / 2 + (q.x / CW - cx) * z * CW,
+      iy = R.y + R.h / 2 + (q.y / CH - cy) * z * CH,
+      corners =
+        q.y < R.y
+          ? [
+              [R.x, R.y],
+              [R.x + R.w, R.y],
+            ]
+          : q.y > R.y + R.h
+            ? [
+                [R.x, R.y + R.h],
+                [R.x + R.w, R.y + R.h],
+              ]
+            : q.x < R.x
+              ? [
+                  [R.x, R.y],
+                  [R.x, R.y + R.h],
+                ]
+              : [
+                  [R.x + R.w, R.y],
+                  [R.x + R.w, R.y + R.h],
+                ];
+    marked.push({ q, R, ix, iy, corners });
+  });
+  // a few more marked points not shown in a box, spread out, on what moves most; one that has stood still a while
+  // gives way when something else moves
+  const extra = Math.max(0, (P.hero | 0) - marked.length),
+    since = (s.heroAt = s.heroAt || new Map()),
+    movers = [...live.values()].filter(q => q.a > 0.5).length;
+  s.heroes = (s.heroes || []).filter(
+    id =>
+      live.has(id) &&
+      !marked.some(m => m.q.p.id === id) &&
+      !(live.get(id).a < 0.1 && Math.abs(c.t - (since.get(id) ?? c.t)) > 3 && movers > extra),
+  );
+  for (const id of [...since.keys()]) if (!s.heroes.includes(id)) since.delete(id);
+  for (const q of [...live.values()].sort((a, b) => b.a - a.a || a.p.id - b.p.id)) {
+    if (s.heroes.length >= extra) break;
+    if (s.heroes.includes(q.p.id) || marked.some(m => m.q.p.id === q.p.id)) continue;
+    const near = [...marked.map(m => m.q), ...s.heroes.map(id => live.get(id))].some(o => o && Math.hypot(o.x - q.x, o.y - q.y) < CH * 0.1);
+    if (!near) {
+      s.heroes.push(q.p.id);
+      since.set(q.p.id, c.t);
+    }
+  }
+  s.heroes = s.heroes.slice(0, extra);
+  const heroes = s.heroes.map(id => live.get(id)),
+    all = [...marked.map(m => m.q), ...heroes];
+  // thin white lines: each boxed point to its box, the marked points to each other (each to its two nearest),
+  // and each marked point outside a box to the nearest box corner
+  fctx.lineWidth = Math.max(0.6, lw * 0.9);
+  fctx.strokeStyle = 'rgba(255,255,255,.62)';
+  fctx.beginPath();
+  for (const m of marked)
+    for (const [x, y] of m.corners) {
+      fctx.moveTo(m.q.x, m.q.y);
+      fctx.lineTo(x, y);
+    }
+  fctx.stroke();
+  fctx.strokeStyle = 'rgba(255,255,255,.38)';
+  fctx.beginPath();
+  const tied = new Set();
+  all.forEach((a, i) => {
+    all
+      .map((b, j) => [Math.hypot(a.x - b.x, a.y - b.y), j])
+      .filter(([, j]) => j !== i)
+      .sort((x, y) => x[0] - y[0])
+      .slice(0, 2)
+      .forEach(([, j]) => {
+        const k = Math.min(i, j) * 64 + Math.max(i, j);
+        if (tied.has(k)) return;
+        tied.add(k);
+        fctx.moveTo(a.x, a.y);
+        fctx.lineTo(all[j].x, all[j].y);
+      });
+  });
+  const targets = lay.length
+    ? lay.flatMap(R => [
+        [R.x, R.y],
+        [R.x + R.w, R.y],
+        [R.x, R.y + R.h],
+        [R.x + R.w, R.y + R.h],
+      ])
+    : (s.roomBack || []).map(p => [p[0], p[1]]);
+  for (const q of heroes) {
+    let tx = null,
+      ty = null,
+      bd = Infinity;
+    for (const [x, y] of targets) {
+      const d = (x - q.x) ** 2 + (y - q.y) ** 2;
+      if (d < bd) ((bd = d), (tx = x), (ty = y));
+    }
+    if (tx === null) continue;
+    fctx.moveTo(q.x, q.y);
+    fctx.lineTo(tx, ty);
+  }
+  fctx.stroke();
+  // box frames, and the marked point shown again inside its box
+  fctx.lineWidth = Math.max(1, lw * 1.3);
+  fctx.strokeStyle = 'rgba(255,255,255,.92)';
+  const half = fctx.lineWidth % 2 > 0.5 ? 0.5 : 0;
+  for (const R of lay) fctx.strokeRect(Math.round(R.x) + half, Math.round(R.y) + half, Math.round(R.w), Math.round(R.h));
+  const hr = Math.max(2.5, CH / 115);
+  fctx.fillStyle = col(hc, 0.95);
+  fctx.beginPath();
+  for (const m of marked) {
+    fctx.moveTo(m.q.x + hr, m.q.y);
+    fctx.arc(m.q.x, m.q.y, hr, 0, 7);
+    if (m.ix > m.R.x + hr && m.ix < m.R.x + m.R.w - hr && m.iy > m.R.y + hr && m.iy < m.R.y + m.R.h - hr) {
+      fctx.moveTo(m.ix + hr, m.iy);
+      fctx.arc(m.ix, m.iy, hr, 0, 7);
+    }
+  }
+  for (const q of heroes) {
+    fctx.moveTo(q.x + hr, q.y);
+    fctx.arc(q.x, q.y, hr, 0, 7);
+  }
+  fctx.fill();
+  // --- the numbers: each marked point's name beside it, and a readout of the points being followed
+  const fs = Math.max(7, Math.round(Math.min(CW, CH) / 68));
+  fctx.font = `${fs}px ui-monospace,Menlo,monospace`;
+  if (P.labels) {
+    fctx.fillStyle = 'rgba(255,255,255,.85)';
+    for (const q of all) fctx.fillText(String(q.p.id).padStart(4, '0'), q.x + hr + 3, q.y - hr - 2);
+  }
+  if (P.readout) {
+    const rows = [...usable.values()].sort((a, b) => a.p.id - b.p.id).slice(0, P.rows | 0),
+      x0 = Math.min(CW, CH) * 0.045,
+      y0 = Math.min(CW, CH) * 0.06,
+      f4 = v => (v >= 0 ? ' ' : '') + v.toFixed(4);
+    fctx.fillStyle = 'rgba(225,230,240,.36)';
+    const wide = CW > CH;
+    rows.forEach((q, i) => {
+      const L = g.L[Math.max(0, Math.min(gh - 1, Math.round(q.p.sy))) * gw + Math.max(0, Math.min(gw - 1, Math.round(q.p.sx)))],
+        z = depthOf(L, P.depth),
+        more = wide ? `  ${f4(q.p.vx / gw)}  ${f4(q.p.vy / gh)}` : '';
+      fctx.fillText(`${String(q.p.id).padStart(4, '0')}  ${f4(q.x / CW)}  ${f4(q.y / CH)}  ${f4(z)}${more}`, x0, y0 + i * fs * 1.22);
+    });
+  }
+  return u;
+}
+
 // ------------------------------------------------------------------ wire lattice 3D
 add({
   type: 'wirelattice',
@@ -1801,60 +2734,101 @@ add({
   costly: true,
   inputs: 2,
   optionalInput: true,
-  inputNames: ['picture', 'measure (optional)'],
-  desc: 'Measures your subject in 3D: each part of it gets a wire box snapped to eighths of the frame, its depth taken from the picture. The core of the main boxes gets a bright frame ruled at eighths and labelled 0.375 / 0.5 / 0.625; the thin lattice is that frame echoed back in depth. Pair it with 3D axes using the same Subject settings. Over a 3D render, plug the flat picture into the second port so the measuring is done on it.',
-  frags: { main: OV2 },
+  inputNames: ['picture', 'follow this (optional)'],
+  desc: 'Follows points of detail in the picture underneath, frame by frame, so everything it draws moves only where the picture moves: a wave, a hand, a swinging branch, a turning 3D render. In the first style, lines run from point to point, a few points are marked, and each marked point is joined to a box that stays still and shows that part of the picture enlarged (as it is, as a line drawing or as a threshold), with a still wire room behind and a readout of the numbers. Where the picture is still, the points crawl slowly along its lines. In the second style, wire boxes hang on the points and on each part of the subject, measured to its edges. To follow a cleaner picture than the one shown (before a glitch, say), plug it into the second port; it must be lined up with the first.',
+  frags: { main: OVP },
+  dispose: disposeTrack,
   params: [
-    G('Frames'),
-    R('bright', 'Bright frames', 0, 5, 1, 1),
-    B('rules', 'Middle rule', true),
+    S('style', 'Style', ['Lines between moving points, still boxes', 'Boxes on the subject'], 0),
+    G('Following'),
+    R('field', 'Points followed', 0, 260, 120, 5),
+    R('crawl', 'Crawl along the picture where it is still', 0, 1, 0.35),
     B('labels', 'Number labels', true),
-    R('lead', 'Leader lines', 0, 0.6, 0.16),
-    R('echo', 'Echoes behind', 0, 12, 3, 1),
-    R('echod', 'Echo spacing', 0.02, 0.5, 0.14),
-    R('taper', 'Echoes shrink as they go back', 0, 0.3, 0.06),
-    G('Lattice'),
-    R('field', 'Lattice boxes', 0, 260, 170, 5),
-    R('spread', 'How far it reaches past the subject', 0, 0.6, 0.16),
-    R('deep', 'How deep it goes', 0.1, 2, 0.7),
-    R('slab', 'Box thickness', 0.03, 0.6, 0.12),
-    S('cmode', 'Thin line color', ['From picture', 'White'], 0),
-    R('unify', 'Blend lines to one color', 0, 1, 0.6),
+    W(G('Lines'), { style: [0] }),
+    W(R('links', 'Lines to the nearest points', 0, 4, 3, 1), { style: [0] }),
+    W(R('ldist', 'Longest line', 0.03, 0.5, 0.2), { style: [0] }),
+    W(R('palpha', 'Line opacity', 0.05, 1, 0.6), { style: [0] }),
+    W(C('pcol', 'Line color', '#8cff5a'), { style: [0] }),
+    W(R('hero', 'Marked points', 0, 12, 6, 1), { style: [0] }),
+    W(C('hcol', 'Marker color', '#ff2b2b'), { style: [0] }),
+    W(G('Still boxes'), { style: [0] }),
+    W(R('panels', 'Boxes', 0, 6, 3, 1), { style: [0] }),
+    W(S('pplace', 'Boxes sit', ['Along the bottom', 'Along the top', 'Down the side'], 0), { style: [0] }),
+    W(R('psize', 'Box size', 0.4, 1.6, 1), { style: [0] }),
+    W(R('pzoom', 'Enlarge inside the box', 1, 6, 2.6), { style: [0] }),
+    W(S('pmode', 'Boxes show', ['Mixed: as it is, lines, threshold', 'As it is', 'Line drawing', 'Threshold'], 0), { style: [0] }),
+    W(B('room', 'Wire room behind', true), { style: [0] }),
+    W(R('rdepth', 'Room depth', 0.4, 4, 1.6), { style: [0] }),
+    W(B('readout', 'Number readout', true), { style: [0] }),
+    W(R('rows', 'Readout rows', 4, 40, 26, 1), { style: [0] }),
+    W(G('Frames'), { style: [1] }),
+    W(R('bright', 'Bright frames', 0, 5, 1, 1), { style: [1] }),
+    W(B('rules', 'Middle rule', true), { style: [1] }),
+    W(R('lead', 'Leader lines', 0, 0.6, 0.16), { style: [1] }),
+    W(R('echo', 'Echoes behind', 0, 12, 3, 1), { style: [1] }),
+    W(R('echod', 'Echo spacing', 0.02, 0.5, 0.14), { style: [1] }),
+    W(R('taper', 'Echoes shrink as they go back', 0, 0.3, 0.06), { style: [1] }),
+    W(G('Lattice'), { style: [1] }),
+    W(R('bsize', 'Lattice box size', 0.3, 3, 1), { style: [1] }),
+    W(R('spread', 'How far it reaches past the subject', 0, 0.6, 0.16), { style: [1] }),
+    W(R('deep', 'How deep it goes', 0.1, 2, 0.7), { style: [1] }),
+    W(R('slab', 'Box thickness', 0.03, 0.6, 0.12), { style: [1] }),
+    W(S('cmode', 'Thin line color', ['From picture', 'White'], 0), { style: [1] }),
+    W(R('unify', 'Blend lines to one color', 0, 1, 0.6), { style: [1] }),
     G('Depth'),
-    R('alpha', 'Thin line opacity', 0.05, 1, 0.12),
-    R('fog', 'Fade with distance', 0, 1, 0.92),
+    W(R('lean', 'Lean with the movement', 0, 1, 0.5), { style: [1] }),
+    W(R('alpha', 'Thin line opacity', 0.05, 1, 0.12), { style: [1] }),
+    W(R('fog', 'Fade with distance', 0, 1, 0.92), { style: [1] }),
     R('occ', 'Subject hides what is behind it', 0, 1, 0.85),
     R('lw', 'Line width', 0.4, 3, 0.55, 0.1),
-    R('dot', 'Corner dots', 0, 6, 1.5, 0.5),
+    R('dot', 'Dots', 0, 6, 1.5, 0.5),
     G('Picture'),
     R('dim', 'Picture brightness', 0, 1.2, 1),
     R('gain', 'Brightness', 0.3, 3, 1),
-    R('glow', 'Bloom on the bright frame', 0, 3, 0.5),
+    R('glow', 'Bloom on the bright lines', 0, 3, 0.5),
     ...MEASURE_PARAMS(),
-    ...VIEW_PARAMS({ rx: 0, ry: 0, turn: 0, spin: 10, swing: 20, zoom: 0.8 }),
+    ...VIEW_PARAMS({ rx: 0, ry: 0, turn: 4, spin: 10, swing: 20, zoom: 0.8 }),
   ],
   render(c) {
     const s = c.state,
       P = c.P,
       W = c.out.w,
-      H = c.out.h,
       // the overlay is capped: hairlines gain nothing above this and the upload is the expensive part
       sc = Math.min(1, 1280 / Math.max(W, 1)),
       bctx = canvasFor(c, 'cvB', sc),
       fctx = canvasFor(c, 'cvF', sc),
       CW = bctx.canvas.width,
       CH = bctx.canvas.height,
-      V = { ...viewOf(c, P), W: CW, H: CH },
       A = c.aspect,
-      boxes = measured(c, P, 56),
+      T = follow(c, P, P.field | 0),
+      V = { ...viewOf(c, P), W: CW, H: CH },
+      boxes = (s.boxes || []).filter(Boolean),
       lw = (P.lw * CH) / 900,
       L = newLayers(),
       white = P.cmode > 0.5 ? WHITE : null;
+    // Leaning with the movement: when the picture slides one way the boxes' depth trails the other way, the
+    // way a thing carried along drags behind, so the motion reads in the lattice as well as on the picture.
+    const dt = Math.max(0, Math.min(0.1, c.t - (s.lt ?? c.t)));
+    s.lt = c.t;
+    s.lean = s.lean || [0, 0];
+    const kl = 1 - Math.exp(-dt * 4),
+      cl = v => Math.max(-30, Math.min(30, v));
+    s.lean[0] += (cl(T.vel[1] * 100) * P.lean - s.lean[0]) * kl;
+    s.lean[1] += (cl(T.vel[0] * 100) * P.lean - s.lean[1]) * kl;
+    // (the still boxes style keeps its room still: only the lines move, and only because the picture did)
+    if (P.style >= 0.5) V.rot = [V.rot[0] + (s.lean[0] * Math.PI) / 180, V.rot[1] + (s.lean[1] * Math.PI) / 180, V.rot[2]];
     bctx.clearRect(0, 0, CW, CH);
     fctx.clearRect(0, 0, CW, CH);
-    const w = (u, v, z) => toWorld(A, u, v, z),
-      edge = (a, b, wm = 1) => addEdge(L, a, b, V, P, s, wm, white);
-    // the whole subject, as one box: the bright frame measures all of it, and the lattice gathers on it
+    if (P.style < 0.5) {
+      const u = drawCallouts(c, s, P, T, V, bctx, fctx, CW, CH);
+      s.texB = c.eng.upload(s.texB, bctx.canvas);
+      s.texF = c.eng.upload(s.texF, fctx.canvas);
+      c.run('main', c.out, u, { uOvB: s.texB, uOvF: s.texF });
+      return;
+    }
+    const pin = (u, v, z) => pinAt(V, u, v, z),
+      edge = (a, b, wm = 1, zh = null, fade = 1) => addEdge(L, a, b, V, P, s, wm, white, zh, fade);
+    // the whole subject, as one box: the bright frame measures all of it
     let U = null;
     for (const b of boxes)
       U = U
@@ -1867,88 +2841,81 @@ add({
             z1: Math.max(U.z1, b.z1),
           }
         : { ...b };
-    // --- the quiet lattice: every box, echoed back in depth, plus smaller measured pieces inside it
-    boxes.forEach(b => {
-      const v = [
-        w(b.x0, b.y0, b.z0),
-        w(b.x1, b.y0, b.z0),
-        w(b.x1, b.y1, b.z0),
-        w(b.x0, b.y1, b.z0),
-        w(b.x0, b.y0, b.z1),
-        w(b.x1, b.y0, b.z1),
-        w(b.x1, b.y1, b.z1),
-        w(b.x0, b.y1, b.z1),
-      ];
-      for (const [p, q] of CUBE_E) edge(v[p], v[q]);
-      // echoes: the front frame repeated backwards, each one joined to the last so the depth is readable
-      const mx = (b.x0 + b.x1) / 2,
-        my = (b.y0 + b.y1) / 2;
-      let prev = null;
+    // --- a box on each part of the subject: its front face is the part's edges on screen, its depth goes back
+    // from there, echoed further back in smaller frames
+    for (const b of boxes) {
+      const F = [pin(b.x0, b.y0, b.z1), pin(b.x1, b.y0, b.z1), pin(b.x1, b.y1, b.z1), pin(b.x0, b.y1, b.z1)],
+        d = b.z1 - b.z0,
+        Bk = F.map(p => backOf(p, d)),
+        zm = (b.z0 + b.z1) / 2;
+      for (let k = 0; k < 4; k++) {
+        edge(F[k], F[(k + 1) % 4], 1, b.z1);
+        edge(Bk[k], Bk[(k + 1) % 4], 1, b.z0);
+        edge(F[k], Bk[k], 1, zm);
+      }
+      const C = [0, 1, 2].map(i => (F[0][i] + F[1][i] + F[2][i] + F[3][i]) / 4);
+      let prev = Bk;
       for (let e = 1; e <= (P.echo | 0); e++) {
-        // each echo is drawn a little smaller as well as further back, so they nest visibly instead of
-        // stacking into a picket fence of near-identical edges
-        const z = b.z0 - e * P.echod,
-          t = 1 - e * P.taper,
-          lx = mx + (b.x0 - mx) * t,
-          rx2 = mx + (b.x1 - mx) * t,
-          by = my + (b.y0 - my) * t,
-          ty = my + (b.y1 - my) * t,
-          r = [w(lx, by, z), w(rx2, by, z), w(rx2, ty, z), w(lx, ty, z)];
-        for (let k = 0; k < 4; k++) edge(r[k], r[(k + 1) % 4], 0.8);
-        if (prev) for (let k = 0; k < 4; k++) edge(prev[k], r[k], 0.5);
+        // each echo is a little smaller as well as further back, so they nest instead of stacking into a fence
+        const t = 1 - e * P.taper,
+          r = F.map(p => backOf([C[0] + (p[0] - C[0]) * t, C[1] + (p[1] - C[1]) * t, C[2] + (p[2] - C[2]) * t], d + e * P.echod)),
+          ze = b.z0 - e * P.echod;
+        for (let k = 0; k < 4; k++) edge(r[k], r[(k + 1) % 4], 0.8, ze);
+        for (let k = 0; k < 4; k++) edge(prev[k], r[k], 0.5, ze);
         prev = r;
       }
-      if (P.dot > 0) for (const p3 of v.slice(0, 4)) addDot(L, p3, V, P, s, (P.dot * CH) / 1300, white);
-    });
-    // --- the field: one web of many quiet boxes around the measured parts rather than a tight cage on each
-    // of them. Depth here comes from quantity and from haze, not from a handful of loud shapes, and every
-    // box is shallow so its perspective edges stay short and the whole thing reads square-on.
-    if (U && P.field > 0) {
-      const e8 = P.spread,
-        fx0 = Math.max(-0.1, U.x0 - e8),
-        fx1 = Math.min(1.1, U.x1 + e8),
-        fy0 = Math.max(-0.1, U.y0 - e8),
-        fy1 = Math.min(1.1, U.y1 + e8),
-        zc = (U.z0 + U.z1) / 2,
-        snap8 = u => Math.round(u * 8) / 8,
-        grip = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-      for (let i = 0; i < (P.field | 0); i++) {
-        const r = j => hash(i * 13.37 + j * 2.713 + 0.11);
-        // sizes skewed small, on eighths, so a few wide frames sit among many little ones
-        // wider than tall: on a portrait frame equal fractions give very long vertical edges, and a
-        // picket of them is the first thing that stops reading as space
-        const bw = 0.125 * (1 + Math.floor(r(1) * r(1) * 5)),
-          bh = 0.125 * (1 + Math.floor(r(2) * r(2) * 3)),
-          // placed towards the middle of the subject, so the web gathers on it and thins out at the edges
-          cx = (fx0 + fx1) / 2 + ((r(5) + r(6)) / 2 - 0.5) * (fx1 - fx0) * 0.85,
-          cy = (fy0 + fy1) / 2 + ((r(7) + r(8)) / 2 - 0.5) * (fy1 - fy0) * 0.85,
-          ax = grip(snap8(cx - bw / 2), fx0, fx1 - bw),
-          ay = grip(snap8(cy - bh / 2), fy0, fy1 - bh),
-          // mostly behind the subject, a little in front of it: that is what lets the subject sit inside
-          // the web instead of being caged by it
-          q0 = zc + (r(9) * 1.12 - 1) * P.deep,
-          q1 = q0 + P.slab * (0.4 + r(10));
-        const u = [
-          w(ax, ay, q0),
-          w(ax + bw, ay, q0),
-          w(ax + bw, ay + bh, q0),
-          w(ax, ay + bh, q0),
-          w(ax, ay, q1),
-          w(ax + bw, ay, q1),
-          w(ax + bw, ay + bh, q1),
-          w(ax, ay + bh, q1),
-        ];
-        for (const [p, q] of CUBE_E) edge(u[p], u[q], 0.55);
-        // a rule across the front face of about half of them: that is what turns a pile of outlines into
-        // the fine mesh the reference has, for one extra line instead of a whole extra box
-        if (r(11) < 0.3 && bw > 0.13) {
-          const ux = ax + 0.125 * (1 + Math.floor(r(12) * (bw / 0.125 - 1)));
-          edge(w(ux, ay, q0), w(ux, ay + bh, q0), 0.45);
+      if (P.dot > 0) for (const p3 of F) addDot(L, p3, V, P, s, (P.dot * CH) / 1300, white, b.z1);
+    }
+    // --- the lattice: one small box hanging on each tracked point of the picture. The point is one corner of
+    // its box, marked with a dot, and the box opens towards the middle of the subject so the web gathers on it.
+    // Most sit at or behind the surface, a few in front, so the subject stands inside the web.
+    if (T.g && T.pts.length) {
+      const { gw, gh } = T.g,
+        cxU = U ? (U.x0 + U.x1) / 2 : 0.5,
+        cyU = U ? (U.y0 + U.y1) / 2 : 0.5,
+        dr = (P.dot * CH) / 1300;
+      for (const pt of T.pts) {
+        const f = Math.max(0, Math.min(1, pt.life));
+        if (f < 0.125) continue;
+        const r = j => hash(pt.id * 13.37 + j * 2.713 + 0.11),
+          u = (pt.sx + 0.5) / gw,
+          v = (pt.sy + 0.5) / gh,
+          // sizes in grid cells (square), so the box can turn and grow with the picture under it
+          hgt = (0.03 + 0.12 * r(2) * r(2)) * P.bsize * gh * (pt.sc || 1),
+          wid = hgt * (1 + 1.4 * r(1)),
+          dx = u < cxU !== r(3) < 0.25 ? 1 : -1,
+          dy = v < cyU !== r(4) < 0.25 ? 1 : -1,
+          ca = Math.cos(pt.rot || 0),
+          sa = Math.sin(pt.rot || 0),
+          // a point on the box's face: a across and b down, 0 to 1, from the tracked corner
+          at = (a, b, z) => {
+            const ox = a * wid * dx,
+              oy = b * hgt * dy;
+            return pin(u + (ox * ca - oy * sa) / gw, v + (ox * sa + oy * ca) / gh, z);
+          },
+          zA = depthOf(
+            T.g.L[Math.max(0, Math.min(gh - 1, Math.round(pt.sy))) * gw + Math.max(0, Math.min(gw - 1, Math.round(pt.sx)))],
+            P.depth,
+          ),
+          zf = zA + (r(9) * 1.15 - 1) * P.deep * 0.5,
+          d = P.slab * (0.4 + r(10)),
+          F = [at(0, 0, zf), at(1, 0, zf), at(1, 1, zf), at(0, 1, zf)],
+          Bk = F.map(p => backOf(p, d));
+        for (let k = 0; k < 4; k++) {
+          edge(F[k], F[(k + 1) % 4], 0.55, zf, f);
+          edge(Bk[k], Bk[(k + 1) % 4], 0.55, zf - d, f);
+          edge(F[k], Bk[k], 0.55, zf - d / 2, f);
         }
-        if (r(13) < 0.55 && bh > 0.13) {
-          const uy = ay + 0.125 * (1 + Math.floor(r(14) * (bh / 0.125 - 1)));
-          edge(w(ax, uy, q0), w(ax + bw, uy, q0), 0.45);
+        // a rule across the front face of some of them: it turns a pile of outlines into a fine mesh
+        if (r(11) < 0.3) {
+          const a = 0.3 + 0.4 * r(12);
+          edge(at(a, 0, zf), at(a, 1, zf), 0.45, zf, f);
         }
+        if (r(13) < 0.45) {
+          const b = 0.3 + 0.4 * r(14);
+          edge(at(0, b, zf), at(1, b, zf), 0.45, zf, f);
+        }
+        if (dr > 0) addDot(L, pin(u, v, zf), V, P, s, dr * 0.8, white, zf, f);
       }
     }
     const far = 1 - P.fog * 0.92;
@@ -1963,15 +2930,23 @@ add({
       snap = p => [Math.round(p[0]) + half, Math.round(p[1]) + half];
     // the frame measures the whole subject first, then its separate parts, so the brightest thing on
     // screen is the one that says the most
-    [U, ...boxes].slice(0, P.bright | 0).forEach(b => {
+    [U, ...biggestFirst(boxes)].slice(0, P.bright | 0).forEach(b => {
       if (!b) return;
-      const cu = eighth((b.x0 + b.x1) / 2),
-        f0 = Math.max(b.x0, cu - 0.125),
-        f1 = Math.min(b.x1, f0 + 0.25),
+      let f0, f1, cols;
+      if (P.snap) {
+        const cu = eighth((b.x0 + b.x1) / 2);
+        f0 = Math.max(b.x0, cu - 0.125);
+        f1 = Math.min(b.x1, f0 + 0.25);
         cols = [];
-      for (let u = f0; u <= f1 + 1e-6; u += 0.125) cols.push(eighth(u));
-      // three ruled rows down the frame, as in the reference: top, middle and bottom
-      const rows = [b.y0, eighth((b.y0 + b.y1) / 2), b.y1].filter((y, i, a) => a.indexOf(y) === i);
+        for (let u = f0; u <= f1 + 1e-6; u += 0.125) cols.push(eighth(u));
+      } else {
+        const cu = (b.x0 + b.x1) / 2;
+        f0 = Math.max(b.x0, cu - 0.125);
+        f1 = Math.min(b.x1, cu + 0.125);
+        cols = [f0, (f0 + f1) / 2, f1];
+      }
+      // three ruled rows down the frame: top, middle and bottom
+      const rows = [b.y0, P.snap ? eighth((b.y0 + b.y1) / 2) : (b.y0 + b.y1) / 2, b.y1].filter((y, i, a) => a.indexOf(y) === i);
       const seg = (a, bb) => {
         const p = proj(a, V),
           q = proj(bb, V);
@@ -1982,8 +2957,8 @@ add({
         fctx.lineTo(sq[0], sq[1]);
       };
       fctx.beginPath();
-      for (const y of rows) seg(w(f0, y, b.z1), w(f1, y, b.z1));
-      for (const u of P.rules ? cols : [f0, f1]) seg(w(u, b.y0, b.z1), w(u, b.y1, b.z1));
+      for (const y of rows) seg(pin(f0, y, b.z1), pin(f1, y, b.z1));
+      for (const u of P.rules ? cols : [f0, f1]) seg(pin(u, b.y0, b.z1), pin(u, b.y1, b.z1));
       fctx.stroke();
       const labels = [],
         marks = P.rules ? cols : [f0, f1];
@@ -1992,7 +2967,7 @@ add({
         // the rows carry one mark, then two, then all of them, the way a drawing is dimensioned: it reads
         // as a measurement being taken rather than as a grid stamped over the picture
         for (const u of marks.slice(0, ri === rows.length - 1 ? marks.length : ri + 1)) {
-          const p = proj(w(u, y, b.z1), V);
+          const p = proj(pin(u, y, b.z1), V);
           if (p[3] > P.cam * 0.9) continue;
           const r = (Math.max(1, P.dot) * CH) / 800;
           fctx.moveTo(p[0] + r, p[1]);
@@ -2008,16 +2983,16 @@ add({
         fctx.lineWidth = Math.max(0.6, lw);
         fctx.strokeStyle = 'rgba(255,255,255,.55)';
         fctx.beginPath();
-        seg(w(f0, b.y0, b.z1), w(f1 + P.lead, b.y0 + P.lead * 1.6, b.z1));
-        seg(w(f1, b.y1, b.z1), w(f1 + P.lead * 0.7, b.y1 + P.lead * 1.3, b.z1));
+        seg(pin(f0, b.y0, b.z1), pin(f1 + P.lead, b.y0 + P.lead * 1.6, b.z1));
+        seg(pin(f1, b.y1, b.z1), pin(f1 + P.lead * 0.7, b.y1 + P.lead * 1.3, b.z1));
         fctx.stroke();
         fctx.restore();
       }
-      if (P.labels) for (const [u, p] of labels) fctx.fillText(fracLabel(u), p[0] + 5, p[1] - 5);
+      if (P.labels) for (const [u, p] of labels) fctx.fillText(measureLabel(u), p[0] + 5, p[1] - 5);
     });
     s.texB = c.eng.upload(s.texB, bctx.canvas);
     s.texF = c.eng.upload(s.texF, fctx.canvas);
-    c.run('main', c.out, {}, { uOvB: s.texB, uOvF: s.texF });
+    c.run('main', c.out, NO_BOXES, { uOvB: s.texB, uOvF: s.texF });
   },
 });
 
@@ -2029,9 +3004,10 @@ add({
   costly: true,
   inputs: 2,
   optionalInput: true,
-  inputNames: ['picture', 'measure (optional)'],
-  desc: 'X, Y and Z axis lines with a tick at every eighth of the frame and the numbers beside them. They start at the corner of the main box that Wire lattice 3D measures (same Subject settings), so the ticks fall on the lattice’s lines and everything turns together. The parts that run behind your subject are hidden by it, so the axes sit in the scene rather than on top of it.',
+  inputNames: ['picture', 'follow this (optional)'],
+  desc: 'X, Y and Z axis lines with a tick at every eighth of the frame and the numbers beside them. They start at the corner of the main box that Wire lattice 3D measures (same Subject settings), and follow it as your subject moves. The parts that run behind your subject are hidden by it, so the axes sit in the scene rather than on top of it.',
   frags: { main: OV2 },
+  dispose: disposeTrack,
   params: [
     G('Axes'),
     B('ax', 'X axis', true),
@@ -2052,22 +3028,20 @@ add({
     R('gain', 'Brightness', 0.3, 3, 1),
     R('glow', 'Bloom on the axes', 0, 3, 0.3),
     ...MEASURE_PARAMS(),
-    ...VIEW_PARAMS({ rx: 0, ry: 0, turn: 0, spin: 10, swing: 20, zoom: 0.8 }),
+    ...VIEW_PARAMS({ rx: 0, ry: 0, turn: 4, spin: 10, swing: 20, zoom: 0.8 }),
   ],
   render(c) {
     const s = c.state,
       P = c.P,
       W = c.out.w,
-      H = c.out.h,
       sc = Math.min(1, 1280 / Math.max(W, 1)),
       bctx = canvasFor(c, 'cvB', sc),
       fctx = canvasFor(c, 'cvF', sc),
       CW = bctx.canvas.width,
       CH = bctx.canvas.height,
-      V = { ...viewOf(c, P), W: CW, H: CH },
-      A = c.aspect,
-      boxes = measured(c, P, 56),
-      b = boxes[0];
+      V = { ...viewOf(c, P), W: CW, H: CH };
+    follow(c, P, 0);
+    const b = biggestFirst(s.boxes || [])[0];
     // origin in picture fractions and depth
     let ou = 0.5,
       ov = 0.5,
@@ -2077,20 +3051,23 @@ add({
       ov = P.anchor < 0.5 ? b.y1 : (b.y0 + b.y1) / 2;
       oz = P.anchor < 0.5 ? b.z1 : (b.z0 + b.z1) / 2;
     }
-    const O = toWorld(A, ou, ov, oz),
+    const O = pinAt(V, ou, ov, oz),
       a = (P.own * c.t * Math.PI) / 180,
       ca = Math.cos(a),
       sa = Math.sin(a),
       L = newLayers(),
       col = hex(P.color).map(v => Math.round(v * 255));
     // the axes' own turn is around their own origin (the box corner), around Y
+    // every point is pinned to the picture at the origin's depth, then moved along the scene's own depth, so the
+    // axes lie on the subject on screen and only their depth shows the camera's turn
     const W3 = (u, v, z) => {
-      const p = toWorld(A, u, v, z),
-        x = p[0] - O[0],
+      const p = pinAt(V, u, v, oz);
+      p[2] += z - oz;
+      const x = p[0] - O[0],
         zz = p[2] - O[2];
       return [O[0] + x * ca + zz * sa, p[1], O[2] - x * sa + zz * ca];
     };
-    const edge = (p, q, wm = 1) => addEdge(L, p, q, V, P, s, wm, col);
+    const edge = (p, q, wm = 1, zh = oz) => addEdge(L, p, q, V, P, s, wm, col, zh);
     bctx.clearRect(0, 0, CW, CH);
     fctx.clearRect(0, 0, CW, CH);
     const tk = 0.012,
@@ -2110,13 +3087,13 @@ add({
       }
     }
     if (P.az) {
-      edge(W3(ou, ov, oz - P.zlen), W3(ou, ov, oz + P.zlen * 0.4));
+      edge(W3(ou, ov, oz - P.zlen), W3(ou, ov, oz + P.zlen * 0.4), 1, oz - P.zlen * 0.3);
       for (let i = -4; i <= 1; i++) {
         const z = oz + (i / 4) * P.zlen * (i < 0 ? 1 : 0.4);
-        edge(W3(ou - tk, ov, z), W3(ou + tk, ov, z), 0.8);
+        edge(W3(ou - tk, ov, z), W3(ou + tk, ov, z), 0.8, z);
       }
     }
-    addDot(L, O, V, P, s, (2.6 * CH) / 800, col);
+    addDot(L, O, V, P, s, (2.6 * CH) / 800, col, oz);
     const far = 1 - P.fog * 0.92,
       opt = { alpha: P.alpha, lw: (P.lw * CH) / 900, far, thin: 0.5 };
     flushBag(L.back, bctx, opt, L);

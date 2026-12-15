@@ -7,7 +7,7 @@ import { S, paramsOf, isSigDef } from '../kit.js';
 import { NODE_TYPES } from '../nodes.js';
 // (nodes.js imports this file, and this file imports nodes.js and graph.js: the imports are only used inside
 // functions, so the cycle is harmless as long as nothing imports this file before nodes.js.)
-import { Runner, innerOf, isMod, blockJSON } from '../graph.js';
+import { Runner, innerOf, isMod, blockJSON, SAVE_VERSION } from '../graph.js';
 
 // ---------- published controls ----------
 export const pubKey = (id, k) => `x${id}_${k}`;
@@ -181,7 +181,9 @@ export function packChain(g, id) {
   const ins = ext.map((s, i) => ({ id: next++, type: 'blockin', x: 0, y: i * 220, params: { slot: i }, inputs: [], mods: [] }));
   for (const j of nodes) j.inputs = (j.inputs || []).map(s => (s == null ? null : inside.has(s) ? s : (ins[ext.indexOf(s)]?.id ?? null)));
   const out = { id: next++, type: 'output', x: Math.max(...nodes.map(j => j.x)) + 300, y: head.y - y0, inputs: [id], mods: [] };
-  const innerJSON = { v: 3, nodes: [...ins, ...nodes, out] };
+  // these nodes come from the live graph, so they are already in today's form: marked as older, a setting that
+  // changed meaning since (Particle studio's Size, say) would be converted a second time
+  const innerJSON = { v: SAVE_VERSION, nodes: [...ins, ...nodes, out] };
 
   // publish the head node's first few sliders, so the Block is useful straight away
   const hp = paramsOf(hd, head)

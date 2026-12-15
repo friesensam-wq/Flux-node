@@ -24,6 +24,7 @@ const TYPES = {
   '.wasm': 'application/wasm',
   '.json': 'application/json',
   '.png': 'image/png',
+  '.mp4': 'video/mp4',
 };
 const only = process.argv[2];
 let failed = 0;
@@ -41,7 +42,22 @@ function serve() {
         r.writeHead(404);
         return r.end();
       }
-      r.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream' });
+      const type = TYPES[path.extname(f)] || 'application/octet-stream',
+        size = fs.statSync(f).size,
+        m = /bytes=(\d*)-(\d*)/.exec(q.headers.range || '');
+      // byte ranges, as a real host serves them: a browser asks for a video in pieces
+      if (m) {
+        const a = m[1] ? +m[1] : Math.max(0, size - +m[2]),
+          z = m[1] && m[2] ? Math.min(+m[2], size - 1) : size - 1;
+        r.writeHead(206, {
+          'content-type': type,
+          'content-range': `bytes ${a}-${z}/${size}`,
+          'content-length': z - a + 1,
+          'accept-ranges': 'bytes',
+        });
+        return fs.createReadStream(f, { start: a, end: z }).pipe(r);
+      }
+      r.writeHead(200, { 'content-type': type, 'content-length': size, 'accept-ranges': 'bytes' });
       fs.createReadStream(f).pipe(r);
     });
     srv.listen(0, () => res(srv));
@@ -329,6 +345,7 @@ async function page(b, url, opts = {}) {
             miny: Math.min(...alive.map(i => P[i * 4 + 1])),
             maxy: Math.max(...alive.map(i => P[i * 4 + 1])),
             red: avg(C, 0),
+            far: alive.filter(i => !(Math.abs(P[i * 4]) < 1.5 && Math.abs(P[i * 4 + 1]) < 1.5 && Math.abs(P[i * 4 + 2]) < 1.5)).length,
             band: (r0, rr) => alive.filter(i => i >= r0 * 256 && i < (r0 + rr) * 256).length,
           };
         };
@@ -400,6 +417,44 @@ async function page(b, url, opts = {}) {
           60,
         );
         res.tint = read(ids[1]);
+        // a strange attractor keeps its particles on it: steering towards a fast flow once flung them off to infinity
+        ids = build(
+          [
+            ['popemitprim', { shape: 5, scale: 1.4, rate: 4000, life: 6, speed: 0, outward: 0 }],
+            ['popfield', { field: 6, amount: 1, scale: 1 }],
+          ],
+          150,
+        );
+        res.lorenz = read(ids[1]);
+        // the picture emitter fills every spot of its grid at once and, with no force on it, holds the picture still
+        ids = build(
+          [
+            ['media', { scene: 0 }],
+            ['popemittop', { layout: 0, cap: 1, jit: 0 }],
+          ],
+          20,
+        );
+        res.grid = read(ids[1]);
+        // trails start where a particle was born, not at the middle of the scene: particles born up at 0.6 with no
+        // speed draw no line through the middle (a slot never used yet sat there, and trails joined to it)
+        ids = build(
+          [
+            ['popemitprim', { ...still, py: 0.6 }],
+            ['poptrails', { len: 8, bright: 4, dots: false, spin: 0, swing: 0 }],
+          ],
+          6,
+        );
+        {
+          const { W, H } = g.size(),
+            d = f.eng.snapshot(f.runner.res.get(g.output().id), W, H).data;
+          let mid = 0;
+          for (let y = -3; y <= 3; y++)
+            for (let x = -3; x <= 3; x++) {
+              const i = (((H / 2 + y) | 0) * W + ((W / 2 + x) | 0)) * 4;
+              mid = Math.max(mid, d[i] + d[i + 1] + d[i + 2]);
+            }
+          res.trailMid = mid;
+        }
         res.errors = f.runner.errors.size;
         res.multiBands = res.multi ? [res.multi.band(0, 16), res.multi.band(16, 64)] : [0, 0];
         for (const k in res) if (res[k]?.band) delete res[k].band;
@@ -411,6 +466,15 @@ async function page(b, url, opts = {}) {
         `collision keeps them on the floor (lowest ${r.collide?.miny.toFixed(3)})`,
       );
       ok(r.kill && r.kill.n === 0, 'kill area removes particles');
+      ok(
+        r.lorenz && r.lorenz.n > 1000 && r.lorenz.far < r.lorenz.n * 0.02,
+        `the Lorenz attractor keeps its particles on it (${r.lorenz?.far} of ${r.lorenz?.n} strayed)`,
+      );
+      ok(
+        r.grid && r.grid.n > 16384 * 0.98 && r.grid.maxy < 1.03 && r.grid.maxy > 0.97 && r.grid.miny > -1.03 && r.grid.miny < -0.97,
+        `the picture emitter puts a particle on every spot and holds them there (${r.grid?.n} particles, ${r.grid?.miny.toFixed(3)} to ${r.grid?.maxy.toFixed(3)})`,
+      );
+      ok(r.trailMid < 30, `trails do not draw back to the middle of the scene (brightest there ${r.trailMid})`);
       ok(r.multi && r.multi.rows === 80 && r.multiBands[0] > 0 && r.multiBands[1] > 0, `multi spawn joins two systems (${r.multiBands})`);
       ok(
         r.multi && r.multiFirst && r.multiFirst.my < -0.05,
@@ -807,8 +871,21 @@ async function page(b, url, opts = {}) {
         for (let n = g.output(); n && n.inputs[0] != null; n = g.nodes.get(n.inputs[0])) chain.push(g.nodes.get(n.inputs[0]).type);
         const ub = [...g.nodes.values()].find(q => q.type === 'bloom');
         const unpacked = un.count === 3 && chain.join('>') === 'bloom>kaleido>media' && ub.params.amount === 3.5 && ub.mods.length === 1;
+        // packing copies today's settings as they are: none of them is converted as if from an older save
+        const ps = g.add('particles', { x: 1000, params: { size: 2 } }),
+          pe = g.add('popemittop', { x: 1000, y: 250 });
+        g.connect(src.id, ps.id, 0);
+        g.connect(src.id, pe.id, 0);
+        const b1 = B.packChain(g, ps.id).node,
+          b2 = B.packChain(g, pe.id).node;
+        const asIs =
+          [...innerOf(b1).nodes.values()].find(q => q.type === 'particles')?.params.size === 2 &&
+          [...innerOf(b2).nodes.values()].find(q => q.type === 'popemittop')?.params.layout === 0;
+        g.remove(b1.id);
+        g.remove(b2.id);
         f.runner.paused = false;
         return {
+          asIs,
           count: r.count,
           diff,
           insideTypes,
@@ -834,6 +911,7 @@ async function page(b, url, opts = {}) {
       ok(res.kept, 'Blocks survive saving and loading');
       ok(res.libOK, 'My blocks saves a Block and adds it again');
       ok(res.nestedOK, 'Blocks can hold Blocks');
+      ok(res.asIs, 'packing keeps settings as they are, not converted as if from an older save');
       ok(res.unpacked, 'unpacking brings the nodes, wiring, values and signals back');
       ok(res.errors === 0 && p.errs.length === 0, 'no errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
       // editing inside: the path bar, the inner nodes and their previews, publishing from inside, undo stays inside
@@ -1025,12 +1103,34 @@ async function page(b, url, opts = {}) {
           huge: sizeOf(node(3, { size: 40, density: 700 })), // clamped to the new top
           dropped: sizeOf(node(3, { density: 100 })), // link dropped it: lands on the new default
           current: sizeOf(node(4, { size: 2.5, density: 100 })), // already v4, left alone
+          // v5: the Picture emitter makes the whole picture into particles by default. A project saved before
+          // (or a link, which leaves out settings at their default) keeps the random spots it was made with
+          emitOld: (j => [j.layout, j.where, j.cap])(
+            [
+              ...G.from({
+                v: 4,
+                cfg: {},
+                nodes: [{ id: 1, type: 'popemittop', x: 0, y: 0, params: { thr: 0.3 }, inputs: [null] }],
+              }).nodes.values(),
+            ][0].params,
+          ),
+          emitNew: [
+            ...G.from({ v: 5, cfg: {}, nodes: [{ id: 1, type: 'popemittop', x: 0, y: 0, params: {}, inputs: [null] }] }).nodes.values(),
+          ][0].params.layout,
+          vortexOld: (j => [j.ay, j.az, j.amount])(
+            [...G.from({ v: 4, cfg: {}, nodes: [{ id: 1, type: 'popvortex', x: 0, y: 0, params: {}, inputs: [null] }] }).nodes.values()][0]
+              .params,
+          ),
         };
       });
       const near = (a, b) => Math.abs(a - b) < 0.002;
       ok(
         near(mig.old, 0.5626) && near(mig.noVer, 0.5626) && near(mig.huge, 4) && near(mig.dropped, 1.15) && near(mig.current, 2.5),
         'a project saved before Size changed meaning opens looking the same',
+      );
+      ok(
+        mig.emitOld.join() === '1,0,1' && mig.emitNew === 0 && mig.vortexOld.join() === '1,0,3',
+        'a particle project saved before the Picture emitter and Vortex changed opens as it was made',
       );
       const errs = [...p.errs, ...q.errs].filter(e => !/damaged/.test(e));
       ok(errs.length === 0, 'no console errors' + (errs.length ? ': ' + errs.slice(0, 3).join(' | ') : ''));
@@ -1313,6 +1413,102 @@ async function page(b, url, opts = {}) {
       ok(heard.on && heard.unmuted && heard.src === 3, 'choosing The video’s own sound from the menu starts listening, no extra button');
       ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
       await p.ctx.close();
+    }
+
+    if (!only || only === 'democlip') {
+      // The leaves scene is filmed, not drawn: a short clip that ships with the app. It has to arrive, play and
+      // move, stop decoding when nothing shows it, and on a phone that will not start it, say so and start on a tap.
+      console.log('A filmed demo scene');
+      const file = fs.readFileSync(path.join(ROOT, 'media', 'leaves.mp4'));
+      ok(file.length < 3 * 1024 * 1024, `the clip is small (${(file.length / 1048576).toFixed(1)} MB)`);
+      // nothing about the phone it was filmed on: no sound track, no location, no maker's notes
+      ok(!/soun|©xyz|com\.apple|iPhone/.test(file.toString('latin1')), 'the clip carries no sound, location or phone details');
+      const setUp = pg =>
+        pg.evaluate(async () => {
+          const f = window.__flux,
+            g = f.graph;
+          for (const id of [...g.nodes.keys()]) g.remove(id);
+          const m = g.add('media', { x: 200, y: 60 }),
+            o = g.add('output', { x: 560, y: 60 });
+          m.params.scene = 4;
+          g.connect(m.id, o.id, 0);
+          g.viewId = o.id;
+          f.editor.sync();
+          window.__clipNode = m.id;
+          window.__clip = (await import('/js/demo.js')).demoClip(4);
+        });
+      // the picture the Footage node puts out: how bright on average, its brightest spot, how green, and the pixels
+      const look = pg =>
+        pg.evaluate(() => {
+          const f = window.__flux,
+            px = f.runner.eng.readSmall(f.runner.res.get(window.__clipNode), 96, 96, {});
+          let l = 0,
+            top = 0,
+            gr = 0;
+          for (let i = 0; i < px.length; i += 4) {
+            const v = (px[i] + px[i + 1] + px[i + 2]) / 3;
+            l += v;
+            top = Math.max(top, v);
+            gr += px[i + 1] - (px[i] + px[i + 2]) / 2;
+          }
+          const n = px.length / 4;
+          return { lum: l / n, top, green: gr / n, px: Array.from(px) };
+        });
+      const clip = pg =>
+        pg.evaluate(() => {
+          const v = window.__clip;
+          return { paused: v.paused, ready: v.readyState, ct: v.currentTime, w: v.videoWidth, h: v.videoHeight, refused: !!v.refused };
+        });
+      const p = await page(b, url, { viewport: { width: 900, height: 600 } });
+      await setUp(p);
+      await p
+        .waitForFunction(() => window.__clip.readyState >= 2 && window.__clip.currentTime > 0.3, null, { timeout: 20000 })
+        .catch(() => {});
+      const c1 = await clip(p);
+      ok(c1.ready >= 2 && !c1.paused, 'choosing Leaves (video) fetches the clip and plays it');
+      ok(c1.w === 720 && c1.h === 1280, `it is upright, as filmed (${c1.w}×${c1.h})`);
+      const a = await look(p);
+      await p.waitForTimeout(600);
+      const z = await look(p),
+        moved = a.px.reduce((s, v, i) => s + Math.abs(v - z.px[i]), 0) / a.px.length;
+      ok(a.lum > 25 && a.green > 2, `the Footage node shows the leaves (brightness ${a.lum.toFixed(0)}, green ${a.green.toFixed(1)})`);
+      ok(moved > 1, `and they move (${moved.toFixed(1)} levels between two moments)`);
+      await p.evaluate(() => {
+        window.__flux.graph.nodes.get(window.__clipNode).params.scene = 0;
+      });
+      await p.waitForTimeout(3000);
+      ok((await clip(p)).paused, 'picking a drawn scene again stops the clip, so a phone is not left decoding it');
+      ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
+      await p.ctx.close();
+      // the same phone refusal as above: play() is rejected until the page has been touched
+      const q = await page(b, url, {
+        viewport: { width: 900, height: 600 },
+        init: () => {
+          window.__lowPower = true;
+          addEventListener('pointerdown', () => (window.__lowPower = false), { capture: true });
+          const real = HTMLMediaElement.prototype.play;
+          HTMLMediaElement.prototype.play = function () {
+            if (window.__lowPower) return Promise.reject(new DOMException('low power', 'NotAllowedError'));
+            return real.call(this);
+          };
+        },
+      });
+      await setUp(q);
+      await q.waitForTimeout(1500);
+      const h = await clip(q),
+        held = await look(q);
+      ok(h.paused && h.refused, 'on a phone that will not start it, the clip waits');
+      ok(
+        held.lum < 25 && held.top > 120,
+        `and the scene shows a dark frame with a line asking for a tap (brightest ${held.top.toFixed(0)})`,
+      );
+      await q.mouse.click(450, 200);
+      await q.waitForFunction(() => window.__clip.readyState >= 2 && !window.__clip.paused, null, { timeout: 15000 }).catch(() => {});
+      await q.waitForTimeout(500);
+      const r = await look(q);
+      ok(!(await clip(q)).paused && r.lum > 25, `one tap starts it (brightness ${r.lum.toFixed(0)})`);
+      ok(q.errs.length === 0, 'no console errors' + (q.errs.length ? ': ' + q.errs.slice(0, 3).join(' | ') : ''));
+      await q.ctx.close();
     }
 
     if (!only || only === 'files') {

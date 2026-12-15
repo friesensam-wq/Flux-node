@@ -14,14 +14,84 @@ const hash = n => {
   return x - Math.floor(x);
 };
 
-export const SCENES = ['Glowing tree', 'Thunderstorm', 'Dancer', 'Marble bust'];
+export const SCENES = ['Glowing tree', 'Thunderstorm', 'Dancer', 'Marble bust', 'Leaves (video)'];
+
+// Scenes that were filmed rather than drawn: a short muted clip that plays forward and then back, so
+// it loops without a jump. It is fetched only when the scene is first chosen, and it is paused again
+// whenever nothing has shown it for a moment, so a phone is not left decoding a video nobody sees.
+const CLIPS = { 4: new URL('../media/leaves.mp4', import.meta.url).href };
+const clips = new Map();
+let sweep = 0;
+
+export const isClip = scene => (scene | 0) in CLIPS;
+
+function start(v) {
+  v.lastTry = performance.now();
+  const p = v.play();
+  // Refused (iOS in Low Power Mode will not start even a muted clip on its own): say so, and the next
+  // tap starts it - see playClips
+  if (p && p.then)
+    p.then(
+      () => (v.refused = false),
+      e => (v.refused = e?.name === 'NotAllowedError'),
+    );
+}
+
+// The scene's video element, playing, or null for a drawn scene.
+export function demoClip(scene) {
+  const src = CLIPS[scene | 0];
+  if (!src) return null;
+  let v = clips.get(src);
+  if (!v) {
+    v = document.createElement('video');
+    v.muted = true;
+    v.loop = true;
+    v.playsInline = true;
+    v.setAttribute('playsinline', '');
+    v.preload = 'auto';
+    v.src = src;
+    clips.set(src, v);
+    sweep ||= setInterval(() => {
+      const now = performance.now();
+      for (const c of clips.values()) if (!c.paused && now - c.seen > 1500) c.pause();
+    }, 1000);
+  }
+  v.seen = performance.now();
+  // a refused play is tried again now and then, not on every frame
+  if (v.paused && !(v.refused && v.seen - v.lastTry < 2000)) start(v);
+  return v;
+}
+
+// From inside a tap, which is always allowed to start a video: start every clip that is on screen.
+export function playClips() {
+  const now = performance.now();
+  for (const v of clips.values()) if (v.paused && now - v.seen < 1500) start(v);
+}
 
 export function drawDemo(g, w, h, t, scene) {
   g.globalCompositeOperation = 'source-over';
   g.shadowBlur = 0;
   g.lineCap = 'round';
   g.lineJoin = 'round';
+  // a filmed scene's holding frame, while its clip loads, or says why it is not running
+  if (isClip(scene)) {
+    const v = demoClip(scene);
+    return still(g, w, h, v?.error ? 'The clip could not load' : v?.refused ? 'Tap to start the clip' : '');
+  }
   [tree, storm, dancer, bust][scene | 0](g, w, h, t);
+}
+
+function still(g, w, h, say) {
+  g.fillStyle = '#060807';
+  g.fillRect(0, 0, w, h);
+  if (!say) return;
+  g.fillStyle = 'rgba(235,240,235,.75)';
+  g.font = `500 ${Math.round(Math.min(w, h) * 0.045)}px system-ui, sans-serif`;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(say, w / 2, h / 2);
+  g.textAlign = 'start';
+  g.textBaseline = 'alphabetic';
 }
 
 function tree(g, w, h, t) {

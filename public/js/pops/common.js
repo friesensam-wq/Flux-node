@@ -78,7 +78,18 @@ export function emitDef(d) {
       d.before?.(c, c.P);
       return runEmitter(
         c,
-        { key: def.type, def, body: d.body, extra: d.extra, uniforms: d.uniforms, samplers: d.samplers, arrays: d.arrays },
+        {
+          key: def.type,
+          def,
+          body: d.body,
+          extra: d.extra,
+          uniforms: d.uniforms,
+          samplers: d.samplers,
+          arrays: d.arrays,
+          grid: d.grid,
+          keep: d.keep,
+          meta: d.meta,
+        },
         c.P,
       );
     },

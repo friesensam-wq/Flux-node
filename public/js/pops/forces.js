@@ -20,7 +20,7 @@ const CENTRE = (y = 0) => [
   R('cy', 'Centre up / down', -2, 2, y),
   R('cz', 'Centre near / far', -2, 2, 0),
 ];
-const AXIS = () => [R('ax', 'Axis X', -1, 1, 0), R('ay', 'Axis Y', -1, 1, 1), R('az', 'Axis Z', -1, 1, 0)];
+const AXIS = (x = 0, y = 1, z = 0) => [R('ax', 'Axis X', -1, 1, x), R('ay', 'Axis Y', -1, 1, y), R('az', 'Axis Z', -1, 1, z)];
 
 const axial = opDef({
   type: 'popaxial',
@@ -407,26 +407,44 @@ const field3d = opDef({
   if(f==3){ vec3 a=p-vec3(-.6,0.,0.), b=p-vec3(.6,0.,0.); return a/(dot(a,a)+.05)*.3-b/(dot(b,b)+.05)*.3; }
   if(f==4){ vec3 q=p*3.; return vec3(cos(q.y)-sin(q.z),cos(q.z)-sin(q.x),cos(q.x)-sin(q.y))*.6; }
   if(f==5) return vec3(sin(p.y*4.+uTime),sin(p.z*4.+uTime*1.3),sin(p.x*4.-uTime*.7))*.6;
-  if(f==6){ vec3 q=p*vec3(20.,20.,20.)+vec3(0.,0.,24.); vec3 d=vec3(10.*(q.y-q.x),q.x*(28.-q.z)-q.y,q.x*q.y-8./3.*q.z); return d/20.*.06; }
-  if(f==7){ vec3 q=p*3.; return vec3(sin(q.y)-.19*q.x,sin(q.z)-.19*q.y,sin(q.x)-.19*q.z)*.5; }
-  vec3 q=p*1.6+vec3(0.,0.,.3); float a=.95,b=.7,c=.6,d=3.5,e=.25,f2=.1;
-  return vec3((q.z-b)*q.x-d*q.y, d*q.x+(q.z-b)*q.y, c+a*q.z-q.z*q.z*q.z/3.-(q.x*q.x+q.y*q.y)*(1.+e*q.z)+f2*q.z*q.x*q.x*q.x)*.4;
+  // Lorenz, stood upright so its two wings face you (its z is up the screen, its y goes into it), sized to fit the
+  // picture, and run fast enough that a particle goes round a wing every couple of seconds
+  if(f==6){ vec3 q=vec3(p.x,p.z,p.y)*30.+vec3(0.,0.,26.); vec3 d=vec3(10.*(q.y-q.x),q.x*(28.-q.z)-q.y,q.x*q.y-8./3.*q.z); return vec3(d.x,d.z,d.y)/30.*.45; }
+  if(f==7){ vec3 q=p*5.; return vec3(sin(q.y)-.19*q.x,sin(q.z)-.19*q.y,sin(q.x)-.19*q.z)*.6; }
+  // Aizawa, stood upright like Lorenz: its axis (z) up the screen, so you see the ball with the tube through it,
+  // centred and sized to fit the picture
+  vec3 q=vec3(p.x,p.z,p.y)*2.4+vec3(0.,0.,.7); float a=.95,b=.7,c=.6,d=3.5,e=.25,f2=.1;
+  vec3 v=vec3((q.z-b)*q.x-d*q.y, d*q.x+(q.z-b)*q.y, c+a*q.z-q.z*q.z*q.z/3.-(q.x*q.x+q.y*q.y)*(1.+e*q.z)+f2*q.z*q.x*q.x*q.x);
+  return vec3(v.x,v.z,v.y)*.33;
 }
+// the attractors have a size of their own, so they are fitted to the narrower side of the picture: a butterfly
+// that fills a landscape picture would be cut off at the sides of a phone's
+vec3 flowAt(int f, vec3 x){ float s=p_scale*(f>=6? min(uAspect,1.) : 1.); return fieldAt(f,x/s)*s*p_amount; }
 void op(inout Pt q){
-  vec3 f=fieldAt(int(p_field+.5),q.p/p_scale)*p_scale*p_amount;
-  if(p_mode<.5) q.v=mix(q.v,f,clamp(uDt*6.*q.k,0.,1.)); else q.v+=f*q.k*uDt*3.; }`,
+  int f=int(p_field+.5);
+  if(f>=6 && p_mode<.5){
+    // a strange attractor is followed exactly, in small steps, rather than steered towards: it pulls particles
+    // in faster than steering can turn them, and the lag flung them off it to infinity
+    if(uDt<=0.) return;
+    vec3 x=q.p; float h=uDt*.25;
+    for(int i=0;i<4;i++){ vec3 k1=flowAt(f,x); x+=flowAt(f,x+k1*h*.5)*h; }
+    q.v=mix(q.v,(x-q.p)/uDt,clamp(q.k,0.,1.));
+    return;
+  }
+  vec3 v=flowAt(f,q.p);
+  if(p_mode<.5) q.v=mix(q.v,v,clamp(uDt*6.*q.k,0.,1.)); else q.v+=v*q.k*uDt*3.; }`,
 });
 
 const vortex = opDef({
   type: 'popvortex',
   label: 'Vortex',
   cat: F,
-  desc: 'A whirlpool: fast near the middle, slower further out, sucking particles in and lifting them along its axis, like water down a drain or a tornado.',
+  desc: 'A whirlpool: fast near the middle, slower further out, sucking particles in and lifting them along its axis, like water down a drain or a tornado. Its axis points through the screen to begin with, so a picture swirls round like water in a drain; point it up (Axis Y) for a tornado.',
   params: [
     G('Vortex'),
     ...CENTRE(),
-    ...AXIS(),
-    R('amount', 'Spin', -8, 8, 3),
+    ...AXIS(0, 0, 1), // through the screen, so on a picture it is a whirlpool you look into
+    R('amount', 'Spin', -8, 8, 1.5),
     R('core', 'Size of the eye', 0.02, 1, 0.2),
     R('suck', 'Suck in', -3, 3, 0.5),
     R('lift', 'Lift', -3, 3, 0.4),

@@ -1047,6 +1047,9 @@ const defs = [
         in: ['ss', 'ss'],
         p: {
           ...CAM3D,
+          style: 1,
+          crawl: 0,
+          field: 170,
           zoom: 0.52,
           depth: 1,
           thr: 0.15,
@@ -1239,11 +1242,13 @@ const defs = [
         type: 'popemitprim',
         col: 0,
         row: 0,
-        p: { shape: 7, py: 0.2, scale: 0.8, mode: 2, cap: 1, life: 30, lifevar: 0, speed: 0, spread: 0, outward: 0, color: '#3fa8ff' },
+        p: { shape: 7, py: 0.2, scale: 0.8, mode: 2, cap: 0, life: 30, lifevar: 0, speed: 0, spread: 0, outward: 0, color: '#3fa8ff' },
       },
-      { k: 'f', type: 'popflip', col: 1, row: 0, in: ['e'] },
+      // a tall phone picture has a third of the tank a wide one has: 4 thousand particles at 2 to a cell settle
+      // just over half way up a phone's tank and about a quarter of the way up a wide one, leaving room to splash
+      { k: 'f', type: 'popflip', col: 1, row: 0, in: ['e'], p: { rest: 2 } },
       { k: 'v', type: 'popvel', col: 2, row: 0, in: ['f'], p: { c0: '#1550ff', c1: '#c8f4ff', max: 1.5 } },
-      { k: 'r', type: 'poppoint', col: 3, row: 0, in: ['v'], p: { size: 3.5, rx: 0, ry: 0, fadein: 0, fadeout: 0 } },
+      { k: 'r', type: 'poppoint', col: 3, row: 0, in: ['v'], p: { size: 6.5, rx: 0, ry: 0, fadein: 0, fadeout: 0 } },
       { k: 'out', type: 'output', col: 4, row: 0, in: ['r'] },
     ],
   },
@@ -1267,21 +1272,32 @@ const defs = [
   },
   {
     name: 'Picture to dust',
-    note: 'The picture breaks into particles that each carry their own piece of it (Picture emitter + Texture) and blow away in the wind.',
+    note: 'The picture is rebuilt from 16 thousand particles, each carrying its own piece of it (Picture emitter + Texture). A sweep lets go of it from left to right, the wind blows it away as dust, and it comes back together in the same order.',
     nodes: [
-      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 2 } },
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 0 } },
       {
         k: 'e',
         type: 'popemittop',
         col: 1,
         row: 0,
         in: ['m'],
-        p: { where: 2, rate: 5000, life: 5, speed: 0, spread: 0, outward: 0, depth: 0.2 },
+        p: { layout: 0, cap: 1, hold: 0.4, snap: 0.3, sweep: 1, sweept: 4, depth: 0.3 },
       },
       { k: 't', type: 'popturb', col: 2, row: 0, in: ['e'], p: { amount: 0.8 } },
-      { k: 'w', type: 'popwind', col: 3, row: 0, in: ['t'], p: { wx: 0.8, wy: 0.25, grip: 0.4 } },
-      { k: 'r', type: 'poptexture', col: 4, row: 0, in: ['w', 'm'], p: { mode: 1, size: 12, piece: 0.03, rx: 0, ry: 0 } },
+      { k: 'w', type: 'popwind', col: 3, row: 0, in: ['t'], p: { wx: 1.2, wy: 0.4, grip: 0.5 } },
+      { k: 'r', type: 'poptexture', col: 4, row: 0, in: ['w', 'm'], p: { mode: 1, size: 2.4, rx: 0, ry: 0 } },
       { k: 'out', type: 'output', col: 5, row: 0, in: ['r'] },
+    ],
+  },
+  {
+    name: 'Whirlpool',
+    note: 'The whole picture as 65 thousand particles, held to their spots, with a whirlpool in the middle (Vortex) that drags the picture round into glowing rings while its edges hold.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 1 } },
+      { k: 'e', type: 'popemittop', col: 1, row: 0, in: ['m'], p: { layout: 0, cap: 2, hold: 0.35, snap: 0, depth: 0.5, bright: 2 } },
+      { k: 'v', type: 'popvortex', col: 2, row: 0, in: ['e'], p: { amount: 1.5 } },
+      { k: 'r', type: 'poppoint', col: 3, row: 0, in: ['v'], p: { size: 3, rx: 0, ry: 0 } },
+      { k: 'out', type: 'output', col: 4, row: 0, in: ['r'] },
     ],
   },
   {
@@ -1340,8 +1356,11 @@ const defs = [
         p: { ...CAM3D, keep: false, loose: 0.06, res: 150, fill: 0.7, depth: 1, alpha: 0.45, boost: 0.9, thr: 0.3, spread: 0.5, glow: 0.6 },
       },
       { k: 'c2', type: 'composite', col: 4, row: 1, in: ['c1', 'sq'], p: { mode: 1, amount: 1 } },
-      { k: 'wl', type: 'wirelattice', col: 5, row: 0, in: ['c2', 'cw'], p: { ...CAM3D, depth: 1, thr: 0.34 } },
-      { k: 'ax', type: 'axes3d', col: 6, row: 0, in: ['wl', 'cw'], p: { ...CAM3D, depth: 1, thr: 0.34 } },
+      // the lattice follows the finished picture it is drawn over (ghost, swivelling bands and all): its lines run
+      // between points that move only where that picture moves, to boxes that stay still and show those parts
+      // enlarged. It shares the camera with the 3D nodes, so it doesn't also lean on its own
+      { k: 'wl', type: 'wirelattice', col: 5, row: 0, in: ['c2'], p: { ...CAM3D, style: 0, turn: 4, depth: 1, thr: 0.34, lean: 0 } },
+      { k: 'ax', type: 'axes3d', col: 6, row: 0, in: ['wl', 'c2'], p: { ...CAM3D, depth: 1, thr: 0.34 } },
       { k: 'out', type: 'output', col: 7, row: 0, in: ['ax'], p: { vig: 0.3 } },
     ],
   },

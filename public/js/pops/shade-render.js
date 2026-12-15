@@ -277,7 +277,10 @@ void main(){
   vec4 V=texelFetch(sV,ij,0); if(!(V.w>0.)) return;
   int K=int(uK), a=(int(uHead)-j+K*4)%K, b=(int(uHead)-j-1+K*4)%K;
   vec4 pa=texelFetch(sH,ivec2(ij.x,ij.y+a*rows),0), pb=texelFetch(sH,ivec2(ij.x,ij.y+b*rows),0);
-  if(!(pb.w<pa.w) || pa.w-pb.w>.5) return;
+  // the older end must be the same particle a moment earlier: younger than now (a slot that died and was born
+  // again has an older age there), not too long ago, and alive at all (a slot never used yet is age 0 at the
+  // middle of the scene, and joining to it drew a starburst of lines from the middle while the slots filled)
+  if(!(pb.w<pa.w) || !(pb.w>0.) || pa.w-pb.w>.5) return;
   vec4 p= end==0? pa : pb; float k; vec4 cp=project(p.xyz,k); if(cp.w<0.) return;
   float f=1.-(float(j)+float(end))/float(K1); vec4 C=texelFetch(sC,ij,0);
   gl_Position=vec4(cp.xyz,1.); vCol=vec4(C.rgb,C.a)*f*f; }`;
@@ -372,14 +375,20 @@ const trails = renderDef({
 // Connect: particles are sorted into a grid of cells as big as the longest line (one particle kept per cell);
 // each particle then links to the particles kept in its own and the 26 cells around it, when close enough.
 const GRID_GLSL = `
-uniform float uR, uTiles;
+uniform float uR, uTiles, uKeep;
 vec3 cellOf(vec3 p){ return floor((p+2.)/4.*uR); }
+// with many particles only a share of them (uKeep) take part in the web, picked at random, so a dense cloud (a
+// whole picture made of particles) gets a web over it instead of a white-out of lines
+// and a particle that can't be seen (a dark part of the picture, under the picture emitter's Show where) is left
+// out, so no web is spun over empty ground
+bool inWeb(int i){ if(texelFetch(sC,ivec2(i%256,i/256),0).a<.06) return false;
+  float x=fract(float(i)*.6180339+.137); x=fract(x*x*43758.5453); return x<uKeep; }
 vec2 cellPx(vec3 c){ return vec2(mod(c.z,uTiles),floor(c.z/uTiles))*uR+c.xy+.5; }`;
 const CELL_VERT = `#version 300 es
 precision highp float; precision highp sampler2D;
-uniform sampler2D sP, sV; ${GRID_GLSL} out vec3 vP;
+uniform sampler2D sP, sV, sC; ${GRID_GLSL} out vec3 vP;
 void main(){ int i=gl_VertexID; ivec2 ij=ivec2(i%256,i/256); vec4 P=texelFetch(sP,ij,0), V=texelFetch(sV,ij,0);
-  gl_PointSize=1.; gl_Position=vec4(2.,2.,2.,1.); vP=P.xyz; if(!(V.w>0.&&P.w<V.w)) return;
+  gl_PointSize=1.; gl_Position=vec4(2.,2.,2.,1.); vP=P.xyz; if(!(V.w>0.&&P.w<V.w)||!inWeb(i)) return;
   vec3 c=cellOf(P.xyz); if(any(lessThan(c,vec3(0.)))||any(greaterThanEqual(c,vec3(uR)))) return;
   gl_Position=vec4(cellPx(c)/(uR*uTiles)*2.-1.,0.,1.); }`;
 const CELL_FRAG = `#version 300 es
@@ -395,7 +404,7 @@ void main(){
   ivec2 a=ivec2(i%256,i/256);
   vec4 Pa=texelFetch(sP,a,0), Va=texelFetch(sV,a,0);
   gl_Position=vec4(2.,2.,2.,1.); vCol=vec4(0.);
-  if(!(Va.w>0.&&Pa.w<Va.w)) return;
+  if(!(Va.w>0.&&Pa.w<Va.w)||!inWeb(i)) return;
   vec3 c0=cellOf(Pa.xyz); int found=0; vec3 Pb=vec3(0.); float d=0.; bool ok=false;
   for(int k=0;k<27;k++){
     vec3 c=c0+vec3(float(k%3-1),float((k/3)%3-1),float(k/9-1));
@@ -415,7 +424,7 @@ const connect = renderDef({
   type: 'popconnect',
   label: 'Connect',
   cat: RN,
-  desc: 'Draws lines between particles that come close to each other: a web, a constellation, a plexus that forms and breaks as they move. Works best with a few hundred to a few thousand particles.',
+  desc: 'Draws lines between particles that come close to each other: a web, a constellation, a plexus that forms and breaks as they move. With a big crowd of particles (a whole picture made of particles) the web is drawn between a few thousand of them, over all the dots.',
   params: [
     G('Lines'),
     R('dist', 'Longest line', 0.02, 1, 0.3),
@@ -446,7 +455,10 @@ const connect = renderDef({
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.disable(gl.BLEND);
-    eng.setUniforms(gp, { uR: R, uTiles: tiles }, { sP: s.P, sV: s.V });
+    // only a whole picture of particles is thinned out: every one of them is alive, so the count is known. A
+    // stream from a rate is mostly empty slots, and thinning it by its capacity would gut a sparse web
+    const keep = s.meta.gridFit ? Math.min(1, 6000 / s.n) : 1;
+    eng.setUniforms(gp, { uR: R, uTiles: tiles, uKeep: keep }, { sP: s.P, sV: s.V, sC: s.C });
     gl.drawArrays(gl.POINTS, 0, s.n);
     gl.useProgram(p.prog);
     gl.bindFramebuffer(gl.FRAMEBUFFER, c.out.fbo);
@@ -460,6 +472,7 @@ const connect = renderDef({
         uLinks: L,
         uR: R,
         uTiles: tiles,
+        uKeep: keep,
         uDist: P.dist,
         uOne: P.cmode | 0,
         uCol: hexRGB(P.col),
@@ -586,7 +599,7 @@ const texture = renderDef({
   label: 'Texture',
   cat: RN,
   inputNames: ['particles', 'picture for the particles'],
-  desc: 'Each particle shows your own picture: plug any picture, video or the camera into the second port. Or give each particle its own piece of the picture, so together they rebuild it and can scatter it.',
+  desc: 'Each particle shows your own picture: plug any picture, video or the camera into the second port. Or give each particle its own piece of the picture, so together they rebuild it and can scatter it. When the particles are a whole picture (the Picture emitter’s default), each piece is sized to its particle, so they fit together exactly.',
   params: [
     G('Picture'),
     S('mode', 'Each particle shows', ['The whole picture', 'Its own piece (where it came from)', 'A random piece'], 0),
@@ -616,6 +629,7 @@ const texture = renderDef({
       sprite: m === 0 ? 1 : 2,
       pieceRand: m === 2 ? 1 : 0,
       pieceSize: P.piece,
+      pieceFit: m === 1 && s.meta.gridFit ? s.meta.gridFit : 0,
       tex,
       tint: P.tint ? 1 : 0,
       alphaFrom: P.lumaA ? 1 : 0,

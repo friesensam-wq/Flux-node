@@ -321,9 +321,18 @@ function demoStream(c, slot) {
 }
 
 // ------------------------------------------------------------------------------------------------ emitters
-export const EMIT_PARAMS = ({ rate = 3000, life = 4, speed = 0.4, spread = 0.3, dy = 1, outward = 0.4, color = '#ffffff' } = {}) => [
+export const EMIT_PARAMS = ({
+  rate = 3000,
+  life = 4,
+  speed = 0.4,
+  spread = 0.3,
+  dy = 1,
+  outward = 0.4,
+  color = '#ffffff',
+  cap = 1,
+} = {}) => [
   G('Emission'),
-  S('cap', 'Most particles at once', CAP_LABELS, 1),
+  S('cap', 'Most particles at once', CAP_LABELS, cap),
   S('mode', 'Emit', ['Steady stream', 'Bursts', 'All at once, one time'], 0),
   W(R('rate', 'Particles per second', 0, 60000, rate, 10), { mode: [0] }),
   W(R('every', 'Burst every', 0.1, 10, 1.5, 0.1, 's'), { mode: [1] }),
@@ -342,9 +351,13 @@ export const EMIT_PARAMS = ({ rate = 3000, life = 4, speed = 0.4, spread = 0.3, 
   C('color', 'Colour', color),
   R('size', 'Size', 0.1, 5, 1),
 ];
-// the birth part shared by every emitter: spawn() places the particle and gives a surface normal
-function emitFrag(def, body, extra) {
-  return `${head(def, extra + '\nuniform float uCursor, uBirths, uCap, uSeed, uRowsIn;\nuniform sampler2D sCo, sAo;')}
+// the birth part shared by every emitter: spawn() places the particle and gives a surface normal. An emitter
+// can also define keep(), run on every living particle every frame (the picture emitter keeps its particles on
+// their own spot of a moving picture with it). With uGrid on, every particle has a fixed place of its own:
+// the moment one dies it is born again there, instead of births following a rate
+function emitFrag(def, body, extra, keep) {
+  return `${head(def, extra + '\nuniform float uCursor, uBirths, uCap, uSeed, uRowsIn, uGrid, uGridW, uGridH, uFirst;\nuniform sampler2D sCo, sAo;')}
+${keep ? '#define HAS_KEEP' : ''}
 ${body}
 void main(){
   ivec2 ij=ivec2(gl_FragCoord.xy), sj=ivec2(ij.x, ij.y+int(uRow0));
@@ -356,10 +369,14 @@ void main(){
   if(float(ij.y)>=uRowsIn){ q.life=0.; q.age=0.; }
   // last frame's particles move on and age; the dead are cleared
   if(q.life>0. && q.age<q.life){ q.p+=q.v*uDt; q.age+=uDt; }
-  if(!(q.life>0. && q.age<q.life)){ q.life=0.; q.c.a=0.; }
-  // births: the next uBirths slots after the cursor (the oldest) are reborn
+  bool dead=!(q.life>0. && q.age<q.life);
+  if(dead){ q.life=0.; q.c.a=0.; }
+#ifdef HAS_KEEP
+  else keep(q);
+#endif
+  // births: the next uBirths slots after the cursor (the oldest) are reborn; on a grid, whichever have died
   float slot=mod(q.id-uCursor+uCap*4.,uCap);
-  if(slot<uBirths){
+  if(uGrid>.5 ? dead : slot<uBirths){
     float sd=h11(q.id*.7319+uSeed);
     q.seed=sd; q.age=0.; q.k=1.;
     q.life=max(.05,p_life*(1.+(h11(sd*13.1+.3)*2.-1.)*p_lifevar));
@@ -371,6 +388,11 @@ void main(){
     q.v=dir*p_speed*(.75+.5*h11(sd*3.3+.9))+n*p_outward+inh*p_inherit+q.v;
     // spread births over the frame so steady streams don't come out in bands
     float f=h11(sd*9.1+.5)*uDt; q.p+=q.v*f; q.age=f;
+    // a grid all born on the first frame starts at all ages, so they don't all fade and return together
+    if(uGrid>.5 && uFirst>.5) q.age=h11(sd*4.7+.2)*q.life*.95;
+#ifdef HAS_KEEP
+    if(q.life>0.) keep(q);
+#endif
   }
   oP=vec4(q.p,q.age); oV=vec4(q.v,q.life); oC=q.c; oA=q.a;
 }`;
@@ -395,8 +417,13 @@ export function runEmitter(c, E, P) {
     owner.burstT = 0;
   }
   owner.lastT = c.t;
-  const mode = P.mode | 0;
-  if (mode === 0) {
+  const mode = P.mode | 0,
+    grid = E.grid ? E.grid(c, P) : false,
+    first = !owner.gridOn;
+  owner.gridOn = grid;
+  if (grid) {
+    // nothing to count: every particle has its own place and is born again there when it dies
+  } else if (mode === 0) {
     owner.acc += P.rate * dt;
     births = Math.floor(owner.acc);
     owner.acc -= births;
@@ -417,7 +444,10 @@ export function runEmitter(c, E, P) {
   const fresh = L && L.tick === owner.tick && !L.set.dead && L.rows === rows;
   const src = fresh ? L : { P: prev.tex[0], V: prev.tex[1], C: prev.tex[2], A: prev.tex[3], row0: 0 };
   const fk = E.key;
-  const frag = (EMIT_FRAGS[fk] = EMIT_FRAGS[fk] || emitFrag(E.def, E.body, E.extra || ''));
+  const frag = (EMIT_FRAGS[fk] = EMIT_FRAGS[fk] || emitFrag(E.def, E.body, E.extra || '', !!E.keep));
+  // the grid: as many columns and rows as fit the particles, in the picture's proportions
+  const gw = Math.max(1, Math.round(Math.sqrt(cap * c.aspect))),
+    gh = Math.max(1, Math.floor(cap / gw));
   const u = {
     ...uniformsOf(E.def, P),
     ...(E.uniforms ? E.uniforms(c, P) : {}),
@@ -430,6 +460,10 @@ export function runEmitter(c, E, P) {
     uBirths: births,
     uCap: cap,
     uSeed: (c.t * 13.37) % 1000,
+    uGrid: grid ? 1 : 0,
+    uGridW: gw,
+    uGridH: gh,
+    uFirst: grid && (first || !fresh) ? 1 : 0,
   };
   particlePass(
     c,
@@ -442,7 +476,7 @@ export function runEmitter(c, E, P) {
   );
   owner.cursor = (owner.cursor + births) % cap;
   owner.tick++;
-  const s = streamFrom(write, [{ owner, row0: 0, rows }], {});
+  const s = streamFrom(write, [{ owner, row0: 0, rows }], E.meta ? E.meta(c, P) : {});
   publish(s);
   return s;
 }
@@ -492,9 +526,9 @@ export function runOp(c, O, s, P = c.P) {
 // One renderer for dots of every kind, used by the Point render node and for every particle node's preview.
 const POINT_VERT = `#version 300 es
 precision highp float; precision highp sampler2D;
-uniform sampler2D sP, sV, sC, sA; uniform float uAspect, uSize, uH, uFadeIn, uFadeOut, uOrient, uSpin, uTime, uAtten, uMinA, uPieceRand;
+uniform sampler2D sP, sV, sC, sA; uniform float uAspect, uSize, uH, uFadeIn, uFadeOut, uOrient, uSpin, uTime, uAtten, uMinA, uPieceRand, uPieceSize, uPieceFit;
 ${CAM_GLSL}
-out vec4 vCol; out float vAng; out vec2 vPiece; out float vSeed;
+out vec4 vCol; out float vAng; out vec2 vPiece; out float vSeed; out float vPieceS;
 float h11(float p){ p=fract(p*.1031); p*=p+33.33; p*=p+p; return fract(p); }
 void main(){
   int i=gl_VertexID; ivec2 ij=ivec2(i%256,i/256);
@@ -506,9 +540,12 @@ void main(){
   float fade=(uFadeIn>0.?smoothstep(0.,uFadeIn,P.w):1.)*(uFadeOut>0.?1.-smoothstep(1.-uFadeOut,1.,lf):1.);
   float sz=uSize*(A.w>0.?A.w:1.)*mix(1.,k,uAtten)*uH/700.;
   gl_Position=vec4(cp.xyz,1.);
-  gl_PointSize=clamp(sz,1.,256.);
+  float ps=clamp(sz,1.,256.); gl_PointSize=ps;
   vCol=vec4(C.rgb,C.a*fade*clamp(sz,uMinA,1.));
   float sd=fract(A.x); vSeed=sd; vPiece=uPieceRand>.5?vec2(h11(sd*3.7+.1),h11(sd*9.1+.7)):A.yz;
+  // particles that are a whole picture (uPieceFit = its size) get pieces as big as they are drawn, so together
+  // they rebuild the picture exactly, at any aspect, count or zoom
+  vPieceS=uPieceFit>0.? ps/(uPieceFit*uZoom*k*uH) : uPieceSize;
   int om=int(uOrient+.5);
   if(om==1){ float k2; vec4 c2=project(P.xyz+V.xyz*.05,k2); vec2 d=(c2.xy-cp.xy)*vec2(uAspect,1.); vAng=atan(d.y,d.x); }
   else if(om==2) vAng=sd*6.2832;
@@ -516,13 +553,13 @@ void main(){
   else vAng=0.;
 }`;
 const POINT_FRAG = `#version 300 es
-precision highp float; in vec4 vCol; in float vAng; in vec2 vPiece; in float vSeed; out vec4 o;
-uniform float uShape, uGlow, uSprite, uPieceSize, uAlphaFrom, uTint; uniform sampler2D uTex;
+precision highp float; in vec4 vCol; in float vAng; in vec2 vPiece; in float vSeed; in float vPieceS; out vec4 o;
+uniform float uShape, uGlow, uSprite, uAlphaFrom, uTint, uAspect; uniform sampler2D uTex;
 void main(){
   vec2 q=gl_PointCoord-.5; float c=cos(vAng), s=sin(vAng); q=vec2(c*q.x+s*q.y,-s*q.x+c*q.y);
   float r=length(q)*2., a=0.; int sh=int(uShape+.5); vec3 col=vCol.rgb;
   if(uSprite>.5){ vec2 uv=q+.5; if(uv.x<0.||uv.x>1.||uv.y<0.||uv.y>1.) discard;
-    vec2 tuv=uSprite>1.5? vPiece+(vec2(uv.x,1.-uv.y)-.5)*uPieceSize : vec2(uv.x,1.-uv.y);
+    vec2 tuv=uSprite>1.5? vPiece+(vec2(uv.x,1.-uv.y)-.5)*vec2(vPieceS/uAspect,vPieceS) : vec2(uv.x,1.-uv.y); // a square piece, as the sprite is
     vec4 t=texture(uTex,tuv); col=uTint>.5?col*t.rgb:t.rgb; a=uAlphaFrom>.5?dot(t.rgb,vec3(.299,.587,.114)):t.a; if(a<.01) discard; }
   else if(sh==0) a=exp(-r*r*4.)*(1.+uGlow)+smoothstep(1.,.0,r)*.0;
   else if(sh==1) a=smoothstep(1.,.85,r);
@@ -568,6 +605,7 @@ export function drawPoints(c, s, target, opt) {
       uGlow: opt.glow ?? 0.5,
       uSprite: opt.sprite ?? 0,
       uPieceSize: opt.pieceSize ?? 0.05,
+      uPieceFit: opt.pieceFit ?? 0,
       uAlphaFrom: opt.alphaFrom ?? 0,
       uPieceRand: opt.pieceRand ?? 0,
       uTint: opt.tint ?? 1,
