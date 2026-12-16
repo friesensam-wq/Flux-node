@@ -1271,13 +1271,15 @@ let touchHold = 0,
 // Any tap anywhere is a chance to start a video the browser would not start on its own (iOS refuses
 // in Low Power Mode, and refuses again once loading the file has carried us outside the tap that
 // opened the picker), and the same goes for a filmed demo scene. Restarting an already-running video
-// costs nothing, so this just runs on every tap rather than trying to guess when it is needed.
+// costs nothing, so this just runs on every tap rather than trying to guess when it is needed. The sound context
+// (microphone, a video's sound) is resumed here too, in case the phone paused it.
 for (const ev of ['pointerdown', 'touchend'])
   addEventListener(
     ev,
     () => {
       inputs.playVideos();
       playClips();
+      inputs.resumeAudio();
     },
     { capture: true, passive: true },
   );

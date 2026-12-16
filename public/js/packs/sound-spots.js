@@ -1,8 +1,16 @@
-// Sound spots: the sound decides where things appear. Every burst of sound drops a small cluster of bright dots
-// somewhere in the frame, and they fade out. Plug it into Plexus lines, Linked 3D boxes or Wire lattice 3D: those
-// nodes lock onto bright parts, so the web of lines and the numbered boxes jump to wherever the sound just landed,
-// like the bird-song point cloud clip. Pitch can decide how high a spot sits, loudness how big and bright it is.
-import { R, S, C, B, rgba } from '../kit.js';
+// Sound spots: machine vision for sound. Machine vision makes a target of every thing it sees; this makes a target of
+// every sound it hears. Each one is a bright spot where the sound landed (higher notes higher up, louder ones
+// bigger) with a box round it carrying its number, its pitch in Hz and as a note, and how loud it was, and a line on
+// to the sound after it, so you watch the sound being tracked. A note that is held is one sound: it keeps its target,
+// which glides with the pitch, instead of a new spot for every frame it lasts. Turn in 3D puts the targets in a space
+// with depth seen by a slowly circling camera, with wire cubes round them, a floor grid and a pitch scale, and older
+// sounds drifting back into the distance. A strip along the bottom shows what it is hearing and where the sound is
+// coming from, and when it hears nothing it says why rather than leaving a black frame.
+//
+// With the boxes, labels, lines and readout off it is the plain cloud of bright spots it always was, for Plexus lines,
+// Linked 3D boxes or Wire lattice 3D to lock onto (the Birdsong Looks use it that way, and so do projects saved before
+// it grew the rest).
+import { R, S, C, B, G, rgba } from '../kit.js';
 
 export const SOUND_SPOT_NODES = [];
 const add = d => SOUND_SPOT_NODES.push(d);
@@ -22,72 +30,252 @@ function canvasFor(c) {
   if (s.cv.width !== W || s.cv.height !== H) {
     s.cv.width = W;
     s.cv.height = H;
-    s.dirty = true;
   }
   return s.cv.getContext('2d');
 }
 
-// What the sound is doing right now, inside the pitch range: how loud, and how high the pitch sits (0 low .. 1 high).
+// ---------------------------------------------------------------- hearing
+// What the sound is doing right now inside the pitch range: how loud (0..1), where the pitch sits in the range
+// (0 low .. 1 high), the pitch itself in Hz, and the loudest band in dB.
 export function listen(a, lo, hi) {
-  const i0 = clamp(Math.floor(lo / a.binHz), 1, a.f.length - 2),
-    i1 = clamp(Math.ceil(hi / a.binHz), i0 + 1, a.f.length - 1);
+  const n = a.f.length,
+    i0 = clamp(Math.floor(lo / a.binHz), 1, n - 2),
+    i1 = clamp(Math.ceil(hi / a.binHz), i0 + 1, n - 1);
   let sum = 0,
-    wsum = 0;
+    sq = 0,
+    wsum = 0,
+    peak = 0;
   for (let i = i0; i <= i1; i++) {
     const v = a.f[i] / 255;
     sum += v;
+    sq += v * v;
     wsum += v * v * i;
+    if (v > peak) peak = v;
   }
-  const loud = sum / (i1 - i0 + 1);
-  let sq = 0;
-  for (let i = i0; i <= i1; i++) sq += (a.f[i] / 255) ** 2;
   const centre = sq > 1e-6 ? wsum / sq : (i0 + i1) / 2;
-  return { loud, pitch: clamp((centre - i0) / (i1 - i0)) };
+  let ws = 0;
+  for (let i = i0; i <= i1; i++) {
+    const v = a.f[i] / 255;
+    ws += v * v * (i - centre) * (i - centre);
+  }
+  return {
+    // how spread out it is in pitch, as a share of the range: a clean whistle is narrow, a rasp is wide
+    spread: sq > 1e-6 ? clamp(Math.sqrt(ws / sq) / (i1 - i0)) : 0,
+    loud: sum / (i1 - i0 + 1),
+    pitch: clamp((centre - i0) / (i1 - i0)),
+    hz: centre * a.binHz,
+    db: -100 + 70 * peak,
+    i0,
+    i1,
+  };
 }
 
-// Update the list of spots for this frame: spawn new ones when sound arrives, age the old ones.
-export function stepSpots(s, P, snd, t) {
+// How high a target sits for its pitch: mostly the pitch, a little its own random height (Pitch sets height).
+const heightOf = (pitch, ry, P) => {
+  const yPitch = 0.12 + 0.76 * (1 - pitch),
+    yRand = 0.1 + 0.8 * ry;
+  return clamp(yRand + (yPitch - yRand) * P.pitchy, 0.08, 0.92);
+};
+
+// A new target for a sound: where it lands, how big, how long it stays. snd is { pitch, hz, db }, level how loud it
+// is (0..1), since the seconds since the last target was dropped.
+function spawnSpot(s, P, snd, level, t, since) {
+  const cur = s.spots[s.spots.length - 1];
+  s.lastSpawn = t;
+  s.n = (s.n || 0) + 1;
+  const n = s.n,
+    prev = cur || { x: 0.5, y: 0.5 },
+    // a sound that comes hard on the heels of the last is part of the same burst, until the burst has run for most
+    // of a second: a bird that never pauses still moves on to a new burst, and a new colour
+    inBurst = !!cur && since < 0.3 && !!s.burst && t - s.burst.t0 < 0.8,
+    gapS = Math.min(9.99, cur ? since : 0);
+  // where: sideways is a jump from the last spot (all the way across at Jump = 1), height follows pitch, and a
+  // burst can keep to one patch, the way a chirp throws up a cluster of boxes in one place
+  const rx = hash(n * 1.7),
+    ry = hash(n * 2.9),
+    cl = inBurst ? clamp(P.cluster || 0) : 0;
+  let x = clamp(P.jump >= 1 ? 0.1 + 0.8 * rx : prev.x + (rx - 0.5) * (0.12 + P.jump * 0.9), 0.08, 0.92),
+    y = heightOf(snd.pitch, ry, P);
+  if (cl > 0) {
+    x = clamp(x + (prev.x + (rx - 0.5) * 0.14 - x) * cl, 0.06, 0.94);
+    y = clamp(y + (prev.y + (ry - 0.5) * 0.16 - y) * cl * 0.7, 0.06, 0.94);
+  }
+  s.burst = inBurst ? s.burst : { pitch: snd.pitch, n, t0: t };
+  s.loudSpawn = Math.max(s.loudSpawn || 0, level);
+  const sp = {
+    x,
+    y,
+    ty: y,
+    ry,
+    // how far in front of or behind the middle it sits, for when the targets turn in 3D
+    z: hash(n * 4.1) * 2 - 1,
+    pitch: snd.pitch,
+    hz: snd.hz,
+    db: snd.db,
+    spread: snd.spread || 0,
+    r: (0.35 + 0.65 * level) * P.size,
+    amp: clamp(0.45 + level * 0.8, 0, 1.4),
+    life: P.linger * (0.7 + 0.6 * hash(n * 5.3)),
+    age: 0,
+    seed: n,
+    born: t,
+    heard: t,
+    // seconds since the sound before it: 0.00 inside a burst, longer for the first sound after a quiet spell
+    gap: gapS,
+    // the note that started its burst, for when a burst shares one colour
+    bp: s.burst.pitch,
+  };
+  s.spots.push(sp);
+  if (s.spots.length > P.max) s.spots.splice(0, s.spots.length - P.max);
+  return sp;
+}
+
+// A target whose sound is still going: it glides with the pitch and stays fresh.
+function carryOn(sp, snd, level, t, dt, P) {
+  const k = Math.min(1, dt * 7);
+  sp.pitch += (snd.pitch - sp.pitch) * k;
+  sp.hz += (snd.hz - sp.hz) * k;
+  sp.db = Math.max(sp.db - dt * 10, snd.db);
+  sp.spread += ((snd.spread || 0) - sp.spread) * k;
+  sp.amp = Math.max(sp.amp, clamp(0.45 + level * 0.8, 0, 1.4));
+  sp.ty = heightOf(sp.pitch, sp.ry, P);
+  sp.age = Math.min(sp.age, 0.12 * sp.life);
+  sp.heard = t;
+}
+
+// The separate sounds in the spectrum right now, the way blob tracking finds the separate blobs in a picture: each
+// peak that stands clear of the steady background in its own band, strongest first, no two side by side, and none
+// that is only the overtone of a stronger one. floor is the background level in each band.
+export function peaksOf(a, snd, floor, max, gain) {
+  const { i0, i1 } = snd,
+    found = [];
+  for (let i = Math.max(1, i0); i <= Math.min(i1, a.f.length - 2); i++) {
+    const v = a.f[i] / 255,
+      l = a.f[i - 1] / 255,
+      r = a.f[i + 1] / 255;
+    if (v < l || v < r || v < 0.2) continue;
+    const lev = clamp((v - floor[i]) * gain);
+    if (lev <= 0.02) continue;
+    // the true centre lies between bands: fit a parabola through the peak and its neighbours
+    const d = l - 2 * v + r,
+      off = d < 0 ? clamp((0.5 * (l - r)) / d, -0.5, 0.5) : 0;
+    // how wide the peak is: the bands either side still within about 7 dB of it
+    let w0 = i,
+      w1 = i;
+    while (w0 > i0 && a.f[w0 - 1] / 255 > v - 0.1) w0--;
+    while (w1 < i1 && a.f[w1 + 1] / 255 > v - 0.1) w1++;
+    found.push({ i: i + off, lev, v, w: w1 - w0 + 1 });
+  }
+  found.sort((p, q) => q.lev - p.lev);
+  // a sound a long way under the loudest one is the room, an echo or the edge of the loud one, not a sound of its own
+  const top = found.reduce((m, p) => Math.max(m, p.v), 0),
+    keep = [];
+  for (const p of found) {
+    if (keep.length >= max) break;
+    const apart = keep.every(k => Math.abs(k.i - p.i) > 3),
+      overtone = keep.some(k => [2, 3].some(m => Math.abs(p.i / (k.i * m) - 1) < 0.04));
+    if (apart && !overtone && p.v > top - 0.3) keep.push(p);
+  }
+  return keep.map(p => ({
+    level: p.lev,
+    hz: p.i * a.binHz,
+    pitch: clamp((p.i - i0) / Math.max(1, i1 - i0)),
+    db: -100 + 70 * p.v,
+    spread: clamp((p.w * 0.5) / Math.max(1, i1 - i0)),
+  }));
+}
+
+// Several sounds at once, tracked the way blob tracking tracks blobs: find the sounds in this frame, match each to the
+// target that was following a sound at about that pitch a moment ago, carry that target on, and give any sound left
+// over a new one. A target that loses its sound is no longer followed and simply fades.
+function stepVoices(s, P, a, snd, t, dt) {
+  const n = a.f.length;
+  if (!s.bf || s.bf.length !== n) s.bf = Float32Array.from(a.f, v => v / 255);
+  // the background in each band: drops straight away, creeps back up slowly
+  for (let i = 0; i < n; i++) s.bf[i] = Math.min(a.f[i] / 255, s.bf[i] + dt * 0.03);
+  const peaks = peaksOf(a, snd, s.bf, P.voices | 0, P.gain),
+    follow = P.follow || 0,
+    hold = 0.5 + 4 * follow,
+    used = new Set();
+  // new targets are rationed, so a dense song throws up bursts rather than a solid wall of boxes
+  s.tokens = Math.min(4, (s.tokens ?? 4) + dt * 5 * P.busy);
+  s.voicesHeard = peaks.length;
+  for (const pk of peaks) {
+    if (pk.level < P.thr) continue;
+    let best = null,
+      bd = 0.04 + 0.12 * follow;
+    for (const sp of s.spots) {
+      if (used.has(sp) || t - sp.heard > 0.12) continue;
+      const d = Math.abs(sp.pitch - pk.pitch);
+      if (d < bd) {
+        bd = d;
+        best = sp;
+      }
+    }
+    // still the same sound: keep its target (for a while, then a long note drops a fresh one)
+    if (best && t - best.born < hold) {
+      used.add(best);
+      if (follow > 0) carryOn(best, pk, pk.level, t, dt, P);
+      else best.heard = t;
+      continue;
+    }
+    if (s.tokens < 1) continue;
+    s.tokens -= 1;
+    if (best) best.heard = -9;
+    used.add(spawnSpot(s, P, pk, pk.level, t, t - (s.lastSpawn ?? -9)));
+  }
+}
+
+// Update the targets for this frame: a new one when a sound arrives, the current one carried on while its note is
+// held, and the old ones aged out. With Sounds at once above 1 it follows several sounds at the same time.
+export function stepSpots(s, P, snd, t, a = null) {
   s.spots = s.spots || [];
   const dt = s.last === undefined || t < s.last || t - s.last > 0.5 ? 0 : t - s.last;
   s.last = t;
   // ignore the steady background hiss: the floor drops straight away and creeps back up slowly
   s.floor = s.floor === undefined ? snd.loud : Math.min(snd.loud, s.floor + dt * 0.02);
   const level = clamp((snd.loud - s.floor) * P.gain * 2.2);
+  s.level = level;
   s.avg = s.avg === undefined ? level : s.avg + (level - s.avg) * Math.min(1, dt * 8);
   const onset = level > P.thr && level > s.avg * 1.25 + 0.03;
   // while the sound stays loud, keep dropping spots, faster the louder it is
   const gap = (0.9 - 0.6 * level) / Math.max(0.2, P.busy);
   const since = t - (s.lastSpawn ?? -9);
-  if (level > P.thr && ((onset && since > 0.14) || since > gap)) {
-    s.lastSpawn = t;
-    s.n = (s.n || 0) + 1;
-    const n = s.n,
-      prev = s.spots[s.spots.length - 1] || { x: 0.5, y: 0.5 };
-    // where: sideways is a jump from the last spot (all the way across at Jump = 1), height follows pitch
-    const rx = hash(n * 1.7),
-      ry = hash(n * 2.9);
-    const x = clamp(P.jump >= 1 ? 0.1 + 0.8 * rx : prev.x + (rx - 0.5) * (0.12 + P.jump * 0.9), 0.08, 0.92);
-    const yPitch = 0.12 + 0.76 * (1 - snd.pitch),
-      yRand = 0.1 + 0.8 * ry;
-    const y = clamp(yRand + (yPitch - yRand) * P.pitchy, 0.08, 0.92);
-    s.spots.push({
-      x,
-      y,
-      // how far in front of or behind the middle it sits, for when the cloud turns in 3D, and the pitch it was
-      // sung at, for colouring it by note
-      z: hash(n * 4.1) * 2 - 1,
-      pitch: snd.pitch,
-      r: (0.35 + 0.65 * level) * P.size,
-      amp: clamp(0.45 + level * 0.8, 0, 1.4),
-      life: P.linger * (0.7 + 0.6 * hash(n * 5.3)),
-      age: 0,
-      seed: n,
-    });
-    if (s.spots.length > P.max) s.spots.splice(0, s.spots.length - P.max);
+  const cur = s.spots[s.spots.length - 1],
+    follow = P.follow || 0;
+  s.loudSpawn = 0;
+  if ((P.voices | 0) > 1 && a && a.f) stepVoices(s, P, a, snd, t, dt);
+  else {
+    // The same note carrying on, at about the same pitch, is the same sound: keep its target rather than dropping a
+    // new spot for every moment it lasts, and let it glide with the pitch. A fresh attack is always a new sound.
+    const held =
+      follow > 0 &&
+      cur &&
+      level > P.thr &&
+      !(onset && since > 0.14) &&
+      t - cur.heard < 0.25 &&
+      t - cur.born < 0.5 + 4 * follow &&
+      Math.abs(snd.pitch - cur.pitch) < 0.05 + 0.15 * follow;
+    if (held) carryOn(cur, snd, level, t, dt, P);
+    else if (level > P.thr && ((onset && since > 0.14) || since > gap)) spawnSpot(s, P, snd, level, t, since);
   }
-  for (const sp of s.spots) sp.age += dt;
+  for (const sp of s.spots) {
+    sp.age += dt;
+    sp.y += (sp.ty - sp.y) * Math.min(1, dt * 8);
+  }
   s.spots = s.spots.filter(sp => sp.age < sp.life);
 }
+
+// ---------------------------------------------------------------- what to write on a target
+const NOTES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+export const noteOf = hz => {
+  if (!(hz > 16)) return '';
+  const m = Math.round(69 + 12 * Math.log2(hz / 440));
+  return NOTES[((m % 12) + 12) % 12] + (Math.floor(m / 12) - 1);
+};
+export const fmtHz = hz => (hz >= 1000 ? (hz / 1000).toFixed(hz >= 10000 ? 1 : 2) + ' kHz' : Math.round(hz) + ' Hz');
+const hexId = n => '0x' + ((Math.imul(n, 2654435761) >>> 16) & 0xffff).toString(16).toUpperCase().padStart(4, '0');
+const font = px => `${Math.round(px)}px ui-monospace,Menlo,Consolas,monospace`;
 
 // Low notes warm, high notes cool: orange, magenta, violet, blue, mint. The stops sit close together in the middle,
 // where most song falls, so neighbouring notes come out clearly different colours rather than shades of one pink.
@@ -115,96 +303,532 @@ function noteColour(p) {
       .join('')
   );
 }
+const colourOf = (sp, P) => (P.pcolor ? noteColour((P.burstcol ? sp.bp : sp.pitch) ?? 0.5) : P.color);
+// fades in over a few hundredths of a second, holds, then eases out
+const fadeOf = sp => {
+  const k = clamp(1 - sp.age / sp.life);
+  return Math.min(1, sp.age / 0.04 + 0.2) * k * k * (3 - 2 * k) ** 0.5;
+};
 
-// The spots as a cloud in 3D, seen by a camera that slowly circles it and tips up and down, so a spot near the
-// front swings across the frame while one at the back barely moves, and the cloud is tall and thin one moment and
-// spread wide the next. Each cluster's dots are spread through a ball rather than a flat disc, so a cluster turns
-// with it. Pitch still sets height: turning changes where a note sits sideways, never how high.
-function drawSpots3D(ctx, W, H, s, P, t) {
-  const yaw = t * P.turn3d * 0.6 + Math.sin(t * 0.23) * 0.35,
-    tilt = Math.sin(t * 0.17) * 0.22,
+// ---------------------------------------------------------------- the camera
+// Flat: a target sits where it landed. In 3D the targets are a cloud seen by a camera that slowly circles it and
+// tips up and down, so one near the front swings across the frame while one at the back barely moves, and the cloud
+// is tall and thin one moment and spread wide the next. Pitch still sets height: turning changes where a note sits
+// sideways, never how high. World units are fractions of the frame height, centred on the middle of the frame.
+function cameraFor(W, H, P, t, jump = null) {
+  const asp = W / H;
+  if (!(P.turn3d > 0)) return { flat: true, asp, at: (X, Y) => [W / 2 + X * H, H / 2 + Y * H, 1] };
+  const yaw = t * P.turn3d * 0.6 + Math.sin(t * 0.23) * 0.35 + (jump ? jump.yaw : 0),
+    tilt = Math.sin(t * 0.17) * 0.22 + (jump ? jump.tilt : 0),
     cy0 = Math.cos(yaw),
     sy0 = Math.sin(yaw),
     ct = Math.cos(tilt),
     st = Math.sin(tilt),
-    asp = W / H,
     cam = 1.7;
-  // world units are fractions of the frame height, centred on the middle of the frame
-  const view = (X, Y, Z) => {
-    const x1 = X * cy0 + Z * sy0,
-      z1 = -X * sy0 + Z * cy0,
-      y2 = Y * ct - z1 * st,
-      z2 = Y * st + z1 * ct,
-      k = cam / Math.max(0.3, cam + z2);
-    return [W / 2 + x1 * k * H, H / 2 + y2 * k * H, k];
+  return {
+    flat: false,
+    asp,
+    at: (X, Y, Z) => {
+      const x1 = X * cy0 + Z * sy0,
+        z1 = -X * sy0 + Z * cy0,
+        y2 = Y * ct - z1 * st,
+        z2 = Y * st + z1 * ct,
+        k = cam / Math.max(0.3, cam + z2);
+      return [W / 2 + x1 * k * H, H / 2 + y2 * k * H, k];
+    },
   };
-  // draw the far spots first so the near ones land on top of them
-  const placed = s.spots
-    .map(sp => ({ sp, X: (sp.x - 0.5) * asp, Y: sp.y - 0.5, Z: sp.z * 0.5 * P.depth3d }))
-    .map(o => ({ ...o, v: view(o.X, o.Y, o.Z) }))
-    .sort((a, b) => a.v[2] - b.v[2]);
-  for (const { sp, X, Y, Z, v } of placed) {
-    const k = clamp(1 - sp.age / sp.life),
-      fade = Math.min(1, sp.age / 0.04 + 0.2) * k * k * (3 - 2 * k) ** 0.5,
-      near = clamp(v[2], 0.6, 1.4),
-      // further away is smaller and dimmer, which is most of what makes the turning read as depth
-      lit = fade * clamp(0.35 + (0.65 * (near - 0.6)) / 0.5, 0.35, 1.2),
-      R = sp.r * 0.16,
-      hex = P.pcolor ? noteColour(sp.pitch ?? 0.5) : P.color,
-      R0 = R * H * v[2];
-    const g = ctx.createRadialGradient(v[0], v[1], 0, v[0], v[1], R0 * 1.6);
-    g.addColorStop(0, rgba(hex, 0.55 * sp.amp * lit));
-    g.addColorStop(1, rgba(hex, 0));
-    ctx.fillStyle = g;
-    ctx.fillRect(v[0] - R0 * 1.6, v[1] - R0 * 1.6, R0 * 3.2, R0 * 3.2);
-    for (let i = 0; i < P.dots; i++) {
-      // a point in a ball of radius R around the spot
-      const a = hash(sp.seed * 13.1 + i * 3.7) * Math.PI * 2,
-        u = hash(sp.seed * 2.3 + i * 7.1) * 2 - 1,
+}
+// where a target is in the world: older ones drift back, away from the front of the space
+const worldOf = (sp, cam, P) => [
+  (sp.x - 0.5) * cam.asp,
+  sp.y - 0.5,
+  cam.flat ? 0 : sp.z * 0.5 * P.depth3d + (P.back3d || 0) * 0.9 * clamp(sp.age / sp.life),
+];
+
+// ---------------------------------------------------------------- drawing
+// The bright spot itself: a soft glow and a few dots, the part Plexus lines and Wire lattice lock onto.
+function drawSpot(ctx, H, cam, sp, X, Y, Z, v, hex, P) {
+  const fade = fadeOf(sp);
+  let lit = fade;
+  if (!cam.flat) {
+    // further away is smaller and dimmer, which is most of what makes the turning read as depth
+    const near = clamp(v[2], 0.6, 1.4);
+    lit = fade * clamp(0.35 + (0.65 * (near - 0.6)) / 0.5, 0.35, 1.2);
+  }
+  const blob = (P.boxes | 0) === 5,
+    R0 = sp.r * 0.16 * H * v[2] * (blob ? 0.55 : 1);
+  const g = ctx.createRadialGradient(v[0], v[1], 0, v[0], v[1], R0 * 1.6);
+  // with boxes round them the spots are the small bright middle of a target; bare, they are the light that Plexus
+  // lines and Wire lattice lock onto, and keep the size and glow they always had
+  const mv = (P.boxes | 0) > 0 || (P.label | 0) > 0;
+  g.addColorStop(0, rgba(hex, (mv ? 0.32 : 0.55) * sp.amp * lit));
+  g.addColorStop(1, rgba(hex, 0));
+  ctx.fillStyle = g;
+  ctx.fillRect(v[0] - R0 * 1.6, v[1] - R0 * 1.6, R0 * 3.2, R0 * 3.2);
+  ctx.fillStyle = rgba(hex, clamp(0.95 * sp.amp * lit));
+  const R = sp.r * 0.16,
+    // dots in scale with the spot, so a small one is a small star rather than a blob
+    dotK = mv ? clamp(sp.r / 0.45, 0.25, 1.4) : 1;
+  for (let i = 0; i < P.dots; i++) {
+    const a = hash(sp.seed * 13.1 + i * 3.7) * Math.PI * 2;
+    let px, py, pr;
+    if (cam.flat) {
+      const d = Math.sqrt(hash(sp.seed * 7.3 + i * 5.9)) * R0 * 0.75;
+      px = v[0] + Math.cos(a) * d;
+      py = v[1] + Math.sin(a) * d * 0.8;
+      pr = Math.max(1, H * 0.006 * dotK * (0.6 + hash(sp.seed + i) * 1.2));
+    } else {
+      // a point in a ball round the spot, so a cluster turns with the camera
+      const u = hash(sp.seed * 2.3 + i * 7.1) * 2 - 1,
         d = Math.cbrt(hash(sp.seed * 7.3 + i * 5.9)) * R * 0.75,
         w = Math.sqrt(1 - u * u),
-        q = view(X + Math.cos(a) * w * d, Y + u * d * 0.8, Z + Math.sin(a) * w * d),
-        pr = Math.max(1.2, H * 0.006 * (0.6 + hash(sp.seed + i) * 1.2) * q[2]);
-      ctx.fillStyle = rgba(hex, clamp(0.95 * sp.amp * lit));
-      ctx.beginPath();
-      ctx.arc(q[0], q[1], pr, 0, Math.PI * 2);
-      ctx.fill();
+        q = cam.at(X + Math.cos(a) * w * d, Y + u * d * 0.8, Z + Math.sin(a) * w * d);
+      px = q[0];
+      py = q[1];
+      pr = Math.max(1, H * 0.006 * dotK * (0.6 + hash(sp.seed + i) * 1.2) * q[2]);
     }
+    ctx.beginPath();
+    ctx.arc(px, py, pr, 0, Math.PI * 2);
+    ctx.fill();
   }
 }
 
-export function drawSpots(ctx, W, H, s, P, t = 0) {
-  ctx.globalCompositeOperation = 'source-over';
-  ctx.fillStyle = '#000';
-  ctx.fillRect(0, 0, W, H);
-  ctx.globalCompositeOperation = 'lighter';
-  if (P.turn3d > 0) return drawSpots3D(ctx, W, H, s, P, t);
-  for (const sp of s.spots) {
-    const k = clamp(1 - sp.age / sp.life),
-      fade = Math.min(1, sp.age / 0.04 + 0.2) * k * k * (3 - 2 * k) ** 0.5,
-      R0 = sp.r * 0.16 * H,
-      cx = sp.x * W,
-      cy = sp.y * H;
-    // soft glow under the cluster
-    const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, R0 * 1.6);
-    const hex = P.pcolor ? noteColour(sp.pitch ?? 0.5) : P.color;
-    g.addColorStop(0, rgba(hex, 0.55 * sp.amp * fade));
-    g.addColorStop(1, rgba(hex, 0));
-    ctx.fillStyle = g;
-    ctx.fillRect(cx - R0 * 1.6, cy - R0 * 1.6, R0 * 3.2, R0 * 3.2);
-    // the bright dots the web nodes lock onto
-    for (let i = 0; i < P.dots; i++) {
-      const a = hash(sp.seed * 13.1 + i * 3.7) * Math.PI * 2,
-        d = Math.sqrt(hash(sp.seed * 7.3 + i * 5.9)) * R0 * 0.75,
-        px = cx + Math.cos(a) * d,
-        py = cy + Math.sin(a) * d * 0.8,
-        pr = Math.max(1.5, H * 0.006 * (0.6 + hash(sp.seed + i) * 1.2));
-      ctx.fillStyle = rgba(hex, clamp(0.95 * sp.amp * fade));
-      ctx.beginPath();
-      ctx.arc(px, py, pr, 0, Math.PI * 2);
-      ctx.fill();
+// A bright streak shot out of a loud new sound, gone in a third of a second: a white-hot line that fades along its
+// length. Only some sounds get one (Streaks sets how many), the loud ones first.
+function drawStreak(ctx, H, o, P) {
+  const { sp, v } = o,
+    life = 0.35;
+  if (sp.age > life || hash(sp.seed * 9.13) > P.rays * (0.4 + sp.amp * 0.6)) return;
+  const k = 1 - sp.age / life,
+    // mostly up or down, leaning one way or the other, like the clip
+    ang = -Math.PI / 2 + (hash(sp.seed * 3.77) - 0.5) * 1.3 + (hash(sp.seed * 1.9) > 0.5 ? Math.PI : 0),
+    len = H * (0.08 + 0.2 * hash(sp.seed * 6.1)) * (0.4 + 0.6 * k),
+    x1 = v[0] + Math.cos(ang) * len,
+    y1 = v[1] + Math.sin(ang) * len,
+    g = ctx.createLinearGradient(v[0], v[1], x1, y1);
+  g.addColorStop(0, `rgba(255,255,255,${0.95 * k})`);
+  g.addColorStop(0.35, `rgba(255,250,240,${0.6 * k})`);
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.strokeStyle = g;
+  ctx.lineCap = 'round';
+  ctx.lineWidth = Math.max(1.5, H * 0.0045 * (0.5 + 0.5 * k));
+  ctx.beginPath();
+  ctx.moveTo(v[0], v[1]);
+  ctx.lineTo(x1, y1);
+  ctx.stroke();
+  ctx.lineCap = 'butt';
+}
+
+// The box round a target, in one of Machine vision's styles, and the writing beside it. Returns nothing; draws in
+// place. [x0,y0,x1,y1] is the box on screen.
+function drawTarget(ctx, W, H, P, sp, box, hex, a, cubeEdges) {
+  const lw = Math.max(1, (P.line * H) / 1080),
+    fs = Math.max(9, P.txt * H),
+    [x0, y0, x1, y1] = box,
+    w = x1 - x0,
+    h = y1 - y0,
+    cx = (x0 + x1) / 2,
+    cy = (y0 + y1) / 2,
+    style = P.boxes | 0;
+  ctx.lineWidth = lw;
+  ctx.strokeStyle = rgba(hex, 0.9 * a);
+  ctx.fillStyle = rgba(hex, 0.9 * a);
+  ctx.beginPath();
+  if (cubeEdges) {
+    for (const [p, q] of cubeEdges) {
+      ctx.moveTo(p[0], p[1]);
+      ctx.lineTo(q[0], q[1]);
+    }
+  } else if (style === 1 || style === 4) ctx.rect(x0, y0, w, h);
+  else if (style === 5) {
+    // Blob tracking: a crisp hairline round the sound, on whole pixels so it stays sharp, a small cross on its
+    // middle and a tick at each corner, and its number written plainly on top
+    const X0 = Math.round(x0) + 0.5,
+      Y0 = Math.round(y0) + 0.5,
+      X1 = Math.round(x1) + 0.5,
+      Y1 = Math.round(y1) + 0.5,
+      r = Math.max(2, Math.min(w, h) * 0.16),
+      tk = Math.max(2, lw * 2.5);
+    ctx.rect(X0, Y0, X1 - X0, Y1 - Y0);
+    ctx.moveTo(cx - r, cy);
+    ctx.lineTo(cx + r, cy);
+    ctx.moveTo(cx, cy - r);
+    ctx.lineTo(cx, cy + r);
+    ctx.stroke();
+    ctx.beginPath();
+    for (const [px, py] of [
+      [X0, Y0],
+      [X1, Y0],
+      [X0, Y1],
+      [X1, Y1],
+    ])
+      ctx.fillRect(px - tk / 2, py - tk / 2, tk, tk);
+  }
+  if (!cubeEdges && (style === 2 || style === 3)) {
+    const k = Math.min(w, h) * 0.3;
+    for (const [px, py, sx, sy] of [
+      [x0, y0, 1, 1],
+      [x1, y0, -1, 1],
+      [x0, y1, 1, -1],
+      [x1, y1, -1, -1],
+    ]) {
+      ctx.moveTo(px + sx * k, py);
+      ctx.lineTo(px, py);
+      ctx.lineTo(px, py + sy * k);
     }
   }
+  if (style === 3) {
+    // crosshair: hairlines out from the box, a small cross in the middle
+    const r = Math.min(w, h) * 0.12;
+    ctx.moveTo(x0 - w * 0.5, cy);
+    ctx.lineTo(x0, cy);
+    ctx.moveTo(x1, cy);
+    ctx.lineTo(x1 + w * 0.5, cy);
+    ctx.moveTo(cx, y0 - h * 0.5);
+    ctx.lineTo(cx, y0);
+    ctx.moveTo(cx, y1);
+    ctx.lineTo(cx, y1 + h * 0.5);
+    ctx.moveTo(cx - r, cy);
+    ctx.lineTo(cx + r, cy);
+    ctx.moveTo(cx, cy - r);
+    ctx.lineTo(cx, cy + r);
+  }
+  ctx.stroke();
+  // what it heard
+  const id = hexId(sp.seed),
+    pitch = `${fmtHz(sp.hz)} ${noteOf(sp.hz)}`.trim(),
+    db = `${Math.round(sp.db)} dB`;
+  const lab = P.label | 0;
+  if (style === 5 && lab > 0) {
+    const num = String(sp.seed),
+      secs = (sp.gap || 0).toFixed(2),
+      rest = lab === 1 ? `${pitch}  ${db}` : lab === 2 ? pitch : lab === 4 ? db : '',
+      tf = fs * 0.9;
+    ctx.font = font(tf);
+    ctx.textBaseline = 'alphabetic';
+    const ty = Math.max(tf, y0 - tf * 0.35),
+      first = lab === 5 ? secs : num;
+    ctx.fillStyle = rgba(hex, 0.95 * a);
+    ctx.fillText(first, x0, ty);
+    if (rest) {
+      ctx.fillStyle = rgba(hex, 0.6 * a);
+      ctx.fillText(rest, x0 + ctx.measureText(first + '  ').width, ty);
+    }
+    return;
+  }
+  if (lab === 5) {
+    // the number sits on the box's top edge, the way the bird-song clip does it
+    const txt = (sp.gap || 0).toFixed(2);
+    ctx.font = font(fs);
+    ctx.textBaseline = 'alphabetic';
+    if (style === 1) {
+      const tf = fs * 0.92,
+        tw = ctx.measureText(txt).width + tf * 0.7,
+        th = tf * 1.35;
+      ctx.font = font(tf);
+      ctx.fillStyle = rgba(hex, 0.92 * a);
+      ctx.fillRect(x0 - lw / 2, y0 - th, tw, th);
+      ctx.fillStyle = `rgba(0,0,0,${0.9 * a})`;
+      ctx.textBaseline = 'top';
+      ctx.fillText(txt, x0 + tf * 0.35, y0 - th + tf * 0.2);
+    } else {
+      ctx.fillStyle = rgba(hex, 0.92 * a);
+      ctx.fillText(txt, x0, Math.max(fs, y0 - fs * 0.25));
+    }
+    return;
+  }
+  const tab = style === 1 && lab > 0;
+  let lines = lab === 1 ? [id, pitch, db] : lab === 2 ? [pitch] : lab === 3 ? [id] : lab === 4 ? [db] : [];
+  ctx.font = font(fs);
+  ctx.textBaseline = 'top';
+  if (tab) {
+    // a solid tab sitting on the box's top edge with the number in it, dark on light, the way Machine vision does it
+    const tf = fs * 0.92,
+      txt = lab === 4 ? db : lab === 2 ? pitch : id;
+    ctx.font = font(tf);
+    const tw = ctx.measureText(txt).width + tf * 0.7,
+      th = tf * 1.35;
+    ctx.fillStyle = rgba(hex, 0.92 * a);
+    ctx.fillRect(x0 - lw / 2, y0 - th, tw, th);
+    ctx.fillStyle = `rgba(0,0,0,${0.9 * a})`;
+    ctx.fillText(txt, x0 + tf * 0.35, y0 - th + tf * 0.2);
+    ctx.font = font(fs);
+    lines = lab === 1 ? [pitch, db] : [];
+  }
+  if (!lines.length) return;
+  // beside the box, on whichever side has room
+  const tw = Math.max(...lines.map(s => ctx.measureText(s).width)),
+    right = x1 + fs * 0.5 + tw < W - fs,
+    tx = right ? x1 + fs * 0.5 : x0 - fs * 0.5 - tw;
+  ctx.fillStyle = rgba(hex, 0.85 * a);
+  lines.forEach((s, i) => ctx.fillText(s, tx, Math.max(2, y0 + i * fs * 1.2)));
+}
+
+// The space the targets live in when they turn in 3D: a wire box, a floor grid and a pitch scale up one edge.
+function drawSpace(ctx, H, cam, P, lo, hi, hex) {
+  const al = clamp(P.space3d) * 0.55;
+  if (al <= 0) return;
+  const hx = cam.asp / 2,
+    z0 = -0.5 * P.depth3d - 0.06,
+    z1 = 0.5 * P.depth3d + (P.back3d || 0) * 0.9 + 0.06,
+    y0 = -0.5,
+    y1 = 0.5,
+    lw = Math.max(1, (P.line * H) / 1600),
+    line = (a, b) => {
+      const p = cam.at(...a),
+        q = cam.at(...b);
+      ctx.moveTo(p[0], p[1]);
+      ctx.lineTo(q[0], q[1]);
+    };
+  ctx.lineWidth = lw;
+  // floor grid
+  ctx.strokeStyle = rgba(hex, al * 0.45);
+  ctx.beginPath();
+  for (let i = 0; i <= 8; i++) {
+    const x = -hx + (2 * hx * i) / 8,
+      z = z0 + ((z1 - z0) * i) / 8;
+    line([x, y1, z0], [x, y1, z1]);
+    line([-hx, y1, z], [hx, y1, z]);
+  }
+  ctx.stroke();
+  // the box
+  ctx.strokeStyle = rgba(hex, al);
+  ctx.beginPath();
+  for (const z of [z0, z1]) {
+    line([-hx, y0, z], [hx, y0, z]);
+    line([hx, y0, z], [hx, y1, z]);
+    line([hx, y1, z], [-hx, y1, z]);
+    line([-hx, y1, z], [-hx, y0, z]);
+  }
+  for (const [x, y] of [
+    [-hx, y0],
+    [hx, y0],
+    [hx, y1],
+    [-hx, y1],
+  ])
+    line([x, y, z0], [x, y, z1]);
+  ctx.stroke();
+  // pitch scale up the front left edge: where a note of that pitch lands when Pitch sets height is all the way up
+  const fs = Math.max(9, P.txt * H * 0.9);
+  ctx.font = font(fs);
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = rgba(hex, Math.min(1, al * 1.6));
+  ctx.beginPath();
+  for (let i = 0; i <= 4; i++) {
+    const p = i / 4,
+      y = 0.12 + 0.76 * (1 - p) - 0.5,
+      a = cam.at(-hx, y, z0),
+      b = cam.at(-hx + 0.03, y, z0);
+    ctx.moveTo(a[0], a[1]);
+    ctx.lineTo(b[0], b[1]);
+    ctx.fillText(fmtHz(lo + (hi - lo) * p), b[0] + fs * 0.3, b[1]);
+  }
+  ctx.stroke();
+}
+
+const ROUTES = {
+  bird: 'DEMO BIRD SONG',
+  beat: 'DEMO BEAT',
+  mic: 'MICROPHONE',
+  file: 'VIDEO SOUNDTRACK',
+  browser: 'VIDEO SOUND',
+};
+// Why nothing is being heard, in words. Shown in the middle of the frame, readout or not.
+export const WHY = {
+  micoff: 'Microphone is off. Tap Enable microphone.',
+  suspended: 'The phone has paused the sound. Tap anywhere to carry on.',
+  novideo: 'No video loaded. Load one with sound into Footage.',
+  reading: 'Reading the video’s soundtrack…',
+  paused: 'The video is paused.',
+  tap: 'Tap Use the video’s sound to listen to it.',
+  silent: 'Hearing only silence from this video. It may have no sound: try Microphone.',
+  quiet: 'Listening… nothing loud enough yet. Turn up Sensitivity or lower Sound needed.',
+};
+
+// The readout along the bottom: the spectrum inside the pitch range, a marker on the pitch it hears, a level meter
+// with the Sound needed mark on it, and a line saying where the sound comes from.
+function drawHud(ctx, W, H, P, a, snd, s, route, hex) {
+  const fs = Math.max(9, P.txt * H),
+    pad = fs * 1.2,
+    hh = Math.max(fs * 4.5, H * 0.1),
+    x0 = pad,
+    x1 = W - pad - fs * 2.2,
+    yb = H - pad,
+    yt = yb - hh + fs * 1.6,
+    lw = Math.max(1, (P.line * H) / 1600);
+  ctx.lineWidth = lw;
+  ctx.strokeStyle = rgba(hex, 0.35);
+  ctx.beginPath();
+  ctx.moveTo(x0, yb + lw);
+  ctx.lineTo(x1, yb + lw);
+  ctx.stroke();
+  // spectrum bars
+  const bars = Math.max(24, Math.min(96, Math.round((x1 - x0) / (fs * 0.7)))),
+    bw = (x1 - x0) / bars,
+    span = snd.i1 - snd.i0 + 1;
+  ctx.fillStyle = rgba(hex, 0.5);
+  for (let b = 0; b < bars; b++) {
+    const i = snd.i0 + Math.floor((b / bars) * span),
+      j = Math.max(i + 1, snd.i0 + Math.floor(((b + 1) / bars) * span));
+    let v = 0;
+    for (let k = i; k < j && k < a.f.length; k++) v = Math.max(v, a.f[k]);
+    const bh = (v / 255) * (yb - yt);
+    if (bh > 0.5) ctx.fillRect(x0 + b * bw + bw * 0.15, yb - bh, bw * 0.7, bh);
+  }
+  // the pitch it hears, while it hears one
+  if (s.level > P.thr * 0.6) {
+    const px = x0 + snd.pitch * (x1 - x0);
+    ctx.fillStyle = rgba(hex, 0.95);
+    ctx.beginPath();
+    ctx.moveTo(px, yt - fs * 0.15);
+    ctx.lineTo(px - fs * 0.4, yt - fs * 0.75);
+    ctx.lineTo(px + fs * 0.4, yt - fs * 0.75);
+    ctx.fill();
+  }
+  // level meter on the right, with the Sound needed mark
+  const mx = W - pad - fs * 1.2,
+    mh = yb - yt;
+  ctx.strokeStyle = rgba(hex, 0.5);
+  ctx.strokeRect(mx, yt, fs * 0.8, mh);
+  ctx.fillStyle = rgba(hex, 0.85);
+  const lv = clamp(s.level || 0);
+  ctx.fillRect(mx, yb - lv * mh, fs * 0.8, lv * mh);
+  ctx.fillRect(mx - fs * 0.25, yb - clamp(P.thr) * mh - lw / 2, fs * 1.3, lw);
+  // what and where from
+  ctx.font = font(fs);
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = rgba(hex, 0.8);
+  const n = s.spots.length;
+  ctx.fillText(
+    `SOUND · ${ROUTES[route] || '—'} · ${fmtHz(P.lo)}–${fmtHz(Math.max(P.hi, P.lo + 500))} · ${n} TARGET${n === 1 ? '' : 'S'}`,
+    x0,
+    yt - fs * 0.9,
+  );
+}
+
+export function drawSpots(ctx, W, H, s, P, t = 0, a = null, snd = null, route = 'demo', why = '') {
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.clearRect(0, 0, W, H);
+  const cam = cameraFor(W, H, P, t, s.cam),
+    lo = P.lo,
+    hi = Math.max(P.hi, P.lo + 500),
+    mv = (P.boxes | 0) > 0 || (P.label | 0) > 0;
+  if (!cam.flat) drawSpace(ctx, H, cam, P, lo, hi, P.color);
+  // far targets first, so the near ones land on top
+  const placed = s.spots
+    .map(sp => {
+      const [X, Y, Z] = worldOf(sp, cam, P);
+      return { sp, X, Y, Z, v: cam.at(X, Y, Z), hex: colourOf(sp, P) };
+    })
+    .sort((p, q) => p.v[2] - q.v[2]);
+  // lines between targets: in the order they were heard, or each to its nearest two
+  const lk = P.links | 0;
+  if (lk > 0 && placed.length > 1) {
+    ctx.lineWidth = Math.max(1, (P.line * H) / 1350);
+    const seg = (p, q) => {
+      const al = 0.55 * Math.min(fadeOf(p.sp), fadeOf(q.sp));
+      if (al <= 0.01) return;
+      ctx.strokeStyle = rgba(p.hex, al);
+      ctx.beginPath();
+      ctx.moveTo(p.v[0], p.v[1]);
+      ctx.lineTo(q.v[0], q.v[1]);
+      ctx.stroke();
+    };
+    if (lk === 1) {
+      const byTime = [...placed].sort((p, q) => p.sp.seed - q.sp.seed);
+      for (let i = 1; i < byTime.length; i++) seg(byTime[i - 1], byTime[i]);
+    } else {
+      const done = new Set();
+      for (const p of placed) {
+        const near = placed
+          .filter(q => q !== p)
+          .map(q => [q, Math.hypot(q.v[0] - p.v[0], q.v[1] - p.v[1])])
+          .sort((u, w) => u[1] - w[1])
+          .slice(0, 2);
+        for (const [q] of near) {
+          const key = Math.min(p.sp.seed, q.sp.seed) + ':' + Math.max(p.sp.seed, q.sp.seed);
+          if (done.has(key)) continue;
+          done.add(key);
+          seg(p, q);
+        }
+      }
+    }
+  }
+  ctx.globalCompositeOperation = 'lighter';
+  for (const o of placed) drawSpot(ctx, H, cam, o.sp, o.X, o.Y, o.Z, o.v, o.hex, P);
+  if (P.rays > 0) for (const o of placed) drawStreak(ctx, H, o, P);
+  ctx.globalCompositeOperation = 'source-over';
+  if (mv)
+    for (const o of placed) {
+      const { sp, X, Y, Z, v, hex } = o,
+        a = clamp(fadeOf(sp) * 1.15) * (cam.flat ? 1 : clamp(0.45 + 0.55 * v[2], 0.45, 1)),
+        half = Math.max(0.012, sp.r * 0.16 * 0.95);
+      let box, edges;
+      if (!cam.flat && P.cubes && (P.boxes | 0) > 0 && (P.boxes | 0) !== 5) {
+        // a wire cube round the target, turning with the camera
+        const c = [];
+        for (const dx of [-1, 1])
+          for (const dy of [-1, 1]) for (const dz of [-1, 1]) c.push(cam.at(X + dx * half, Y + dy * half, Z + dz * half));
+        edges = [
+          [0, 1],
+          [2, 3],
+          [4, 5],
+          [6, 7],
+          [0, 2],
+          [1, 3],
+          [4, 6],
+          [5, 7],
+          [0, 4],
+          [1, 5],
+          [2, 6],
+          [3, 7],
+        ].map(([i, j]) => [c[i], c[j]]);
+        box = [Math.min(...c.map(p => p[0])), Math.min(...c.map(p => p[1])), Math.max(...c.map(p => p[0])), Math.max(...c.map(p => p[1]))];
+      } else if ((P.boxes | 0) === 5) {
+        // the box is the sound's own shape, the way a blob's box is the blob's: wider the longer it has lasted,
+        // taller the more spread out it is in pitch
+        const r = half * H * v[2],
+          lasted = Math.max(0, sp.heard - sp.born),
+          hw = r * (0.6 + clamp(lasted * 1.6, 0, 1.4)),
+          hh = r * (0.55 + clamp((sp.spread || 0) * 8, 0, 1.2));
+        box = [v[0] - hw, v[1] - hh, v[0] + hw, v[1] + hh];
+      } else {
+        const r = half * H * v[2];
+        box = [v[0] - r, v[1] - r, v[0] + r, v[1] + r];
+      }
+      drawTarget(ctx, W, H, P, sp, box, hex, a, edges);
+    }
+  if (P.hud && a && snd) drawHud(ctx, W, H, P, a, snd, s, route, P.color);
+  if (why && WHY[why]) {
+    const fs = Math.max(10, P.txt * H * 1.3);
+    ctx.font = font(fs);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = rgba(P.color, 0.75);
+    ctx.fillText(WHY[why], W / 2, H / 2, W - fs * 2);
+    ctx.textAlign = 'left';
+  }
+}
+
+// The camera's jumps: a loud sound, a second or more after the last jump, can throw the camera to a new angle round
+// the targets, swung there fast rather than cut, so it reads as a whip round the space.
+export function stepCamera(s, P, t) {
+  const cam = s.cam || (s.cam = { yaw: 0, tilt: 0, ty: 0, tt: 0, at: -9, n: 0 }),
+    dt = cam.last === undefined || t < cam.last ? 0 : Math.min(0.5, t - cam.last);
+  cam.last = t;
+  if (t < cam.at) cam.at = -9;
+  if (P.cut3d > 0 && P.turn3d > 0 && s.loudSpawn > P.thr * 1.4 && t - cam.at > 1.1) {
+    cam.n++;
+    if (hash(cam.n * 7.7 + 0.3) < P.cut3d) {
+      cam.at = t;
+      const d = (0.6 + 0.9 * hash(cam.n * 3.1)) * (hash(cam.n * 5.3) > 0.5 ? 1 : -1);
+      cam.ty += d;
+      cam.tt = (hash(cam.n * 2.2) - 0.5) * 0.7;
+    }
+  }
+  const k = Math.min(1, dt * 12);
+  cam.yaw += (cam.ty - cam.yaw) * k;
+  cam.tilt += (cam.tt - cam.tilt) * k;
 }
 
 add({
@@ -215,33 +839,115 @@ add({
   optionalInput: true,
   inputNames: ['picture (optional)'],
   micSrc: 2,
-  desc: 'Bright spots that appear wherever there is sound, then fade. Pitch sets how high a spot sits, loudness sets its size. Plug it into Plexus lines, Linked 3D boxes or Wire lattice 3D and they jump to each new spot, like the bird-song clip. Turn in 3D makes the spots a cloud that slowly circles, and Colour follows pitch tints each spot by its note.',
+  desc: 'Machine vision for sound. Every sound it hears becomes a tracked target: a bright spot where it landed (higher notes higher up, louder ones bigger), a box with its number, its pitch in Hz and as a note, and how loud it was, and a line on to the next sound. A held note keeps its target and glides with the pitch. Turn in 3D puts the targets in a turning space with wire cubes, a floor grid and a pitch scale. The strip along the bottom shows what it hears and from where. Turn the boxes, labels and readout off for plain spots to feed Plexus lines, Linked 3D boxes or Wire lattice 3D.',
   actions: [
     { id: 'mic', label: 'Enable microphone' },
     { id: 'footsound', label: 'Use the video’s sound (Media node)' },
   ],
   frags: {
     main: `uniform sampler2D uOv;
-void main(){ vec3 c=texture(uOv,vUv).rgb; if(uHas.x>.5) c+=T0(vUv)*p_dim; fragColor=vec4(c,1.); }`,
+void main(){
+  vec3 c=vec3(0.); if(uHas.x>.5) c=T0(vUv)*p_dim;
+  vec4 ov=texture(uOv,vUv);
+  // a soft glow round the spots, lines and writing
+  vec3 glo=vec3(0.); float r=.0035*p_glow;
+  for(int i=0;i<8;i++){ float a=float(i)*.785398; vec4 q=texture(uOv,vUv+vec2(cos(a)/uAspect,sin(a))*r); glo+=q.rgb*q.a; }
+  c=c*(1.-ov.a)+ov.rgb*ov.a+glo/8.*p_glow*.9;
+  fragColor=vec4(c,1.);
+}`,
   },
+  // a Quick look changes how it looks, never what it listens to
+  keepOnPreset: ['src', 'gain'],
+  presets: [
+    { n: 'Sound tracker', p: {} },
+    { n: 'Sound radar 3D', p: { turn3d: 0.45, depth3d: 0.9, back3d: 0.6, space3d: 0.6, pcolor: true, max: 16, linger: 2.2 } },
+    {
+      n: 'Bird song tracker',
+      p: { lo: 2500, hi: 7000, boxes: 3, label: 2, links: 2, pcolor: true, size: 0.5, dots: 10, linger: 2.4, max: 22, turn3d: 0.3 },
+    },
+    // after the bird-song clip: chirps throw up bursts of thin boxes, each burst one colour, each box carrying the
+    // seconds since the sound before it, with white streaks and the camera thrown to a new angle on the loud ones
+    {
+      n: 'Bird-song clip',
+      p: {
+        lo: 2500,
+        hi: 7000,
+        busy: 1.6,
+        boxes: 5,
+        label: 5,
+        links: 2,
+        hud: false,
+        pcolor: true,
+        burstcol: true,
+        cluster: 0.7,
+        rays: 0.5,
+        size: 0.25,
+        dots: 4,
+        linger: 2.4,
+        max: 26,
+        txt: 0.014,
+        glow: 0.5,
+        // flat squares facing the camera, as in the clip, while the notes themselves turn in 3D
+        cubes: false,
+        turn3d: 0.3,
+        cut3d: 0.7,
+        depth3d: 0.9,
+        back3d: 0.2,
+        space3d: 0,
+        dim: 0,
+      },
+    },
+    { n: 'Just the spots', p: { boxes: 0, label: 0, links: 0, hud: false, follow: 0, glow: 0, back3d: 0, space3d: 0 } },
+  ],
   params: [
+    G('Listen'),
     S('src', 'Sound from', ['Demo bird song', 'Demo beat', 'Microphone', 'The video’s own sound'], 0),
     R('gain', 'Sensitivity', 0.2, 6, 1.5),
     R('lo', 'Lowest pitch', 200, 8000, 1500, 50, ' Hz'),
     R('hi', 'Highest pitch', 1000, 16000, 9000, 50, ' Hz'),
     R('thr', 'Sound needed', 0.02, 0.8, 0.12),
     R('busy', 'How often', 0.2, 3, 1),
+    R('follow', 'Follow a held note', 0, 1, 0.7),
+    R('voices', 'Sounds followed at once', 1, 6, 3, 1),
+    G('Targets'),
     R('pitchy', 'Pitch sets height', 0, 1, 0.8),
     R('jump', 'Jump between spots', 0, 1, 1),
-    R('size', 'Spot size', 0.3, 3, 1.2),
+    R('cluster', 'A burst keeps together', 0, 1, 0),
+    R('size', 'Spot size', 0.1, 3, 0.4),
     R('dots', 'Dots per spot', 1, 14, 7, 1),
     R('linger', 'Spots stay for', 0.2, 4, 1.4, 0.05, ' s'),
     R('max', 'Most spots at once', 1, 30, 10, 1),
-    C('color', 'Spot colour', '#ffffff'),
-    R('dim', 'Show picture behind', 0, 1, 0),
-    R('turn3d', 'Turn in 3D', 0, 1, 0),
-    R('depth3d', '3D depth', 0, 1, 0.6),
+    C('color', 'Colour', '#ffffff'),
     B('pcolor', 'Colour follows pitch', false),
+    B('burstcol', 'A burst shares one colour', false),
+    G('Machine vision'),
+    S(
+      'boxes',
+      'Boxes',
+      ['None', 'Outline with label tab', 'Corner brackets', 'Crosshair and brackets', 'Thin outline', 'Blob tracking'],
+      5,
+    ),
+    S(
+      'label',
+      'Labels',
+      ['None', 'Number, pitch and loudness', 'Pitch (Hz and note)', 'Number', 'Loudness (dB)', 'Seconds since the sound before'],
+      1,
+    ),
+    S('links', 'Lines between targets', ['None', 'In the order heard', 'Each to its nearest'], 1),
+    B('hud', 'Sound readout along the bottom', true),
+    R('txt', 'Text size', 0.006, 0.03, 0.012, 0.001),
+    R('line', 'Line weight', 0.5, 4, 1.2, 0.1),
+    R('glow', 'Glow', 0, 2, 0.35),
+    R('rays', 'Streaks on loud sounds', 0, 1, 0),
+    G('3D'),
+    R('turn3d', 'Turn in 3D', 0, 1, 0),
+    R('cut3d', 'Camera jumps on loud sounds', 0, 1, 0),
+    R('depth3d', '3D depth', 0, 1, 0.6),
+    R('back3d', 'Older sounds drift back', 0, 1, 0.5),
+    R('space3d', 'Show the 3D space', 0, 1, 0.5),
+    B('cubes', 'Boxes are cubes in 3D', true),
+    G('Picture'),
+    R('dim', 'Show picture behind', 0, 1, 0.55),
   ],
   render(c) {
     const s = c.state,
@@ -250,9 +956,18 @@ void main(){ vec3 c=texture(uOv,vUv).rgb; if(uHas.x>.5) c+=T0(vUv)*p_dim; fragCo
       H = c.out.h,
       ctx = canvasFor(c);
     const kind = ['bird', 'beat', 'mic', 'foot'][P.src | 0] || 'bird';
-    const snd = listen(c.app.inputs.audioFrame(kind, c.t), P.lo, Math.max(P.hi, P.lo + 500));
-    stepSpots(s, P, snd, c.t);
-    drawSpots(ctx, W, H, s, P, c.t);
+    const a = c.app.inputs.audioFrame(kind, c.t),
+      snd = listen(a, P.lo, Math.max(P.hi, P.lo + 500));
+    stepSpots(s, P, snd, c.t, a);
+    stepCamera(s, P, c.t);
+    // say why nothing is happening, rather than leave a black frame: what the sound source reports, or, when sound
+    // is arriving, that none of it is loud enough, or that a video heard through the browser is pure silence
+    const dt = s.whyT === undefined ? 0 : Math.max(0, Math.min(0.5, c.t - s.whyT));
+    s.whyT = c.t;
+    s.quietFor = s.spots.length || !a.live ? 0 : (s.quietFor || 0) + dt;
+    s.zeroFor = a.route === 'browser' && a.live && a.rms === 0 ? (s.zeroFor || 0) + dt : 0;
+    const why = a.why || (s.zeroFor > 3 ? 'silent' : a.route !== 'demo' && s.quietFor > 2.5 ? 'quiet' : '');
+    drawSpots(ctx, W, H, s, P, c.t, a, snd, kind === 'bird' || kind === 'beat' ? kind : a.route, why);
     s.tex = c.eng.upload(s.tex, s.cv);
     c.run('main', c.out, {}, { uOv: s.tex });
   },

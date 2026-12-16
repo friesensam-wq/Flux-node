@@ -1186,7 +1186,10 @@ export class Editor {
     if (!mod && def.params.some(p => p.t === 'range') && !def.dynParams) {
       const row = h('div', { class: 'insp-presets' }, h('span', { class: 'insp-pl', text: 'Quick looks' }));
       const apply = p => {
-        Object.assign(n.params, defaultsFor(def), p || {});
+        // some settings are a choice of what to listen to or look at, not of how it looks: a Quick look keeps them
+        // (picking one used to switch Sound spots straight back to the demo bird song)
+        const keep = Object.fromEntries((def.keepOnPreset || []).map(k => [k, n.params[k]]));
+        Object.assign(n.params, defaultsFor(def), p || {}, keep);
         this.renderInspector();
         this.cb.live?.();
         this.cb.commit('Preset');

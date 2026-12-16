@@ -76,7 +76,7 @@ export function cleanParams(def, raw) {
 // nothing downstream — the node, the editor, the shader — ever has to know there was an older meaning.
 // A share link drops any setting that sat at its default (share.js slim), so a project that was at the
 // old default simply arrives at the new one, which is what you want.
-export const SAVE_VERSION = 5;
+export const SAVE_VERSION = 6;
 // Settings whose default changed, by the version that changed it: a project saved before then (and a share
 // link, which leaves out every setting at its default) gets the old default back, so it opens as it was made.
 const OLD_DEFAULTS = {
@@ -86,6 +86,12 @@ const OLD_DEFAULTS = {
     popemittop: { layout: 1, where: 0, cap: 1, life: 3 },
     // and the Vortex's axis points through the screen, so a picture swirls like a drain; it used to point up
     popvortex: { ay: 1, az: 0, amount: 3 },
+  },
+  // v6: Sound spots became machine vision for sound, with boxes, labels, lines, a readout, held notes that keep
+  // their target, older sounds drifting back in 3D, and the picture shown behind. Before, it was the bare spots, and
+  // a project made then most likely feeds them to Plexus lines or Wire lattice, which would lock onto the writing.
+  6: {
+    soundspots: { follow: 0, boxes: 0, label: 0, links: 0, hud: false, glow: 0, back3d: 0, space3d: 0, dim: 0, size: 1.2, voices: 1 },
   },
 };
 export function migrateParams(type, raw, v) {

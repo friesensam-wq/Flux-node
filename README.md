@@ -130,7 +130,7 @@ The website lives in `public/`; paths below are inside it.
 | `js/delivery.js` | Recording format choice (MP4 first) and handing files to the phone's share sheet |
 | `js/packs/loops.js` | Loop start and Loop end: feeds a whole chain's output back into its start (matched by loop number), the way a Feedback TOP wraps a network. Used by the Red liquid and Flow push Looks |
 | `js/mesh.js`, `js/overlay.js`, `js/bodyhud.js`, `js/regions.js` | 3D mesh, tracking overlays, body tracking, shared tracker masks |
-| `js/inputs.js`, `js/touch.js` | Camera, microphone, motion sensors, hand tracking, finger input |
+| `js/inputs.js`, `js/touch.js` | Camera, microphone, a video’s soundtrack (read from the file itself, which works on a phone), motion sensors, hand tracking, finger input |
 | `js/scan.js` | Reads 3D scans (PLY, GLB, OBJ, XYZ) into point clouds |
 | `js/store.js` | Keeps loaded footage and scans in the browser's storage on this device |
 | `js/looks.js` | Ready-made graphs ("Looks") and the Surprise me generator |

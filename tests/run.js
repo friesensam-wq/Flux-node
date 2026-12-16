@@ -1415,6 +1415,164 @@ async function page(b, url, opts = {}) {
       await p.ctx.close();
     }
 
+    if (!only || only === 'soundspots') {
+      // Sound spots is blob tracking for sound: every sound it hears is found, boxed, numbered and followed while it
+      // lasts, several at once. Fed known tones, it has to hear the right pitch, give two notes sounding together a
+      // target each, keep one target for a held note rather than one per frame, and read a video's soundtrack from
+      // the file itself (which a phone allows when it will not let the page listen to a playing video).
+      console.log('Sound spots: blob tracking for sound');
+      const p = await page(b, url, { viewport: { width: 1280, height: 800 } });
+      const r = await p.evaluate(async () => {
+        const I = await import('./js/inputs.js'),
+          S = await import('./js/packs/sound-spots.js');
+        const rate = 32000,
+          tone = (hzs, secs) => {
+            const pcm = new Float32Array(Math.round(rate * secs));
+            for (let i = 0; i < pcm.length; i++) for (const [hz, amp] of hzs) pcm[i] += amp * Math.sin((2 * Math.PI * hz * i) / rate);
+            return pcm;
+          };
+        const frame = (pcm, at) => {
+          const a = { f: new Uint8Array(512), td: new Uint8Array(1024), rms: 0, binHz: rate / 1024 };
+          for (let k = 0; k < 8; k++) I.spectrumOf(pcm, Math.round((at - (7 - k) / 60) * rate), a);
+          return a;
+        };
+        const P = { gain: 1.5, lo: 1500, hi: 9000, thr: 0.12, busy: 1, follow: 0.7, voices: 3, pitchy: 0.8, jump: 1 };
+        Object.assign(P, { size: 0.7, linger: 1.4, max: 10, cluster: 0 });
+        // one tone: the pitch it reports
+        const one = frame(tone([[4000, 0.3]], 1), 0.5),
+          heard = S.listen(one, P.lo, P.hi);
+        // two tones together, and a tone with its own overtone
+        const two = S.peaksOf(
+            frame(
+              tone(
+                [
+                  [3000, 0.3],
+                  [6500, 0.2],
+                ],
+                1,
+              ),
+              0.5,
+            ),
+            S.listen(one, P.lo, P.hi),
+            new Float32Array(512),
+            3,
+            1.5,
+          ),
+          over = S.peaksOf(
+            frame(
+              tone(
+                [
+                  [3000, 0.3],
+                  [6000, 0.08],
+                ],
+                1,
+              ),
+              0.5,
+            ),
+            S.listen(one, P.lo, P.hi),
+            new Float32Array(512),
+            3,
+            1.5,
+          );
+        // half a second of silence, then two notes held together for a second: tracked as two targets throughout
+        const song = new Float32Array(rate * 1.5);
+        song.set(
+          tone(
+            [
+              [3000, 0.3],
+              [6500, 0.2],
+            ],
+            1,
+          ),
+          rate * 0.5,
+        );
+        const run = voices => {
+          const s = {},
+            Q = { ...P, voices };
+          let most = 0,
+            made = 0;
+          for (let t = 0.2; t < 1.5; t += 1 / 30) {
+            const a = frame(song, t);
+            S.stepSpots(s, Q, S.listen(a, Q.lo, Q.hi), t, a);
+            most = Math.max(most, s.spots.filter(sp => t - sp.heard < 0.1).length);
+            made = s.n || 0;
+          }
+          return { most, made, pitches: s.spots.map(sp => Math.round(sp.hz)) };
+        };
+        // the soundtrack, decoded from the file: a short WAV with a 4 kHz tone
+        const wav = (() => {
+          const pcm = tone([[4000, 0.3]], 0.5),
+            buf = new ArrayBuffer(44 + pcm.length * 2),
+            v = new DataView(buf),
+            w = (o, s) => [...s].forEach((ch, i) => v.setUint8(o + i, ch.charCodeAt(0)));
+          w(0, 'RIFF');
+          v.setUint32(4, 36 + pcm.length * 2, true);
+          w(8, 'WAVEfmt ');
+          v.setUint32(16, 16, true);
+          v.setUint16(20, 1, true);
+          v.setUint16(22, 1, true);
+          v.setUint32(24, rate, true);
+          v.setUint32(28, rate * 2, true);
+          v.setUint16(32, 2, true);
+          v.setUint16(34, 16, true);
+          w(36, 'data');
+          v.setUint32(40, pcm.length * 2, true);
+          pcm.forEach((x, i) => v.setInt16(44 + i * 2, x * 32767, true));
+          return new File([buf], 'tone.wav', { type: 'audio/wav' });
+        })();
+        const inp = window.__flux.inputs,
+          m = { kind: 'video', file: wav, el: { paused: false, currentTime: 0.25 } };
+        inp.readTrack(m);
+        for (let i = 0; i < 50 && m.trackState !== 'ok' && m.trackState !== 'failed'; i++) await new Promise(res => setTimeout(res, 100));
+        return {
+          hz: heard.hz,
+          two: two.map(k => Math.round(k.hz)),
+          over: over.map(k => Math.round(k.hz)),
+          many: run(3),
+          single: run(1),
+          track: m.trackState,
+          fileHz: m.track ? S.listen(frame(m.track.pcm, 0.25), P.lo, P.hi).hz : 0,
+        };
+      });
+      ok(Math.abs(r.hz - 4000) < 120, `a 4 kHz tone is heard as ${Math.round(r.hz)} Hz`);
+      ok(
+        r.two.length === 2 && r.two.some(h => Math.abs(h - 3000) < 80) && r.two.some(h => Math.abs(h - 6500) < 80),
+        `two notes at once are found as two sounds (${r.two.join(', ')} Hz)`,
+      );
+      ok(r.over.length === 1, `a note's own overtone is not a second sound (${r.over.join(', ')} Hz)`);
+      ok(r.many.most === 2, `two notes held together are followed as two targets at once (${r.many.most} live)`);
+      ok(r.many.made <= 4, `a held note keeps its target instead of a new one every frame (${r.many.made} made in a second)`);
+      ok(r.single.most === 1, 'with Sounds followed at once set to 1 it follows one sound, as before');
+      ok(
+        r.track === 'ok' && Math.abs(r.fileHz - 4000) < 120,
+        `a video’s soundtrack is read from the file (${r.track}, ${Math.round(r.fileHz)} Hz)`,
+      );
+      // the node itself: renders, says why when it hears nothing, and older projects keep the bare spots
+      const seen = await p.evaluate(async () => {
+        const f = window.__flux,
+          g = f.graph;
+        for (const id of [...g.nodes.keys()]) g.remove(id);
+        const n = g.add('soundspots', { x: 200, y: 60 }),
+          o = g.add('output', { x: 560, y: 60 });
+        g.connect(n.id, o.id, 0);
+        g.viewId = o.id;
+        f.editor.sync();
+        await new Promise(res => setTimeout(res, 2500));
+        const px = f.runner.eng.readSmall(f.runner.res.get(n.id), 64, 36, {});
+        let lit = 0;
+        for (let i = 0; i < px.length; i += 4) lit += px[i] + px[i + 1] + px[i + 2] > 60 ? 1 : 0;
+        const old = g.constructor.from({ v: 5, nodes: [{ id: 1, type: 'soundspots', params: { src: 0 } }], wires: [] }),
+          op = [...old.nodes.values()][0].params;
+        const why = f.inputs.audioFrame('foot', 1).why;
+        return { lit, old: { boxes: op.boxes, voices: op.voices, hud: op.hud }, why };
+      });
+      ok(seen.lit > 10, `it draws targets on the demo bird song (${seen.lit} lit cells)`);
+      ok(seen.why === 'novideo', `with no video loaded it says so (${seen.why})`);
+      ok(seen.old.boxes === 0 && seen.old.voices === 1 && seen.old.hud === false, 'a project saved before keeps its bare spots');
+      ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
+      await p.ctx.close();
+    }
+
     if (!only || only === 'democlip') {
       // The leaves scene is filmed, not drawn: a short clip that ships with the app. It has to arrive, play and
       // move, stop decoding when nothing shows it, and on a phone that will not start it, say so and start on a tap.

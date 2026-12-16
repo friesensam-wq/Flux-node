@@ -1010,6 +1010,19 @@ const defs = [
           turn3d: 0.5,
           depth3d: 0.8,
           pcolor: true,
+          // like the bird-song clip: a loud chirp can throw the camera to a new angle, which the web, boxes and lattice
+          // follow because they lock onto the spots. One sound at a time: with two the web gathers into bigger balls.
+          cut3d: 0.6,
+          voices: 1,
+          // the bare spots: the web, boxes and lattice below lock onto them, and would lock onto writing too
+          follow: 0,
+          boxes: 0,
+          label: 0,
+          links: 0,
+          hud: false,
+          glow: 0,
+          back3d: 0,
+          space3d: 0,
         },
       },
       // The web is what carries the look, so it leads. Link distance decides whether it is a web at all: the

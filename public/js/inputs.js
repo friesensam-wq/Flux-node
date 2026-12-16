@@ -2,6 +2,83 @@
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const url = rel => new URL(rel, import.meta.url).href;
 
+// ---------------------------------------------------------------- a video's soundtrack, read from the file
+// Listening to a playing video through the browser's own analyser can come back as pure silence on an iPhone while
+// the video plays out loud: the sound reaches the speaker and none of it reaches the nodes. So the soundtrack is
+// decoded from the file once, and each frame's spectrum is worked out here from the samples at the point the video
+// has reached. That needs no tap and works while the video is muted. It is scaled exactly the way a Web Audio
+// analyser scales it (Blackman window, smoothing over time, -100..-30 dB onto 0..255), so every node that reads
+// sound sees the same numbers whichever way the sound arrived.
+const TRACK_RATE = 32000, // up to 16 kHz, the top of every pitch range in the app
+  FFT_N = 1024;
+let fft = null;
+function fftTables() {
+  if (fft) return fft;
+  const N = FFT_N,
+    bits = Math.log2(N),
+    rev = new Uint16Array(N),
+    cos = new Float32Array(N / 2),
+    sin = new Float32Array(N / 2),
+    win = new Float32Array(N);
+  for (let i = 0; i < N; i++) {
+    let r = 0;
+    for (let b = 0; b < bits; b++) r |= ((i >> b) & 1) << (bits - 1 - b);
+    rev[i] = r;
+    const x = i / N;
+    win[i] = 0.42 - 0.5 * Math.cos(2 * Math.PI * x) + 0.08 * Math.cos(4 * Math.PI * x);
+  }
+  for (let i = 0; i < N / 2; i++) {
+    cos[i] = Math.cos((-2 * Math.PI * i) / N);
+    sin[i] = Math.sin((-2 * Math.PI * i) / N);
+  }
+  return (fft = { rev, cos, sin, win, re: new Float32Array(N), im: new Float32Array(N) });
+}
+// One analyser frame from the samples that end at `end`, into a.f (spectrum bytes), a.td (waveform bytes) and a.rms.
+export function spectrumOf(pcm, end, a, smooth = 0.45) {
+  const N = FFT_N,
+    { rev, cos, sin, win, re, im } = fftTables();
+  for (let i = 0; i < N; i++) {
+    const j = end - N + i,
+      v = j >= 0 && j < pcm.length ? pcm[j] : 0;
+    re[rev[i]] = v * win[i];
+    im[rev[i]] = 0;
+  }
+  for (let size = 2; size <= N; size <<= 1) {
+    const half = size >> 1,
+      step = N / size;
+    for (let s = 0; s < N; s += size)
+      for (let k = 0; k < half; k++) {
+        const c = cos[k * step],
+          si = sin[k * step],
+          i = s + k,
+          j = i + half,
+          tr = re[j] * c - im[j] * si,
+          ti = re[j] * si + im[j] * c;
+        re[j] = re[i] - tr;
+        im[j] = im[i] - ti;
+        re[i] += tr;
+        im[i] += ti;
+      }
+  }
+  const sm = a.sm && a.sm.length === N / 2 ? a.sm : (a.sm = new Float32Array(N / 2)),
+    bins = Math.min(a.f.length, N / 2);
+  for (let k = 0; k < bins; k++) {
+    sm[k] = smooth * sm[k] + ((1 - smooth) * Math.hypot(re[k], im[k])) / N;
+    const db = 20 * Math.log10(sm[k] + 1e-12);
+    a.f[k] = clamp(Math.round((255 * (db + 100)) / 70), 0, 255);
+  }
+  let r = 0;
+  const M = a.td.length;
+  for (let i = 0; i < M; i++) {
+    const j = end - M + i,
+      v = j >= 0 && j < pcm.length ? pcm[j] : 0;
+    a.td[i] = clamp(Math.round(128 + v * 128), 0, 255);
+    r += v * v;
+  }
+  a.rms = Math.sqrt(r / M);
+  return a;
+}
+
 export class Inputs {
   constructor(say = () => {}) {
     this.say = say;
@@ -76,26 +153,44 @@ export class Inputs {
     this.onChange();
   }
 
+  // One sound context for the microphone and the video's sound. A phone only lets it run once a tap has started or
+  // resumed it, so it is made at the start of a tap's handler, before anything is awaited (by the time the
+  // microphone permission prompt has been answered, the tap no longer counts), and every later tap resumes it in
+  // case the phone paused it (a call, another app taking the sound, the screen locking).
+  audioCtx() {
+    if (!this.actx) this.actx = new (window.AudioContext || window.webkitAudioContext)();
+    this.resumeAudio();
+    return this.actx;
+  }
+  resumeAudio() {
+    const x = this.actx;
+    if (x && x.state !== 'running' && x.state !== 'closed') {
+      const p = x.resume?.();
+      if (p && p.catch) p.catch(() => {});
+    }
+  }
+
   async startMic() {
     if (this.mic) return;
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('This browser can’t open a microphone here.');
+    const ctx = this.audioCtx();
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
       video: false,
     });
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    this.resumeAudio();
     const src = ctx.createMediaStreamSource(stream);
     const an = ctx.createAnalyser();
     an.fftSize = 1024;
     an.smoothingTimeConstant = 0.6;
     src.connect(an);
-    this.mic = { ctx, stream, an, f: new Uint8Array(an.frequencyBinCount), td: new Uint8Array(an.fftSize) };
+    this.mic = { ctx, stream, src, an, f: new Uint8Array(an.frequencyBinCount), td: new Uint8Array(an.fftSize) };
     this.onChange();
   }
   stopMic() {
     if (!this.mic) return;
     this.mic.stream.getTracks().forEach(t => t.stop());
-    this.mic.ctx.close();
+    this.mic.src.disconnect();
     this.mic = null;
     this.onChange();
   }
@@ -141,32 +236,71 @@ export class Inputs {
 
   // One frame of sound for the Audio in signal: a 512-band spectrum (0..255 per band, like a Web Audio analyser) and its
   // loudness. kind: 'bird' (built-in bird song), 'beat' (built-in beat), 'mic', or 'foot' (the sound of a loaded video).
+  //
+  // Besides the numbers it says where the sound came from (a.route: 'demo', 'mic', 'file' for a soundtrack read
+  // from the video file, 'browser' for one heard through the browser's analyser) and, when there is none, why not
+  // (a.why: 'micoff', 'suspended', 'novideo', 'reading', 'paused', 'tap'), so a node can say so instead of going
+  // black.
   audioFrame(kind, t) {
     this._af = this._af || {};
     let a = this._af[kind];
-    if (!a) a = this._af[kind] = { f: new Uint8Array(512), td: new Uint8Array(1024), rms: 0, binHz: 48000 / 1024, t: -1, live: false };
+    if (!a)
+      a = this._af[kind] = {
+        f: new Uint8Array(512),
+        td: new Uint8Array(1024),
+        rms: 0,
+        binHz: 48000 / 1024,
+        t: -1,
+        live: false,
+        route: '',
+        why: '',
+      };
     if (a.t === t) return a;
     a.t = t;
-    if (kind === 'mic' || kind === 'foot') {
-      const src = kind === 'mic' ? this.mic : this.footSource();
-      if (!src) {
-        a.f.fill(0);
-        a.rms = 0;
-        a.live = false;
-        return a;
-      }
-      src.an.getByteFrequencyData(a.f);
-      src.an.getByteTimeDomainData(a.td);
+    a.why = '';
+    const quiet = why => {
+      a.f.fill(0);
+      a.td.fill(128);
+      a.rms = 0;
+      a.live = false;
+      a.why = why;
+      return a;
+    };
+    const read = (an, route) => {
+      an.getByteFrequencyData(a.f);
+      an.getByteTimeDomainData(a.td);
       let r = 0;
       for (let i = 0; i < a.td.length; i++) {
         const v = (a.td[i] - 128) / 128;
         r += v * v;
       }
       a.rms = Math.sqrt(r / a.td.length);
-      a.binHz = src.an.context.sampleRate / src.an.fftSize;
+      a.binHz = an.context.sampleRate / an.fftSize;
       a.live = true;
+      a.route = route;
+      // a paused context hands back the last numbers forever, or zeros: either way nothing is being heard
+      if (an.context.state !== 'running') a.why = 'suspended';
       return a;
+    };
+    if (kind === 'mic') return this.mic ? read(this.mic.an, 'mic') : quiet('micoff');
+    if (kind === 'foot') {
+      const m = this.firstVideo();
+      if (!m) return quiet('novideo');
+      this.readTrack(m);
+      if (m.track) {
+        a.route = 'file';
+        if (m.el.paused) return quiet('paused');
+        spectrumOf(m.track.pcm, Math.floor(m.el.currentTime * m.track.rate), a);
+        a.binHz = m.track.rate / FFT_N;
+        a.live = true;
+        return a;
+      }
+      if (m.trackState === 'reading') return quiet('reading');
+      // the soundtrack could not be read from the file: listen through the browser instead, which needs a tap
+      const src = this.footSource();
+      return src ? read(src.an, 'browser') : quiet('tap');
     }
+    a.route = 'demo';
     // built-in demo sounds, made up from maths so they work without a microphone
     const hz = a.binHz,
       g = (f, c, w) => Math.exp(-(((f - c) / w) ** 2)),
@@ -216,22 +350,60 @@ export class Inputs {
     a.live = true;
     return a;
   }
-  // The sound of the first loaded video: unmute it and listen to it through an analyser (must start from a tap).
+  firstVideo() {
+    for (const m of this.media.values()) if (m.kind === 'video') return m;
+    return null;
+  }
+  // Decode a loaded video's soundtrack from its file, once, in the background (see spectrumOf above). Leaves
+  // m.trackState at 'reading', then 'ok' with m.track, or 'failed' (no sound track, or a file this browser will not
+  // decode the sound of), when the browser's own analyser is the fallback.
+  readTrack(m) {
+    if (m.trackState) return;
+    const Off = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    if (!m.file || !Off || m.file.size > 400 * 1048576) {
+      m.trackState = 'failed';
+      return;
+    }
+    m.trackState = 'reading';
+    (async () => {
+      try {
+        const data = await m.file.arrayBuffer(),
+          ctx = new Off(1, 1, TRACK_RATE),
+          ab = await new Promise((res, rej) => {
+            const p = ctx.decodeAudioData(data, res, rej);
+            if (p && p.then) p.then(res, rej);
+          });
+        const n = ab.length,
+          k = ab.numberOfChannels,
+          pcm = new Float32Array(n);
+        for (let c = 0; c < k; c++) {
+          const d = ab.getChannelData(c);
+          for (let i = 0; i < n; i++) pcm[i] += d[i] / k;
+        }
+        m.track = { pcm, rate: ab.sampleRate };
+        m.trackState = 'ok';
+      } catch {
+        m.trackState = 'failed';
+      }
+    })();
+  }
+  // The sound of the first loaded video, out loud: unmute it (must start from a tap). The nodes read its sound from
+  // the file; the sound context is only made here, inside the tap, in case the file cannot be read and the browser
+  // has to listen to the playing video instead.
   async startFootSound() {
-    const m = [...this.media.values()].find(x => x.kind === 'video');
+    const m = this.firstVideo();
     if (!m) throw new Error('First load a video with sound into a Media node (Media → Load image or video…).');
-    if (!this.actx) this.actx = new (window.AudioContext || window.webkitAudioContext)();
-    const resumed = this.actx.resume();
+    this.audioCtx();
     this.footOn = true;
-    this.hookFoot(m);
+    this.readTrack(m);
     m.el.muted = false;
-    m.el.play().catch(() => {});
-    await resumed;
+    const p = m.el.play();
+    if (p && p.catch) p.catch(() => {});
     this.onChange();
   }
   hookFoot(m) {
     if (m.fa) return m.fa;
-    const ctx = this.actx,
+    const ctx = this.audioCtx(),
       src = ctx.createMediaElementSource(m.el),
       an = ctx.createAnalyser();
     an.fftSize = 1024;
@@ -241,10 +413,12 @@ export class Inputs {
     m.fa = { src, an };
     return m.fa;
   }
+  // The browser's own analyser on the playing video: only once listening was started from a tap, and only for a
+  // video whose soundtrack could not be read from the file.
   footSource() {
     if (!this.footOn || !this.actx) return null;
-    const m = [...this.media.values()].find(x => x.kind === 'video');
-    if (!m) return null;
+    const m = this.firstVideo();
+    if (!m || m.trackState !== 'failed') return null;
     if (!m.fa)
       try {
         this.hookFoot(m);
@@ -316,7 +490,7 @@ export class Inputs {
       let why = '';
       try {
         const el = await tryVideo(objectUrl, wait);
-        this.media.set(nodeId, { el, kind: 'video', name: file.name, objectUrl });
+        this.media.set(nodeId, { el, kind: 'video', name: file.name, objectUrl, file });
         return file.name;
       } catch (e) {
         why = e.message;
@@ -333,7 +507,7 @@ export class Inputs {
         try {
           const up = await assets.upload(file);
           const el = await tryVideo(up.url, 30000);
-          this.media.set(nodeId, { el, kind: 'video', name: file.name, objectUrl: null });
+          this.media.set(nodeId, { el, kind: 'video', name: file.name, objectUrl: null, file });
           return file.name;
         } catch {
           /* fall through */

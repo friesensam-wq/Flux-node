@@ -1021,9 +1021,13 @@ add({
     // genuinely near clipping contributes, so a bright picture does not turn into a warm wash.
     // Rendered at a quarter of the width and height: it is a wide soft glow, and a 30-tap pass at full
     // size every frame is real money for a difference nobody can see.
-    pre: `void main(){ vec3 s=vec3(0.); float w=0.;
-      for(int r=1;r<=3;r++){ float rad=float(r*r)*.0052, k=1./float(r);
-        for(int i=0;i<10;i++){ float a=float(i)*.6283+float(r)*.41;
+    // The ring of taps is turned, and its radius nudged, by a different amount at every pixel. With the
+    // same 30 taps everywhere, anything thin and bright - writing, wire lines, tracker boxes - came back
+    // as 30 faint copies of itself in a ring around it, which reads as ghosted text, not as a glow. Turned
+    // per pixel the copies smear into one soft halo, and the quarter-size picture smooths what is left.
+    pre: `void main(){ vec3 s=vec3(0.); float w=0.; float j=hash21(gl_FragCoord.xy)*6.2832, jr=hash21(gl_FragCoord.yx+7.3);
+      for(int r=1;r<=3;r++){ float rad=float(r*r)*.0052*(.7+.6*fract(jr+float(r)*.37)), k=1./float(r);
+        for(int i=0;i<10;i++){ float a=float(i)*.6283+float(r)*.41+j;
           vec3 t=toLin2(texture(uIn0,vUv+vec2(cos(a)/uAspect,sin(a))*rad).rgb)*p_exposure*p_exposure;
           s+=t*smoothstep(.70,1.25,max(t.r,max(t.g,t.b)))*k; w+=k; } }
       fragColor=vec4(s/max(w,1e-4)*vec3(1.,.75,.65),1.); }`,
@@ -1059,7 +1063,11 @@ void main(){
       }
       c.run('pre', s.hal, {}, { uIn0: c.ins[0]?.tex });
       c.run('main', c.out, {}, { uIn0: c.ins[0]?.tex, uHal: s.hal.tex });
-    } else c.run('main', c.out, {}, { uIn0: c.ins[0]?.tex });
+    }
+    // With no halation the glow texture is never read, but the shader still declares it, and an unbound sampler
+    // falls back to whatever texture was used last: often this node's own target, which the browser reports as a
+    // feedback loop on every frame. Bind the input there instead, which is always safe to read.
+    else c.run('main', c.out, {}, { uIn0: c.ins[0]?.tex, uHal: c.ins[0]?.tex });
   },
   dispose(st, e) {
     if (st.hal) e.free(st.hal);
@@ -1187,10 +1195,15 @@ for (const d of defs)
 // 22, so every glow in the app ran about 1.6x hot and read as a flat smear instead of a bright core
 // with a soft falloff. The spread is in pixels now, not in UV, so it no longer shrinks when the
 // preview drops resolution. Gathered on linear light, which is what makes it read as light.
-// The angles turn with the radius so the samples do not line up into spokes.
+// The angles turn with the radius so the samples do not line up into spokes. And the whole ring is turned, and
+// each radius stretched, by a different amount at every pixel: with the same 36 taps everywhere, anything thin
+// and sharp (a tracker box, a label, a hairline) came back as a ring of 36 faint copies of itself up to 19 pixels
+// out, which reads as ghosted, doubled writing rather than as glow. Turned per pixel the copies smear into one
+// soft halo.
 const OV_GLOW = `vec3 ovGlow(vec2 uv){ vec3 s=vec3(0.); float w=0.;
-  for(int r=1;r<=3;r++){ float rad=float(r*r)*2.1/uRes.y, k=1./float(r);
-    for(int i=0;i<12;i++){ float a=float(i)*.5236+float(r)*.31;
+  float j=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))*6.2832, jr=hash21(gl_FragCoord.xy+3.7);
+  for(int r=1;r<=3;r++){ float rad=float(r*r)*2.1/uRes.y*(.65+.7*fract(jr+float(r)*.618)), k=1./float(r);
+    for(int i=0;i<12;i++){ float a=float(i)*.5236+float(r)*.31+j;
       vec4 t=texture(uOv,uv+vec2(cos(a)/uAspect,sin(a))*rad); s+=toLin2(t.rgb)*t.a*k; w+=k; } }
   return toSrgb2(s/max(w,1e-4)); }`;
 function addOverlayGlow(src) {
