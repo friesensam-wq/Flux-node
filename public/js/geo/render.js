@@ -3,6 +3,7 @@
 // with no shadows or finishing, for its own little preview.
 import { perspective, ortho, lookAt, mul4, setMat, sceneTargets, shadowTarget, finishScene } from '../r3d.js';
 import { sceneBounds, tubeAlong, grid, hexRGB, I4, compose } from './core.js';
+import { drawVolumes, fireLights } from './volume.js';
 
 // ---------------------------------------------------------------- GPU copies of meshes, kept while they are in use
 const CACHE = new Map();
@@ -378,6 +379,10 @@ export function drawScene(c, scene, o) {
       if (m) items.push({ ...it, mesh: m, curve: null });
     }
   }
+  // Smoke and fire (Smoke 3D) come as boxes: framed like any object, but marched through by a ray after the
+  // solids instead of drawn as surfaces, and casting no shadow.
+  const vols = items.filter(it => it.vol),
+    solids = vols.length ? items.filter(it => !it.vol) : items;
   // A helper drawn only in a node's own preview (an effector's field) is left out of the framing, so the view
   // does not breathe as the field sweeps out past the clones and back.
   const b = sceneBounds(items.some(it => it.noFrame) ? items.filter(it => !it.noFrame) : items);
@@ -408,9 +413,11 @@ export function drawScene(c, scene, o) {
   const fwd = [-view[2], -view[6], -view[10]],
     right = [view[0], view[4], view[8]],
     upv = [view[1], view[5], view[9]];
-  // lights: up to four direct lights; sky lights add to the ambient instead
+  // lights: up to four direct lights, a fire's own flickering light after the scene's; sky lights add to the
+  // ambient instead
   const all = scene.lights.length ? scene.lights : defaultLights();
-  const direct = all.filter(l => l.kind !== 3).slice(0, 4);
+  const own = all.filter(l => l.kind !== 3),
+    direct = [...own, ...(vols.length ? fireLights(vols, 4 - Math.min(4, own.length)) : [])].slice(0, 4);
   let sky = [0.62, 0.7, 0.85],
     gnd = [0.2, 0.18, 0.17],
     amb = o.amb ?? 0.45;
@@ -457,7 +464,7 @@ export function drawScene(c, scene, o) {
 
   // draw every item with program p (main or shadow)
   const isGlass = it => matOf(it).kind === 1;
-  const drawItems = (p, shadowPass, list = items, behind = null) => {
+  const drawItems = (p, shadowPass, list = solids, behind = null) => {
     for (const it of list) {
       const m = matOf(it),
         mode = modeOf(m);
@@ -631,8 +638,30 @@ export function drawScene(c, scene, o) {
   }
   // Glass goes last, so it can show what stands behind it, bent: everything else is drawn, the picture
   // so far copied aside, and the glass drawn sampling that copy through its own surface.
-  const glass = items.filter(isGlass);
-  drawItems(pm, false, glass.length ? items.filter(it => !isGlass(it)) : items);
+  const glass = solids.filter(isGlass);
+  drawItems(pm, false, glass.length ? solids.filter(it => !isGlass(it)) : solids);
+  // smoke over the solids, before the glass, so the glass shows the smoke behind it
+  if (vols.length) {
+    drawVolumes(e, s, vols, {
+      VP,
+      eye,
+      fwd,
+      light: direct.find(l => !l.fire) || null,
+      sky: sky.map((v, k) => (gnd[k] + (v - gnd[k]) * 0.65) * amb),
+      expo: o.expo ?? 1,
+      tg,
+      W,
+      H,
+      quick,
+      out,
+      t,
+    });
+    gl.bindFramebuffer(gl.FRAMEBUFFER, quick ? (out.msActive ? out.ms.fbo : out.fbo) : tg.fbo);
+    gl.viewport(0, 0, W, H);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LESS);
+    gl.useProgram(pm.prog);
+  }
   if (glass.length) {
     let behind = null;
     if (!quick) {

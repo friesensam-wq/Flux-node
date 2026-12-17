@@ -8,8 +8,8 @@
 //  7. Blocks pack, run, publish controls, save, load and unpack,
 //  8. MIDI in reads controllers and learns, share links open safely, recordings come out as files.
 // Usage:  node tests/run.js            (needs Playwright with Chromium; no other setup)
-//         node tests/run.js nodes      (just one part: nodes, clone, cloth, pops, looks, signals, loops, shader, blocks,
-//                                       midi, share, record, touch or files)
+//         node tests/run.js nodes      (just one part: nodes, clone, cloth, smoke, pops, looks, signals, loops, shader,
+//                                       blocks, midi, share, record, touch or files)
 const http = require('http'),
   fs = require('fs'),
   path = require('path');
@@ -932,6 +932,433 @@ async function page(b, url, opts = {}) {
         `Cloth and rope: one that comes apart starts again instead of breaking the scene (${JSON.stringify(bk)})`,
       );
       ok(r.glErr === 0 && r.rendered, `Cloth and rope draw through Render 3D with no GL error (${r.glErr})`);
+      ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
+      await p.ctx.close();
+    }
+    if (!only || only === 'smoke') {
+      console.log('Smoke and fire');
+      const p = await page(b, url, { viewport: { width: 900, height: 600 } });
+      const r = await p.evaluate(async () => {
+        const f = window.__flux,
+          g = f.graph,
+          gl = f.runner.eng.gl;
+        const { popStatus } = await import('./js/pops/core.js');
+        g.cfg.height = 360;
+        f.inputs.touch.pts = [];
+        const clear = () => {
+          for (const id of [...g.nodes.keys()]) g.remove(id);
+        };
+        const run = (k = 3) => {
+          for (let i = 0; i < k; i++) f.runner.frame(1 / 30, new Set());
+        };
+        const chain = list => {
+          clear();
+          const ns = list.map(([type, params]) => g.add(type, { params: params || {} }));
+          list.forEach(([, , ins], i) => (ins || []).forEach((src, port) => src != null && g.connect(ns[src].id, ns[i].id, port)));
+          g.viewId = ns[ns.length - 1].id;
+          return ns;
+        };
+        const items = n => f.runner.res.get(n.id)?.geo?.items || [];
+        const geo = n => f.runner.res.get(n.id)?.geo || {};
+        const noteOf = n => popStatus.get(g.nodes.get(n.id))?.note || '';
+        const state = n => f.runner.states.get(n.id);
+        // a tiled grid texture read back cell by cell
+        const readGrid = (tex, N, T) => {
+          const w = N * T,
+            fb = gl.createFramebuffer(),
+            buf = new Float32Array(w * w * 4);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+          gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+          gl.readPixels(0, 0, w, w, gl.RGBA, gl.FLOAT, buf);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+          gl.deleteFramebuffer(fb);
+          return (i, j, k) =>
+            buf.subarray(
+              ((j + Math.floor(k / T) * N) * w + i + (k % T) * N) * 4,
+              ((j + Math.floor(k / T) * N) * w + i + (k % T) * N) * 4 + 4,
+            );
+        };
+        // what the smoke a node hands on holds: how much smoke, heat and fuel, where the smoke's middle is (0..1
+        // across the box each way), the biggest value, and how many cells hold something that is not a number
+        const grid = (n, each) => {
+          const it = items(n).find(it => it.vol);
+          if (!it) return null;
+          const V = it.vol,
+            N = V.N,
+            at = readGrid(V.S, N, V.T);
+          let smoke = 0,
+            heat = 0,
+            fuel = 0,
+            cx = 0,
+            cy = 0,
+            cz = 0,
+            bad = 0,
+            max = 0;
+          for (let k = 0; k < N; k++)
+            for (let j = 0; j < N; j++)
+              for (let i = 0; i < N; i++) {
+                const [s, h, fu] = at(i, j, k);
+                if (!Number.isFinite(s + h + fu)) {
+                  bad++;
+                  continue;
+                }
+                smoke += s;
+                heat += h;
+                fuel += fu;
+                max = Math.max(max, s, h, fu);
+                cx += s * i;
+                cy += s * j;
+                cz += s * k;
+                if (each) each(i, j, k, s, h, fu);
+              }
+          const c = smoke > 0 ? [cx / smoke / N, cy / smoke / N, cz / smoke / N] : [0.5, 0, 0.5];
+          return { smoke, heat, fuel, all: smoke + heat + fuel, c, bad, max, N };
+        };
+        const r3 = v => +v.toFixed(3);
+        const res = {};
+        // a fire at the bottom: it burns, and its smoke rises up the middle
+        {
+          const [s] = chain([['g3smoke', { res: 0 }]]);
+          run(20);
+          const a = grid(s);
+          run(40);
+          const b = grid(s);
+          res.rise = { y1: r3(a.c[1]), y2: r3(b.c[1]), x: r3(b.c[0]), z: r3(b.c[2]), smoke: r3(b.smoke), heat: r3(b.heat), bad: b.bad };
+        }
+        // wind blows it sideways, the way it is set to
+        {
+          const [s] = chain([['g3smoke', { res: 0, kind: 0, wind: 1.5, wturn: 90 }]]);
+          run(60);
+          const a = grid(s);
+          res.wind = { x: r3(a.c[0]), z: r3(a.c[2]) };
+        }
+        // everything turned up for five seconds: it stays finite and in bounds, the air as well as the smoke
+        {
+          const [s] = chain([['g3smoke', { res: 0, amount: 3, rise: 3, swirl: 1, turb: 1, wind: 3, speed: 2 }]]);
+          run(150);
+          const a = grid(s),
+            sim = state(s).sim,
+            vat = readGrid(sim.V[0].tex, sim.N, sim.T);
+          let vmax = 0,
+            vbad = 0;
+          for (let k = 0; k < sim.N; k++)
+            for (let j = 0; j < sim.N; j++)
+              for (let i = 0; i < sim.N; i++) {
+                const v = vat(i, j, k),
+                  m = Math.hypot(v[0], v[1], v[2]);
+                if (!Number.isFinite(m)) vbad++;
+                else vmax = Math.max(vmax, m);
+              }
+          res.wild = { bad: a.bad, max: r3(a.max), vbad, vmax: r3(vmax / sim.N), smoke: r3(a.smoke) };
+        }
+        // Start again empties it; Start again every second does it by the clock
+        {
+          const [s] = chain([['g3smoke', { res: 0 }]]);
+          run(40);
+          const before = grid(s).all;
+          g.nodes.get(s.id).params.restart = true;
+          run(1);
+          res.restart = { before: r3(before), after: r3(grid(s).all) };
+          const [s2] = chain([['g3smoke', { res: 0, every: 1 }]]);
+          run(25);
+          const a1 = grid(s2).all;
+          run(7);
+          const a2 = grid(s2).all;
+          run(25);
+          res.restart.every = [a1, a2, grid(s2).all].map(r3);
+        }
+        // a ball in the second port: the smoke goes round it and on up, and none is ever inside it
+        {
+          const ns = chain([
+            ['g3sphere', { r: 0.5 }],
+            ['g3smoke', { res: 0, kind: 0, amount: 1.5, rise: 2 }, [null, 0]],
+          ]);
+          run(150);
+          const st = state(ns[1]),
+            cell = st.size / 32;
+          let inside = 0,
+            above = 0;
+          const a = grid(ns[1], (i, j, k, s) => {
+            const x = st.lo[0] + (i + 0.5) * cell,
+              y = st.lo[1] + (j + 0.5) * cell,
+              z = st.lo[2] + (k + 0.5) * cell;
+            if (Math.hypot(x, y, z) < 0.45) inside += s;
+            if (y > 0.6) above += s;
+          });
+          res.ball = { inside: r3(inside), above: r3(above), smoke: r3(a.smoke), items: items(ns[1]).length };
+        }
+        // a ring plugged into the first port burns from its surface; with nothing plugged in, it says so and
+        // makes a fire at the bottom instead
+        {
+          const ns = chain([
+            ['g3torus', { r: 1, th: 0.32 }],
+            ['g3smoke', { res: 0, src: 1, kind: 0 }, [0]],
+          ]);
+          run(10);
+          const st = state(ns[1]),
+            sim = st.sim,
+            cell = st.size / sim.N,
+            eat = readGrid(sim.E.tex, sim.N, sim.T);
+          let on = 0,
+            off = 0;
+          for (let k = 0; k < sim.N; k++)
+            for (let j = 0; j < sim.N; j++)
+              for (let i = 0; i < sim.N; i++) {
+                const e = eat(i, j, k)[0];
+                if (!(e > 0)) continue;
+                const x = st.lo[0] + (i + 0.5) * cell,
+                  y = st.lo[1] + (j + 0.5) * cell,
+                  z = st.lo[2] + (k + 0.5) * cell,
+                  d = Math.abs(Math.hypot(Math.hypot(x, z) - 1, y) - 0.32);
+                if (d < cell * 1.5) on += e;
+                else off += e;
+              }
+          const a = grid(ns[1]);
+          res.burn = { on: r3(on), off: r3(off), smoke: r3(a.smoke), note: noteOf(ns[1]), items: items(ns[1]).length };
+          const [s2] = chain([['g3smoke', { res: 0, src: 1 }]]);
+          run(3);
+          res.burn.noshape = noteOf(s2);
+          res.burn.fireInstead = r3(grid(s2).all);
+        }
+        // from a finger: nothing until it touches, then smoke where it is; Render 3D leaves dragging to it meanwhile
+        {
+          const ns = chain([
+            ['g3smoke', { res: 0, src: 2, kind: 0 }],
+            ['g3render', {}, [0]],
+          ]);
+          run(5);
+          const n0 = noteOf(ns[0]),
+            none = grid(ns[0]).all,
+            before = !!geo(ns[0]).fingerBusy;
+          f.inputs.touch.pts = [{ x: 0.25, y: 0.5 }];
+          run(15);
+          const a = grid(ns[0]),
+            busy = !!geo(ns[0]).fingerBusy,
+            n1 = noteOf(ns[0]);
+          f.inputs.touch.pts = [];
+          run(1);
+          res.finger = { n0, n1, none, before, smoke: r3(a.smoke), x: r3(a.c[0]), busy, after: !!geo(ns[0]).fingerBusy };
+        }
+        // Render 3D draws the smoke, and something solid in front of it hides it: a glowing white board held up
+        // in front of half the plume looks the same with the smoke on as with it off
+        {
+          const shot = amount => {
+            const ns = chain([
+              ['g3smoke', { res: 0, kind: 0, amount, dens: 2.5 }],
+              ['g3box', { w: 0.6, h: 4, d: 0.1 }],
+              ['g3mat', { kind: 2, col: '#ffffff', emit: 1 }, [1]],
+              ['g3xform', { tx: -0.3, tz: 2.2 }, [2]],
+              ['g3merge', {}, [0, 3]],
+              ['g3cam', { move: 2, turn: 0, height: 0, dist: 7 }, [4]],
+              ['g3render', { floor: false, grain: 0, vig: 0, glow: 0, fog: 0, dof: 0 }, [5]],
+            ]);
+            while (gl.getError()) {}
+            run(60);
+            const err = gl.getError(),
+              rt = f.runner.res.get(ns[6].id);
+            return { px: f.runner.eng.readSmall(rt, rt.w, rt.h, {}), w: rt.w, h: rt.h, err };
+          };
+          const off = shot(0),
+            on = shot(1.5),
+            { w, h } = on;
+          // the board, from the picture without smoke, shrunk by two pixels so its soft edges don't count
+          const lum = (px, i) => px[i * 4] + px[i * 4 + 1] + px[i * 4 + 2];
+          const board = i => {
+            const x = i % w,
+              y = (i / w) | 0;
+            if (x < 2 || y < 2 || x >= w - 2 || y >= h - 2) return false;
+            for (const d of [0, -2, 2, -2 * w, 2 * w]) if (lum(off.px, i + d) < 700) return false;
+            return true;
+          };
+          let inBoard = 0,
+            boardDiff = 0,
+            outDiff = 0;
+          for (let i = 0; i < w * h; i++) {
+            const d = Math.abs(lum(on.px, i) - lum(off.px, i));
+            if (board(i)) (inBoard++, (boardDiff = Math.max(boardDiff, d)));
+            else outDiff = Math.max(outDiff, d);
+          }
+          res.hide = { inBoard, boardDiff, outDiff, err: on.err || off.err };
+        }
+        // a fire gives off its own flickering light, which Render 3D adds after the scene's own: it lights the floor
+        // round it, it goes with every copy of the fire, and smoke alone, or a fire told not to, gives none. Its
+        // flame glows warm, yellow in the middle, and a gas flame glows blue.
+        {
+          const { fireLights } = await import('./js/geo/volume.js');
+          const lightsOf = n => fireLights(items(n).filter(it => it.vol));
+          const shot = (p, k = 45) => {
+            const ns = chain([
+              ['g3smoke', { res: 0, kind: 2, ...p }],
+              ['g3light', { kind: 0, power: 0.15, shadow: false }, [0]],
+              ['g3cam', { move: 2, turn: 0, height: 25, dist: 6 }, [1]],
+              ['g3render', { bgmode: 0, bg: '#000000', grain: 0, vig: 0, glow: 0, fog: 0, dof: 0 }, [2]],
+            ]);
+            run(k);
+            const rt = f.runner.res.get(ns[3].id),
+              px = f.runner.eng.readSmall(rt, rt.w, rt.h, {}),
+              w = rt.w,
+              h = rt.h,
+              rows = (h / 5) | 0;
+            // the floor in front of the fire: the bottom fifth of the picture (the first rows read back)
+            let floor = 0;
+            for (let i = 0; i < w * rows; i++) floor += px[i * 4] + px[i * 4 + 1] + px[i * 4 + 2];
+            // the colour of the brightest few pixels in a hundred: the flame
+            const order = Array.from({ length: w * h }, (_, i) => i).sort(
+              (a, b) => px[b * 4] + px[b * 4 + 1] + px[b * 4 + 2] - (px[a * 4] + px[a * 4 + 1] + px[a * 4 + 2]),
+            );
+            const top = order.slice(0, Math.max(20, ((w * h) / 50) | 0)),
+              hot = [0, 1, 2].map(c => r3(top.reduce((a, i) => a + px[i * 4 + c], 0) / top.length));
+            return { floor: r3(floor / (w * rows)), hot, lights: lightsOf(ns[0]), ns };
+          };
+          const on = shot({}),
+            l0 = on.lights.map(l => l.col);
+          run(6);
+          const l1 = lightsOf(on.ns[0]).map(l => l.col),
+            box = on.lights[0] ? on.lights[0].pos.every(v => Number.isFinite(v) && Math.abs(v) < 1.5) : false,
+            flicker = l0.length === 1 && l1.length === 1 ? r3(Math.abs(l0[0][0] - l1[0][0])) : -1;
+          const off = shot({ light: false }),
+            blue = shot({ flame: 1 }),
+            smoke = shot({ kind: 0 }, 10);
+          const cl = chain([
+            ['g3smoke', { res: 0, kind: 2 }],
+            ['g3clone', { layout: 1 }, [0]],
+            ['g3render', {}, [1]],
+          ]);
+          run(30);
+          const cv = items(cl[1]).find(it => it.vol),
+            copies = cv?.inst ? cv.inst.length / 16 : 0,
+            cls = fireLights([cv].filter(Boolean)),
+            apart = new Set(cls.map(l => l.pos.map(v => v.toFixed(2)).join())).size;
+          res.firelight = {
+            n: on.lights.length,
+            kind: on.lights[0]?.kind,
+            fire: !!on.lights[0]?.fire,
+            box,
+            col: on.lights[0] ? on.lights[0].col.map(r3) : null,
+            flicker,
+            floorOn: on.floor,
+            floorOff: off.floor,
+            nOff: off.lights.length,
+            nSmoke: smoke.lights.length,
+            copies,
+            copyLights: cls.length,
+            apart,
+            err: gl.getError(),
+          };
+          res.flamecol = { fire: on.hot, gas: blue.hot };
+        }
+        // tools after it carry the smoke along without reshaping it: moved by Transform 3D, left alone by a twist,
+        // subdividing and pushing faces out, and copied as smoke by a Cloner, all through Render 3D
+        {
+          const ns = chain([
+            ['g3smoke', { res: 0 }],
+            ['g3xform', { tx: 2 }, [0]],
+            ['g3twist', {}, [1]],
+            ['g3subdiv', {}, [2]],
+            ['g3extrude', {}, [3]],
+            ['g3render', {}, [4]],
+          ]);
+          while (gl.getError()) {}
+          run(5);
+          const src = items(ns[0])[0],
+            out = items(ns[4]).find(it => it.vol),
+            kept = !!out && out.vol === state(ns[0]).vol && out.mesh === src.mesh,
+            moved = out ? r3(out.xf[12]) : null;
+          const cl = chain([
+            ['g3smoke', { res: 0 }],
+            ['g3clone', { layout: 1 }, [0]],
+            ['g3render', {}, [1]],
+          ]);
+          run(5);
+          const ci = items(cl[1]);
+          res.tools = {
+            kept,
+            moved,
+            clones: ci.length === 1 && !!ci[0].vol && !!ci[0].inst && ci[0].inst.length / 16 > 1,
+            err: gl.getError(),
+          };
+        }
+        // removing it frees what it made without trouble
+        {
+          chain([
+            ['g3smoke', { res: 1 }],
+            ['g3render', {}, [0]],
+          ]);
+          run(3);
+          clear();
+          run(2);
+          res.freed = gl.getError();
+        }
+        return res;
+      });
+      const rs = r.rise;
+      ok(
+        rs.smoke > 5 && rs.heat > 5 && rs.bad === 0 && rs.y2 > rs.y1 + 0.05 && Math.abs(rs.x - 0.5) < 0.12 && Math.abs(rs.z - 0.5) < 0.12,
+        `Smoke 3D: a fire at the bottom burns, and its smoke rises up the middle (${JSON.stringify(rs)})`,
+      );
+      ok(
+        r.wind.x > 0.6 && Math.abs(r.wind.z - 0.5) < 0.15,
+        `Smoke 3D: the wind blows the smoke the way it is set to (${JSON.stringify(r.wind)})`,
+      );
+      const wl = r.wild;
+      ok(
+        wl.bad === 0 && wl.vbad === 0 && wl.max <= 4.001 && wl.vmax <= 2.51 && wl.smoke > 0,
+        `Smoke 3D: everything turned up for five seconds, the smoke and the air stay finite and in bounds (${JSON.stringify(wl)})`,
+      );
+      const rr = r.restart;
+      ok(rr.before > 50 && rr.after < rr.before * 0.05, `Smoke 3D: Start again empties it (${JSON.stringify(rr)})`);
+      ok(
+        rr.every[0] > 20 && rr.every[1] < rr.every[0] * 0.2 && rr.every[2] > 20,
+        `Smoke 3D: Start again every second empties it by the clock (${JSON.stringify(rr.every)})`,
+      );
+      const bl = r.ball;
+      ok(
+        bl.inside === 0 && bl.above > 0.5 && bl.items === 2,
+        `Smoke 3D: smoke goes round a ball in its second port and on up, and none gets inside it (${JSON.stringify(bl)})`,
+      );
+      const bn = r.burn;
+      ok(
+        bn.on > 50 && bn.off < bn.on * 0.02 && bn.smoke > 0.5 && bn.note === '' && bn.items === 2,
+        `Smoke 3D: a ring plugged in burns from its surface (${JSON.stringify(bn)})`,
+      );
+      ok(
+        bn.noshape === 'noshape' && bn.fireInstead > 0,
+        `Smoke 3D: set to burn a shape with none plugged in, it says so and makes a fire instead (${JSON.stringify(bn)})`,
+      );
+      const fg = r.finger;
+      ok(
+        fg.n0 === 'finger' && fg.none === 0 && !fg.before && fg.smoke > 1 && fg.x < 0.4 && fg.busy && fg.n1 === '' && !fg.after,
+        `Smoke 3D: from a finger, smoke comes where it touches, and Render 3D leaves dragging to it (${JSON.stringify(fg)})`,
+      );
+      const fl = r.firelight;
+      ok(
+        fl.n === 1 && fl.kind === 1 && fl.fire && fl.box && fl.col.every(v => v > 0) && fl.flicker > 0 && fl.err === 0,
+        `Smoke 3D: a fire gives off a flickering light from the heart of its flames (${JSON.stringify(fl)})`,
+      );
+      ok(
+        fl.floorOn > fl.floorOff * 1.25 + 1 && fl.nOff === 0 && fl.nSmoke === 0,
+        `Smoke 3D: the fire's light lights the floor round it, and turned off, or smoke alone, gives none (${JSON.stringify(fl)})`,
+      );
+      ok(
+        fl.copyLights === Math.min(4, fl.copies) && fl.copies > 1 && fl.apart === fl.copyLights,
+        `Smoke 3D: every copy of a fire gives off its own light, where that copy stands (${JSON.stringify(fl)})`,
+      );
+      const fc = r.flamecol;
+      ok(
+        fc.fire[0] > fc.fire[1] && fc.fire[1] > fc.fire[2] && fc.fire[0] > 120 && fc.gas[2] > fc.gas[0] && fc.gas[2] > 60,
+        `Render 3D: fire glows warm and gas flame glows blue (${JSON.stringify(fc)})`,
+      );
+      const hd = r.hide;
+      ok(
+        hd.err === 0 && hd.inBoard > 200 && hd.boardDiff <= 6 && hd.outDiff > 40,
+        `Render 3D: draws the smoke, and something solid in front of it hides it (${JSON.stringify(hd)})`,
+      );
+      const tl = r.tools;
+      ok(
+        tl.kept && tl.moved === 2 && tl.clones && tl.err === 0,
+        `Smoke 3D: Transform moves it, Twist, Subdivide and Extrude leave it as it is, and a Cloner copies it (${JSON.stringify(tl)})`,
+      );
+      ok(r.freed === 0, `Smoke 3D: removing it frees what it made (${r.freed})`);
       ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
       await p.ctx.close();
     }

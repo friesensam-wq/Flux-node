@@ -138,10 +138,13 @@ function deformer(type, label, desc, params, keys, moving, fn) {
         P = c.P,
         t = c.t;
       const made = cachedScene(c, g, keys, moving(P), () => {
-        // every item's points in the scene's own space; for a set of copies, where each copy stands
-        const world = g.items.map(it => (it.inst ? copyPlaces(it) : it.mesh ? baked(it) : bakeCurve(it)));
-        const b = world.length ? boundsOf(concat(world)) : null;
+        // every item's points in the scene's own space; for a set of copies, where each copy stands (smoke from
+        // Smoke 3D can't be bent, so it stays as it is and doesn't count)
+        const world = g.items.map(it => (it.vol ? null : it.inst ? copyPlaces(it) : it.mesh ? baked(it) : bakeCurve(it))),
+          some = world.filter(Boolean);
+        const b = some.length ? boundsOf(concat(some)) : null;
         const items = g.items.map((it, i) => {
+          if (it.vol) return it;
           const pts = world[i];
           if (it.inst) {
             // the copies move as a whole (a twisted grid of cubes twists), each copy keeping its own shape
@@ -389,7 +392,7 @@ add({
     const made = cachedScene(c, g, ['levels', 'round', 'soft'], false, () => ({
       ...g,
       items: g.items.map(it => {
-        if (!it.mesh) return it;
+        if (!it.mesh || it.vol) return it;
         let m = it.mesh,
           lv = Math.round(P.levels);
         while (lv > 0 && m.t * 4 > 600000) lv--;
@@ -558,6 +561,7 @@ add({
     const made = cachedScene(c, g, ['depth', 'vary', 'inset', 'speed', 'seed'], P.speed > 0, () => ({
       ...g,
       items: g.items.map((it, i) => {
+        if (it.vol) return it;
         if (it.mesh) return { ...it, mesh: { ...pushFaces(it.mesh, P, t, P.seed * 3.1), slot: slotOf(c, i) } };
         if (it.curve) return { ...it, curve: null, mesh: { ...extrudeCurve(it.curve.pts, it.curve.closed, P), slot: slotOf(c, i) } };
         return it;
@@ -748,6 +752,8 @@ export function pointsOf(scene, every) {
     out.push({ p, n });
   };
   for (const it of scene.items) {
+    // smoke has no points of its own, only the corners of the box it fills
+    if (it.vol) continue;
     if (it.inst) {
       for (let i = 0; i < it.inst.length; i += 16) {
         const M = mul(it.xf, it.inst.subarray(i, i + 16));

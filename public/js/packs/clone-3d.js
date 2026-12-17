@@ -437,6 +437,8 @@ function surfaceSamples(g, count, seed) {
     spots = [];
   let area = 0;
   for (const it of g.items) {
+    // smoke has no surface, only the box it fills
+    if (it.vol) continue;
     if (it.inst) {
       for (let i = 0; i < it.inst.length; i += 16) {
         const M = mul(it.xf, it.inst.subarray(i, i + 16));
@@ -789,7 +791,10 @@ add({
     }
     // the materials are the ones coming in now, so a Material before the Cloner can change while the clones stay
     const items = [];
-    objs.forEach((it, m) => st.arrs[m] && items.push({ mesh: it.mesh, mat: it.mat, xf: I4(), ...st.arrs[m] }));
+    // (smoke from Smoke 3D stays smoke: each clone is a copy of the same smoke)
+    objs.forEach(
+      (it, m) => st.arrs[m] && items.push({ mesh: it.mesh, mat: it.mat, ...(it.vol ? { vol: it.vol } : {}), xf: I4(), ...st.arrs[m] }),
+    );
     show(c, { ...(g || emptyScene()), items });
   },
 });

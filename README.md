@@ -88,6 +88,19 @@ link that opens live for anyone. Everything runs on the device with WebGL 2; not
     can start again by hand or every few seconds by the clock. They work by position-based dynamics: points that move
     on by their own speed, pulled back into shape by their lengths a few times a frame, with air pressing on every
     triangle. Looks: Flag in the wind, Picture on cloth, String lights.
+  - **Smoke and fire** (`js/packs/smoke-3d.js`, `js/geo/volume.js`). Smoke 3D fills a box with real 3D smoke, fire, or
+    both. It comes from a fire at the bottom, from a shape or line plugged into its first port, which then burns all
+    over, or from your finger. It rises with the heat, curls, swirls and tumbles, drifts in the wind, and flows round
+    whatever is plugged into its second port. Flames glow the way fire does, by their temperature: deep red at the
+    edges, then orange, then a yellow-white middle many times brighter. Their edges are crisp, and they burn in
+    licking tongues finer than the grid, drawn from detail that moves with the flames. The fire gives off its own
+    flickering light, which Render 3D adds to the scene, so it lights the things round it and its own smoke. Flames
+    can also be a blue gas flame, magic, or the smoke's own colour glowing. Render 3D lights the smoke with the
+    scene's first light, so thick smoke shades itself, and the smoke gets the same fine wisps (they can be turned off
+    on a slow phone). Drag a finger across the screen to stir it. It is a stable-fluids solver that runs on the
+    graphics chip on a 32, 48 or 64-cell grid, and Render 3D draws it by marching rays through the box, so solid
+    things hide it and it hides solid things. Transform, the shape tools and the Cloner move and copy it like any
+    other object. Looks: Campfire, Smoke past a ball, Gas ring.
 
 ## Run it
 
@@ -115,7 +128,7 @@ empty, deploy command `npx wrangler deploy`, root directory `/`.
 ## Tests
 
 ```
-npm test             # or: node tests/run.js [nodes|clone|cloth|pops|looks|signals|loops|shader|blocks|midi|share|record|touch|files]
+npm test             # or: node tests/run.js [nodes|clone|cloth|smoke|pops|looks|signals|loops|shader|blocks|midi|share|record|touch|files]
 ```
 
 Runs the site in headless Chromium (needs Playwright) and checks that:
@@ -126,6 +139,9 @@ Runs the site in headless Chromium (needs Playwright) and checks that:
   what they say;
 - cloth falls and comes to rest over a ball, hangs without stretching, starts again by hand and by the clock, and
   follows a finger; rope sags smoothly between its ends without buckling, drapes over a box, and a coil keeps its turns;
+- smoke rises, drifts downwind, flows round a ball without getting inside it, comes off a burning shape's surface,
+  follows a finger, stays finite under extreme settings, starts again by hand and by the clock, hides behind solid
+  things in Render 3D, survives the shape tools and the Cloner, and frees its memory when deleted;
 - particles fall under gravity, collide, die in a kill area, join with Multi spawn, flow as FLIP fluid, and shading
   doesn't pile up from frame to frame;
 - signal chains, feedback loops and formulas work;
@@ -146,8 +162,8 @@ The website lives in `public/`; paths below are inside it.
 | `index.html` | The page and all of its CSS (kept inline so the claude.ai preview can show it) |
 | `js/main.js` | App start-up: wires the editor, renderer, inputs, toolbar, phone modes and saving together |
 | `js/engine.js` | Thin WebGL 2 layer: render targets, shader programs, full-screen passes |
-| `js/geo/core.js`, `js/geo/render.js`, `js/geo/models.js` | The 3D build kit's scene (objects, copies, curves, materials, lights, camera), its renderer, and 3D model import |
-| `js/packs/build-3d.js`, `js/packs/build-3d-tools.js`, `js/packs/clone-3d.js`, `js/packs/cloth-3d.js` | The 3D build nodes: shapes, Transform, Merge, Material, Camera, Light and Render 3D; the shape tools; the Cloner and its effectors; Cloth 3D and Rope 3D |
+| `js/geo/core.js`, `js/geo/render.js`, `js/geo/models.js`, `js/geo/volume.js` | The 3D build kit's scene (objects, copies, curves, materials, lights, camera), its renderer, 3D model import, and the ray marcher that draws smoke and fire |
+| `js/packs/build-3d.js`, `js/packs/build-3d-tools.js`, `js/packs/clone-3d.js`, `js/packs/cloth-3d.js`, `js/packs/smoke-3d.js` | The 3D build nodes: shapes, Transform, Merge, Material, Camera, Light and Render 3D; the shape tools; the Cloner and its effectors; Cloth 3D and Rope 3D; Smoke 3D |
 | `js/r3d.js` | Spectra's own 3D renderer: camera and light maths, instanced shapes, lit materials with real shadows, and the finishing chain (contact shadows, depth blur, glow, filmic tone mapping, edge smoothing). Used by the 3D instancing node in `js/packs/instance-3d.js` |
 | `js/graph.js` | The graph model (nodes, cables, signal bindings, Block insides), undo history, and the per-frame runner |
 | `js/editor.js` | The node map: touch and mouse interaction, menus, the settings panel |

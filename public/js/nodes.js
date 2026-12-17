@@ -34,6 +34,7 @@ import { BUILD3D_NODES } from './packs/build-3d.js';
 import { BUILD3D_TOOLS } from './packs/build-3d-tools.js';
 import { CLONE3D_NODES } from './packs/clone-3d.js';
 import { CLOTH3D_NODES } from './packs/cloth-3d.js';
+import { SMOKE3D_NODES } from './packs/smoke-3d.js';
 export { R, S, C, B, T, G, CATS, HEADER, WRAPS, paramDecls, composeFrag, BLEND_MODES };
 
 const GLSL_BLUR = hv => `
@@ -1111,6 +1112,7 @@ for (const d of BUILD3D_NODES) add(d);
 for (const d of BUILD3D_TOOLS) add(d);
 for (const d of CLONE3D_NODES) add(d);
 for (const d of CLOTH3D_NODES) add(d);
+for (const d of SMOKE3D_NODES) add(d);
 
 // Every plain generator gets an optional picture port: plug footage in and the generator can blend with it, warp it or mask it.
 for (const d of defs)

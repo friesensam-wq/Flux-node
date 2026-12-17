@@ -1650,6 +1650,103 @@ defs.push(
   },
 );
 
+// Three Looks built round Smoke 3D
+defs.push(
+  {
+    name: 'Campfire',
+    note: 'A fire burning on crossed logs at night. Smoke 3D works out the flames and their smoke in 3D, and the fire gives off its own flickering light, which picks out the logs, the ground and the smoke above it. Drag a finger across the screen to stir it. Open Smoke 3D for its other presets: a candle, a chimney in the wind, steam, a magic flame.',
+    nodes: [
+      { k: 'sm', type: 'g3smoke', col: 0, row: 0, p: { size: 2, width: 0.55 } },
+      { k: 'xs', type: 'g3xform', col: 1, row: 0, in: ['sm'], p: { ty: 0.9 } },
+      { k: 'lg', type: 'g3tube', col: 0, row: 1.2, p: { rt: 0.085, rb: 0.1, h: 1.25, sides: 14 } },
+      { k: 'xl', type: 'g3xform', col: 1, row: 1.2, in: ['lg'], p: { rz: 90, ty: -0.04 } },
+      { k: 'cp', type: 'g3copy', col: 2, row: 1.2, in: ['xl'], p: { count: 3, tx: 0, ry: 60 } },
+      { k: 'ml', type: 'g3mat', col: 3, row: 1.2, in: ['cp'], p: { kind: 0, col: '#33241b', rough: 0.95 } },
+      { k: 'mg', type: 'g3merge', col: 4, row: 0.6, in: ['xs', 'ml'] },
+      {
+        k: 'mo',
+        type: 'g3light',
+        col: 5,
+        row: 0.6,
+        in: ['mg'],
+        p: { kind: 0, col: '#8fa6ff', power: 0.35, turn: -40, height: 35, shadow: false },
+      },
+      { k: 'ca', type: 'g3cam', col: 6, row: 0.6, in: ['mo'], p: { move: 0, speed: 6, turn: 20, height: 10, dist: 4, ly: 0.65, lens: 40 } },
+      {
+        k: 'rn',
+        type: 'g3render',
+        col: 7,
+        row: 0.6,
+        in: ['ca'],
+        p: { bg: '#040508', bg2: '#10141d', floorc: '#0f0c0a', amb: 0.12, glow: 0.7, gthr: 0.9, fog: 0.1, vig: 0.45, refl: 0.2 },
+      },
+      { k: 'out', type: 'output', col: 8, row: 0.6, in: ['rn'] },
+    ],
+  },
+  {
+    name: 'Smoke past a ball',
+    note: 'Smoke rising from the floor meets a chrome ball and flows round it, curling as it goes: Smoke 3D treats whatever is plugged into its second port as solid. Plug other shapes in there, or move the ball with its Transform.',
+    nodes: [
+      { k: 'sp', type: 'g3sphere', col: 0, row: 1.2, p: { r: 0.4, seg: 48 } },
+      { k: 'xb', type: 'g3xform', col: 1, row: 1.2, in: ['sp'], p: { tx: 0.12, ty: -0.35 } },
+      { k: 'mb', type: 'g3mat', col: 2, row: 1.2, in: ['xb'], p: { kind: 0, col: '#d9dce2', rough: 0.18, metal: 1 } },
+      {
+        k: 'sm',
+        type: 'g3smoke',
+        col: 3,
+        row: 0.6,
+        in: [null, 'mb'],
+        p: { kind: 0, width: 0.45, amount: 1.4, rise: 1.8, fade: 0.6, swirl: 0.85, turb: 0.35, col: '#e8eaee', dens: 1.3, shade: 1.2 },
+      },
+      {
+        k: 'li',
+        type: 'g3light',
+        col: 4,
+        row: 0.6,
+        in: ['sm'],
+        p: { kind: 0, col: '#ffffff', power: 2, turn: 60, height: 35, shsoft: 0.5 },
+      },
+      {
+        k: 'ca',
+        type: 'g3cam',
+        col: 5,
+        row: 0.6,
+        in: ['li'],
+        p: { move: 1, swing: 50, speed: 6, turn: 15, height: 14, dist: 5, ly: 0.1, lens: 40 },
+      },
+      { k: 'rn', type: 'g3render', col: 6, row: 0.6, in: ['ca'], p: { glow: 0.3, amb: 0.35, refl: 0.8, vig: 0.35 } },
+      { k: 'out', type: 'output', col: 7, row: 0.6, in: ['rn'] },
+    ],
+  },
+  {
+    name: 'Gas ring',
+    note: 'A ring of blue gas flames, like a stove burner: a thin Torus plugged into Smoke 3D burns all round its surface. Plug any shape or line in instead to set it alight, or switch the flame to Fire or Magic.',
+    nodes: [
+      { k: 'to', type: 'g3torus', col: 0, row: 0, p: { r: 0.8, th: 0.07, seg: 64 } },
+      { k: 'mt', type: 'g3mat', col: 1, row: 0, in: ['to'], p: { kind: 0, col: '#3a3d44', rough: 0.35, metal: 1 } },
+      {
+        k: 'sm',
+        type: 'g3smoke',
+        col: 2,
+        row: 0,
+        in: ['mt'],
+        p: { src: 1, kind: 2, flame: 1, amount: 0.6, tall: 0.45, rise: 1.2, swirl: 0.25, turb: 0.15, size: 2.4, glow: 1.4 },
+      },
+      { k: 'li', type: 'g3light', col: 3, row: 0, in: ['sm'], p: { kind: 0, col: '#d6e0ff', power: 0.8, turn: 30, height: 55 } },
+      { k: 'ca', type: 'g3cam', col: 4, row: 0, in: ['li'], p: { move: 0, speed: 8, height: 35, dist: 3.4, ly: 0.2, lens: 40 } },
+      {
+        k: 'rn',
+        type: 'g3render',
+        col: 5,
+        row: 0,
+        in: ['ca'],
+        p: { bg: '#030407', bg2: '#0c1018', amb: 0.15, glow: 0.9, gthr: 0.8, vig: 0.45 },
+      },
+      { k: 'out', type: 'output', col: 6, row: 0, in: ['rn'] },
+    ],
+  },
+);
+
 export const LOOKS = defs.map(d => ({
   name: d.name,
   note: d.note,

@@ -117,6 +117,8 @@ function freeColour(e, s) {
   const gl = e.gl;
   if (s.tg) {
     gl.deleteFramebuffer(s.tg.fbo);
+    // smoke's way of drawing into the colour alone (geo/volume.js)
+    if (s.tg.vfbo) gl.deleteFramebuffer(s.tg.vfbo);
     gl.deleteTexture(s.tg.col);
     gl.deleteTexture(s.tg.gb);
     gl.deleteRenderbuffer(s.tg.rb);
@@ -133,7 +135,12 @@ export function freeSceneTargets(e, s) {
     if (s.sh.cb) gl.deleteRenderbuffer(s.sh.cb);
     s.sh = null;
   }
-  for (const k of ['q1', 'q2']) if (s[k]) (e.free(s[k]), (s[k] = null));
+  for (const k of ['q1', 'q2', 'behind']) if (s[k]) (e.free(s[k]), (s[k] = null));
+  // the light through each block of smoke (geo/volume.js)
+  if (s.volL) {
+    for (const L of s.volL.values()) e.free(L);
+    s.volL = null;
+  }
 }
 // Depth picture seen from the key light, for real shadows.
 export function shadowTarget(e, s, size) {

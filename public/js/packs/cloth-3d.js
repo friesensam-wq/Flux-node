@@ -48,7 +48,7 @@ function show(c, scene) {
 }
 // The time since the last frame: none on the first, and never more than a twentieth of a second, so a slow frame,
 // or coming back to a node that was not drawn for a while, does not throw everything about.
-function stepTime(c) {
+export function stepTime(c) {
   const st = c.state,
     dt = st.lt === undefined ? 0 : Math.min(1 / 20, Math.max(0, c.t - st.lt));
   st.lt = c.t;
@@ -56,7 +56,7 @@ function stepTime(c) {
 }
 // "Start again" starts again when it is switched on, and "Start again every" does it by the clock (a slider,
 // so a signal such as a beat or an LFO can drive it too)
-function restarted(c) {
+export function restarted(c) {
   const st = c.state,
     on = !!c.P.restart,
     every = c.P.every || 0;
@@ -111,13 +111,14 @@ function makeBody(pos, pairs, kinds) {
 
 // What it falls on: a ball or a box round each object in a scene, or round each copy of one (up to 200). Left to
 // choose, a ball goes round things about as wide as they are tall and deep whose corners stick out no further than
-// their sides (a sphere, a blob), and a box round everything else.
-function collidersOf(g, mode) {
+// their sides (a sphere, a blob), and a box round everything else. Smoke (Smoke 3D) is nothing to fall on. Smoke 3D
+// uses this too, for what its smoke flows round.
+export function collidersOf(g, mode) {
   const out = [];
   if (!g) return out;
   for (const it of g.items) {
     const m = it.mesh;
-    if (!m) continue;
+    if (!m || it.vol) continue;
     const b0 = m.bounds,
       e = [b0.hi[0] - b0.lo[0], b0.hi[1] - b0.lo[1], b0.hi[2] - b0.lo[2]],
       big = Math.max(e[0], e[1], e[2]),
@@ -778,12 +779,14 @@ add({
       st = c.state,
       g = sceneOf(c.ins[0]),
       g2 = sceneOf(c.ins[1]),
-      own = !!g && g.items.some(it => it.mesh),
+      // (smoke from Smoke 3D passes through: it is no sheet)
+      sheet = it => it.mesh && !it.vol,
+      own = !!g && g.items.some(sheet),
       src = own ? g : { ...emptyScene(), ...(g || {}), items: [FLAG, ...(g ? g.items : [])] },
       dt = stepTime(c),
       cols = collidersOf(g2, P.cshape | 0);
     // one cloth for each shape coming in, made again when the shapes change, or on Start again
-    const key = src.items.map(it => (it.mesh ? it.mesh.idx.length + ':' + it.mesh.n : '-')).join('|');
+    const key = src.items.map(it => (sheet(it) ? it.mesh.idx.length + ':' + it.mesh.n : '-')).join('|');
     if (restarted(c) || st.key !== key || !st.bodies) {
       st.key = key;
       st.bodies = new Map();
@@ -791,7 +794,7 @@ add({
     let big = false,
       grabbed = false;
     const items = src.items.map((it, i) => {
-      if (!it.mesh) return it;
+      if (!sheet(it)) return it;
       let b = st.bodies.get(i);
       if (b && resized(b.cl.size, it.mesh.bounds)) b = null;
       const pos = baked(it);
