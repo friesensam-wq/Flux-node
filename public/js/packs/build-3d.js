@@ -381,7 +381,11 @@ add({
       tgt = [b.c[0] + P.lx, b.c[1] + P.ly, b.c[2] + P.lz];
       // far enough back from every way it looks as it moves, so the framing holds steady instead of breathing
       const yaws = m === 0 ? ALL_ROUND : m === 1 ? [-0.5, -0.25, 0, 0.25, 0.5].map(f => P.turn + f * P.swing) : [P.turn];
-      dist = fitDistance(b, yaws, P.height, P.lens, c.out.w / c.out.h);
+      // on a tall screen the lens is what it takes in across, so it takes in more than that from top to bottom
+      // (Render 3D widens it the same way)
+      const a = c.out.w / c.out.h,
+        tall = a < 1 ? Math.min(2.8, 2 * Math.atan(Math.tan((P.lens * Math.PI) / 360) / a)) * (180 / Math.PI) : P.lens;
+      dist = fitDistance(b, yaws, P.height, tall, a);
     }
     const d = dirFrom(turn + Math.sin(t * 1.7) * w * 2, P.height + Math.sin(t * 2.3 + 1) * w * 1.5);
     const cam = {
