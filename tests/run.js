@@ -8,8 +8,8 @@
 //  7. Blocks pack, run, publish controls, save, load and unpack,
 //  8. MIDI in reads controllers and learns, share links open safely, recordings come out as files.
 // Usage:  node tests/run.js            (needs Playwright with Chromium; no other setup)
-//         node tests/run.js nodes      (just one part: nodes, pops, looks, signals, loops, shader, blocks, midi,
-//                                       share, record, touch or files)
+//         node tests/run.js nodes      (just one part: nodes, clone, pops, looks, signals, loops, shader, blocks,
+//                                       midi, share, record, touch or files)
 const http = require('http'),
   fs = require('fs'),
   path = require('path');
@@ -308,6 +308,305 @@ async function page(b, url, opts = {}) {
         /3D objects/.test(g3.refused || '') && g3.picOk,
         '3D build: a picture is refused by a 3D port, and taken by a Material’s picture port',
       );
+      ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
+      await p.ctx.close();
+    }
+    if (!only || only === 'clone') {
+      console.log('Cloners and effectors');
+      const p = await page(b, url, { viewport: { width: 900, height: 600 } });
+      const r = await p.evaluate(async () => {
+        const f = window.__flux,
+          g = f.graph,
+          gl = f.runner.eng.gl;
+        const { popStatus } = await import('./js/pops/core.js');
+        g.cfg.height = 360;
+        const clear = () => {
+          for (const id of [...g.nodes.keys()]) g.remove(id);
+        };
+        const run = (k = 3) => {
+          for (let i = 0; i < k; i++) f.runner.frame(1 / 30, new Set());
+        };
+        // a chain of nodes, wired port by port ({ k: [source, ...] }), the last one viewed so the runner works it out
+        const chain = list => {
+          clear();
+          const ns = list.map(([type, params]) => g.add(type, { params: params || {} }));
+          list.forEach(([, , ins], i) => (ins || []).forEach((src, port) => src != null && g.connect(ns[src].id, ns[i].id, port)));
+          g.viewId = ns[ns.length - 1].id;
+          return ns;
+        };
+        const items = n => f.runner.res.get(n.id)?.geo?.items || [];
+        const copies = n => items(n).reduce((t, it) => t + (it.inst ? it.inst.length / 16 : 0), 0);
+        const noteOf = n => popStatus.get(g.nodes.get(n.id))?.note || '';
+        const res = {};
+        // every layout makes the clones it says it will
+        const lay = (params, shape) => {
+          const ns = shape ? chain([shape, ['g3clone', params, [null, 0]]]) : chain([['g3clone', params]]);
+          run();
+          return copies(ns[ns.length - 1]);
+        };
+        res.counts = {
+          grid: lay({}),
+          honey: lay({ nx: 14, nz: 14, hex: true }),
+          ring: lay({ layout: 1, rn: 24 }),
+          line: lay({ layout: 2, ln: 16 }),
+          spiral: lay({ layout: 3, sn: 90 }),
+          ball: lay({ layout: 4, bn: 200 }),
+          scatter: lay({ layout: 5, xn: 300 }),
+          surface: lay({ layout: 6, fn: 400 }, ['g3torus']),
+          points: lay({ layout: 7 }, ['g3grid', { nx: 4, ny: 4 }]),
+        };
+        {
+          const [cl] = chain([['g3clone']]);
+          run();
+          const it = items(cl)[0];
+          res.arrays = { cn: it.cn, cid: it.cid?.length, glow: it.iglow?.length, col: it.icol?.length, note: noteOf(cl) };
+          // nothing changed: the same arrays are handed on, so nothing is uploaded again
+          run(1);
+          res.sameWhenStill = items(cl)[0].inst === it.inst;
+          const [, cl2] = chain([['g3box'], ['g3clone', { layout: 6 }, [0]]]);
+          run();
+          res.noShapeNote = noteOf(cl2);
+        }
+        // several objects merged in take turns
+        {
+          const ns = chain([['g3sphere'], ['g3box'], ['g3merge', {}, [0, 1]], ['g3clone', {}, [2]]]);
+          run();
+          res.turns = items(ns[3]).map(it => it.inst.length / 16);
+        }
+        // the Effector: a ball of radius 1 with a hard edge, standing in the middle of the 10 x 10 floor, lifts the
+        // twelve clones inside it by 1 and colours and lights them; the rest stay where they were
+        {
+          const ns = chain([
+            ['g3clone'],
+            ['g3effect', { field: 1, fmove: 0, fr: 1, fsoft: 0, my: 1, ry: 0, sc: 1, col: '#ff0000', colamt: 1, glow: 1 }, [0]],
+          ]);
+          run();
+          const it = items(ns[1])[0];
+          let up = 0,
+            flat = 0,
+            red = 0,
+            lit = 0;
+          for (let k = 0; k < it.inst.length / 16; k++) {
+            const y = it.inst[k * 16 + 13];
+            if (Math.abs(y - 1) < 1e-3) up++;
+            else if (Math.abs(y) < 1e-3) flat++;
+            if (it.icol[k * 3] > 0.99 && it.icol[k * 3 + 1] < 0.01) red++;
+            if (it.iglow[k] > 0.99) lit++;
+          }
+          res.effect = { up, flat, red, lit };
+          run(1);
+          res.effectCached = items(ns[1])[0].inst === it.inst;
+          g.nodes.get(ns[1].id).params.fmove = 1;
+          run(1);
+          const a = items(ns[1])[0].inst;
+          run(1);
+          res.effectMoves = items(ns[1])[0].inst !== a;
+          res.noClonesNote = (() => {
+            const [e] = chain([['g3effect']]);
+            run(1);
+            return noteOf(e);
+          })();
+        }
+        // tipped over a bottom edge, like a domino: a cube 1 across rolled -90 degrees lands one cube along, on the floor
+        {
+          const tip = hinge => {
+            const ns = chain([
+              ['g3clone', { layout: 2, ln: 1, size: 1 }],
+              ['g3effect', { field: 0, my: 0, ry: 0, rz: -90, hinge, sc: 1, colamt: 0, glow: 0 }, [0]],
+            ]);
+            run();
+            const I = items(ns[1])[0].inst;
+            return [I[12], I[13], I[14]].map(v => +v.toFixed(3));
+          };
+          res.hinge = { on: tip(true), off: tip(false) };
+        }
+        // Look-at: every cone's tip points at a point in front, or its front does
+        {
+          const look = side => {
+            const ns = chain([
+              ['g3tube', { rt: 0, rb: 0.5, h: 1.4 }],
+              ['g3clone', { nx: 3, ny: 2, nz: 1 }, [0]],
+              ['g3efflook', { target: 1, tx: 0, ty: 0, tz: 10, side }, [1]],
+            ]);
+            run();
+            const it = items(ns[2])[0],
+              T = [0, 0, 10];
+            let worst = 1;
+            for (let k = 0; k < it.inst.length / 16; k++) {
+              const o = k * 16,
+                c = side ? 8 : 4,
+                ax = [it.inst[o + c], it.inst[o + c + 1], it.inst[o + c + 2]],
+                d = [T[0] - it.inst[o + 12], T[1] - it.inst[o + 13], T[2] - it.inst[o + 14]],
+                la = Math.hypot(...ax),
+                ld = Math.hypot(...d);
+              worst = Math.min(worst, (ax[0] * d[0] + ax[1] * d[1] + ax[2] * d[2]) / (la * ld));
+            }
+            return +worst.toFixed(4);
+          };
+          res.look = { top: look(0), front: look(1) };
+        }
+        // Random: a fixed random moves the clones, and keeps them where it put them
+        {
+          const ns = chain([['g3clone'], ['g3effrand', { kind: 0 }, [0]]]);
+          run();
+          const a = items(ns[0])[0].inst,
+            bI = items(ns[1])[0].inst;
+          let moved = 0;
+          for (let k = 0; k < a.length / 16; k++)
+            if (Math.hypot(a[k * 16 + 12] - bI[k * 16 + 12], a[k * 16 + 13] - bI[k * 16 + 13]) > 0.01) moved++;
+          const before = Array.from(bI.subarray(0, 48));
+          run(2);
+          const after = Array.from(items(ns[1])[0].inst.subarray(0, 48));
+          res.random = { moved, steady: before.every((v, i) => Math.abs(v - after[i]) < 1e-6) };
+        }
+        // Sound: the demo beat stretches some bars up, and the microphone left off says so on the card
+        {
+          const ns = chain([['g3clone'], ['g3effsound', { src: 0 }, [0]]]);
+          let tallest = 0;
+          for (let i = 0; i < 60; i++) {
+            run(1);
+            const I = items(ns[1])[0].inst;
+            for (let k = 0; k < I.length / 16; k++) tallest = Math.max(tallest, Math.hypot(I[k * 16 + 4], I[k * 16 + 5], I[k * 16 + 6]));
+          }
+          g.nodes.get(ns[1].id).params.src = 2;
+          run(1);
+          res.sound = { tallest: +tallest.toFixed(3), micNote: noteOf(ns[1]) };
+        }
+        // Delay: the clones follow a jump a little behind, and get there in the end
+        {
+          const ns = chain([
+            ['g3clone'],
+            ['g3effect', { field: 0, my: 0, ry: 0, sc: 1, colamt: 0, glow: 0 }, [0]],
+            ['g3effdelay', { spring: 0 }, [1]],
+          ]);
+          run();
+          g.nodes.get(ns[1].id).params.my = 2;
+          run(1);
+          const y1 = items(ns[2])[0].inst[13];
+          run(90);
+          res.delay = { first: +y1.toFixed(3), later: +items(ns[2])[0].inst[13].toFixed(3) };
+        }
+        // a Transform 3D between a Cloner and an effector moves the clones before the field sees them
+        {
+          const ns = chain([
+            ['g3clone'],
+            ['g3xform', { ty: 5 }, [0]],
+            ['g3effect', { field: 0, my: 0, ry: 0, sc: 1, colamt: 0, glow: 0 }, [1]],
+          ]);
+          run();
+          const it = items(ns[2])[0];
+          let lo = Infinity,
+            hi = -Infinity;
+          for (let k = 0; k < it.inst.length / 16; k++)
+            ((lo = Math.min(lo, it.inst[k * 16 + 13])), (hi = Math.max(hi, it.inst[k * 16 + 13])));
+          res.xform = { lo: +lo.toFixed(3), hi: +hi.toFixed(3), plain: it.xf[13] === 0 };
+        }
+        // a picture in port 3 colours the clones, and one in an effector's field drives it
+        {
+          const ns = chain([
+            ['constcolor', { color: '#ff0000' }],
+            ['g3clone', {}, [null, null, 0]],
+          ]);
+          run();
+          const it = items(ns[1])[0];
+          res.pic = { r: +it.icol[0].toFixed(2), g: +it.icol[1].toFixed(2), glow: +it.iglow[0].toFixed(3) };
+          const fld = color => {
+            const m = chain([
+              ['constcolor', { color }],
+              ['g3clone'],
+              ['g3effect', { field: 6, my: 1, ry: 0, sc: 1, colamt: 0, glow: 0 }, [1, 0]],
+            ]);
+            run();
+            return +items(m[2])[0].inst[13].toFixed(3);
+          };
+          res.picField = { white: fld('#ffffff'), black: fld('#000000') };
+        }
+        // Copy 3D after a Cloner keeps the clones' colours; a cached tool after a Material follows the Material
+        {
+          const ns = chain([
+            ['g3clone', { layout: 1, rn: 12, colour: 3 }],
+            ['g3copy', {}, [0]],
+          ]);
+          run();
+          const c = items(ns[1])[0].icol;
+          let coloured = 0;
+          for (let k = 0; k < c.length / 3; k++)
+            if (Math.max(c[k * 3], c[k * 3 + 1], c[k * 3 + 2]) - Math.min(c[k * 3], c[k * 3 + 1], c[k * 3 + 2]) > 0.5) coloured++;
+          res.copyColours = coloured / (c.length / 3);
+          const m = chain([['g3box'], ['g3mat', { col: '#ff0000' }, [0]], ['g3clone', {}, [1]], ['g3twist', {}, [2]]]);
+          run();
+          const was = items(m[3])[0].mat.col.slice();
+          g.nodes.get(m[1].id).params.col = '#0000ff';
+          run();
+          const now = items(m[3])[0].mat.col;
+          res.matFollows = was[0] > was[2] && now[2] > now[0];
+        }
+        // all of it drawn by Render 3D, glow and all, with no GL error
+        {
+          const ns = chain([
+            ['g3clone'],
+            ['g3effect', { glow: 2 }, [0]],
+            ['g3effrand', {}, [1]],
+            ['g3effdelay', {}, [2]],
+            ['g3render', {}, [3]],
+          ]);
+          while (gl.getError()) {}
+          run(4);
+          res.glErr = gl.getError();
+          res.rendered = !!f.runner.res.get(ns[4].id);
+        }
+        return res;
+      });
+      const c = r.counts;
+      ok(
+        c.grid === 100 && c.honey === 196 && c.ring === 24 && c.line === 16 && c.spiral === 90 && c.ball === 200 && c.scatter === 300,
+        `Cloner: grid, honeycomb, ring, line, spiral, ball and scatter make the clones they say (${JSON.stringify(c)})`,
+      );
+      ok(c.surface === 400 && c.points === 25, `Cloner: over a torus's surface, and on a 5 x 5 grid's points (${c.surface}, ${c.points})`);
+      const a = r.arrays;
+      ok(
+        a.cn === 100 && a.cid === 100 && a.glow === 100 && a.col === 300 && a.note === 'standin' && r.noShapeNote === 'noshape',
+        `Cloner: clones carry their number, colour and glow, and an empty port says so on the card (${JSON.stringify(a)}, ${r.noShapeNote})`,
+      );
+      ok(r.sameWhenStill, 'Cloner: clones that do not change are handed on as they were, so nothing is uploaded again');
+      ok(r.turns.length === 2 && r.turns[0] === 50 && r.turns[1] === 50, `Cloner: two objects merged in take turns (${r.turns})`);
+      const e = r.effect;
+      ok(
+        e.up === 12 && e.flat === 88 && e.red === 12 && e.lit === 12,
+        `Effector: a ball field lifts, colours and lights only the clones inside it (${JSON.stringify(e)})`,
+      );
+      ok(r.effectCached && r.effectMoves, 'Effector: a still field is worked out once, a moving one every frame');
+      ok(r.noClonesNote === 'noclones', `Effector: with no Cloner before it, the card says so (${r.noClonesNote})`);
+      const hn = r.hinge;
+      ok(
+        Math.abs(hn.on[0] - 1) < 1e-3 && Math.abs(hn.on[1]) < 1e-3 && Math.abs(hn.off[0]) < 1e-3 && Math.abs(hn.off[1]) < 1e-3,
+        `Effector: tipping like a domino rolls a cube over its edge onto the floor (${JSON.stringify(hn)})`,
+      );
+      ok(r.look.top > 0.999 && r.look.front > 0.999, `Look-at: the tips, or the fronts, point at the target (${JSON.stringify(r.look)})`);
+      ok(r.random.moved > 90 && r.random.steady, `Random effector: moves the clones and keeps them there (${JSON.stringify(r.random)})`);
+      ok(
+        r.sound.tallest > 0.42 * 1.6 && r.sound.micNote === 'micoff',
+        `Sound effector: the demo beat stretches bars up, and a microphone that is off says so (${JSON.stringify(r.sound)})`,
+      );
+      ok(
+        r.delay.first > 0.01 && r.delay.first < 1.9 && Math.abs(r.delay.later - 2) < 0.05,
+        `Delay effector: follows a jump behind, and gets there (${JSON.stringify(r.delay)})`,
+      );
+      ok(
+        Math.abs(r.xform.lo - 5) < 1e-3 && Math.abs(r.xform.hi - 5) < 1e-3 && r.xform.plain,
+        `Effector after a Transform 3D works on the clones where they are moved to (${JSON.stringify(r.xform)})`,
+      );
+      ok(
+        r.pic.r > 0.95 && r.pic.g < 0.05 && r.pic.glow > 0.05,
+        `Cloner: a picture colours the clones and lights the bright ones (${JSON.stringify(r.pic)})`,
+      );
+      ok(
+        Math.abs(r.picField.white - 1) < 1e-3 && Math.abs(r.picField.black) < 1e-3,
+        `Effector: a picture field works where the picture is bright and not where it is dark (${JSON.stringify(r.picField)})`,
+      );
+      ok(r.copyColours > 0.8, `Copy 3D after a Cloner keeps the clones' colours (${r.copyColours})`);
+      ok(r.matFollows, 'a cached 3D tool after a Material follows the Material when it changes');
+      ok(r.glErr === 0 && r.rendered, `Cloner and effectors draw through Render 3D with no GL error (${r.glErr})`);
       ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
       await p.ctx.close();
     }

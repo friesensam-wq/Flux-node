@@ -1,8 +1,12 @@
 // The 3D kit's geometry: real meshes built on the CPU and handed from node to node, the way TouchDesigner's SOPs
 // hand geometry down their wires. Nothing here touches WebGL; render.js uploads what it is given.
 //
-// A scene travels on a node's output as rt.geo = { items, lights, cam }:
+// A scene travels on a node's output as rt.geo = { items, lights, cam, fingerBusy? }:
 //   item   { mesh | curve, xf: mat4, mat: material or null, inst?: Float32Array (16 per copy), icol?: Float32Array (3 per copy) }
+//          Clones (clone-3d.js) also carry iglow (1 per copy: how much it lights itself), cid (1 per copy: which
+//          clone it is, out of cn) and iv, a stamp that changes whenever the copies do, so a cached tool after
+//          them knows to look again.
+//   fingerBusy  an effector is following the finger, so Render 3D leaves dragging to it instead of turning round
 //   mesh   { pos, nrm, uv, idx, em, n, t, id, bounds }   em = one byte per triangle: which of its edges are real
 //          edges (bit 0 = v0-v1, bit 1 = v1-v2, bit 2 = v2-v0), so a wireframe skips the diagonals that split quads
 //   curve  { pts, closed, id }                            a line through space, drawn as a thin tube
@@ -477,6 +481,7 @@ export function mergeScenes(list) {
     s.items.push(...g.items);
     s.lights.push(...g.lights);
     if (!s.cam && g.cam) s.cam = g.cam;
+    if (g.fingerBusy) s.fingerBusy = true;
   }
   return s;
 }

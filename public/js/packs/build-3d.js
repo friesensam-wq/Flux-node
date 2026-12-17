@@ -476,7 +476,8 @@ add({
     const P = c.P,
       scene = mergeScenes(c.ins.slice(0, 4).map(sceneOf));
     const pic = c.ins[4]?.tex || null;
-    const o = dragOrbit(c, P);
+    // an effector that follows the finger gets the finger: the view does not turn under it as it is dragged
+    const o = dragOrbit(c, scene.fingerBusy ? { ...P, touch: 0 } : P);
     c.out.geo = scene;
     drawScene(c, scene, {
       bgmode: P.bgmode,

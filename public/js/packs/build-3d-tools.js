@@ -5,6 +5,7 @@ import { R, S, C, B, G } from '../kit.js';
 import { freeSceneTargets } from '../r3d.js';
 import {
   I4,
+  newId,
   mul,
   compose,
   apply,
@@ -38,21 +39,33 @@ const D2R = Math.PI / 180;
 const AXES = ['Up and down (Y)', 'Side to side (X)', 'Front to back (Z)'];
 const AXIS = [1, 0, 2];
 
+// What a set of objects is, as a short key: which meshes, where they are placed, and for copies how many and
+// which version of them (a Cloner or an effector stamps `iv` each time its copies change, which a count alone
+// would miss: an effector moves the same number of clones every frame).
+export const itemsKey = items =>
+  items
+    .map(
+      it =>
+        (it.mesh?.id ?? it.curve?.id) +
+        '@' +
+        Array.prototype.join.call(it.xf, ',') +
+        (it.inst ? '#' + it.inst.length + ':' + (it.iv ?? '') : ''),
+    )
+    .join(';');
 // Remake only when what comes in, or a setting, has changed (or the clock, for a tool that moves by itself).
 function cachedScene(c, scene, keys, moving, make) {
   const s = c.state,
-    k =
-      scene.items
-        .map(it => (it.mesh?.id ?? it.curve?.id) + '@' + Array.prototype.join.call(it.xf, ',') + (it.inst ? '#' + it.inst.length : ''))
-        .join(';') +
-      '|' +
-      keys.map(q => c.P[q]).join('|') +
-      (moving ? '|' + c.t : '');
+    k = itemsKey(scene.items) + '|' + keys.map(q => c.P[q]).join('|') + (moving ? '|' + c.t : '');
   if (s.key !== k || !s.made) {
     s.key = k;
     s.made = make();
   }
-  return s.made;
+  // Only the shapes are kept from the last remake. The lights and the camera are the ones coming in now (a
+  // Camera before this node moves every frame), and so is each object's material: a Material slider changes
+  // the look without changing the shape, and a kept copy of the old material would hide the change.
+  const items = s.made.items,
+    fresh = items.length === scene.items.length && items.some((it, i) => it.mat !== scene.items[i].mat);
+  return { ...scene, items: fresh ? items.map((it, i) => ({ ...it, mat: scene.items[i].mat })) : items };
 }
 const slotOf = (c, i) => 'n' + c.node.id + ':' + i;
 
@@ -142,7 +155,7 @@ function deformer(type, label, desc, params, keys, moving, fn) {
             }
             fn(pts, up, b, P, t);
             for (let k = 0; k < n; k++) inst.set(pts.subarray(k * 3, k * 3 + 3), k * 16 + 12);
-            return { ...it, xf: I4(), inst, slot: it.slot || slotOf(c, i) };
+            return { ...it, xf: I4(), inst, iv: newId(), slot: it.slot || slotOf(c, i) };
           }
           if (it.mesh) {
             fn(pts, worldNormals(it), b, P, t);
@@ -725,7 +738,7 @@ add({
 // ---------------------------------------------------------------- copy onto points
 // The points of everything in a scene, carried into the scene's own space, each with the way it faces: a
 // surface's normal, or the way along a line. Copies of one point (a sphere's seam) are kept once.
-function pointsOf(scene, every) {
+export function pointsOf(scene, every) {
   const out = [],
     seen = new Set();
   const push = (p, n) => {
@@ -752,12 +765,12 @@ function pointsOf(scene, every) {
   }
   return every > 1 ? out.filter((_, i) => i % every === 0) : out;
 }
-const norm = v => {
+export const norm = v => {
   const l = Math.hypot(...v) || 1;
   return [v[0] / l, v[1] / l, v[2] / l];
 };
 // a turn that carries "up" (y) onto n, then spins round n by a
-function alignTo(n, a) {
+export function alignTo(n, a) {
   const y = n,
     ref = Math.abs(y[1]) < 0.95 ? [0, 1, 0] : [1, 0, 0];
   let x = norm([ref[1] * y[2] - ref[2] * y[1], ref[2] * y[0] - ref[0] * y[2], ref[0] * y[1] - ref[1] * y[0]]);
@@ -804,11 +817,7 @@ add({
       P = c.P,
       t = c.t;
     const moving = P.spin !== 0 || P.pulse > 0;
-    const pk = gp
-      ? gp.items
-          .map(it => (it.mesh?.id ?? it.curve?.id) + '@' + Array.prototype.join.call(it.xf, ',') + (it.inst ? '#' + it.inst[12] : ''))
-          .join(';')
-      : '-';
+    const pk = gp ? itemsKey(gp.items) : '-';
     const keys = [
       'align',
       'every',
@@ -878,13 +887,23 @@ add({
           let w = 0;
           for (let a = 0; a < n && w < total; a++)
             for (let b = 0; b < olds.length && w < total; b++) inst.set(mul(places[a], olds[b]), 16 * w++);
-          let col = icol;
-          if (icol && olds.length > 1) {
+          // Copy k is old copy (k % olds) at new place (k / olds). Its colour is this node's colour for the
+          // place, or, left alone, the colour the old copy already had (clones a Cloner or an effector coloured
+          // keep it), times both when both are set. Glow comes from the old copy.
+          const m = olds.length;
+          let col = null;
+          if (icol || it.icol) {
             col = new Float32Array(total * 3);
             for (let k = 0; k < total; k++)
-              col.set(icol.subarray(Math.floor(k / olds.length) * 3, Math.floor(k / olds.length) * 3 + 3), k * 3);
+              for (let q = 0; q < 3; q++)
+                col[k * 3 + q] = (icol ? icol[Math.floor(k / m) * 3 + q] : 1) * (it.icol && it.inst ? it.icol[(k % m) * 3 + q] : 1);
           }
-          return [{ ...it, mesh, curve: null, xf: I4(), inst, icol: col, slot: slotOf(c, i) }];
+          let glow = null;
+          if (it.iglow && it.inst) {
+            glow = new Float32Array(total);
+            for (let k = 0; k < total; k++) glow[k] = it.iglow[k % m];
+          }
+          return [{ ...it, mesh, curve: null, xf: I4(), inst, icol: col, iglow: glow, cid: null, cn: 0, iv: newId(), slot: slotOf(c, i) }];
         }),
       };
     });

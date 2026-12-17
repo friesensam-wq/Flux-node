@@ -138,12 +138,12 @@ precision highp float;
 layout(location=0) in vec3 aP; layout(location=1) in vec3 aN; layout(location=2) in vec2 aUV;
 layout(location=3) in vec3 aB; layout(location=4) in float aM;
 layout(location=5) in vec4 iM0; layout(location=6) in vec4 iM1; layout(location=7) in vec4 iM2; layout(location=8) in vec4 iM3;
-layout(location=9) in vec3 iC;
+layout(location=9) in vec3 iC; layout(location=10) in float iG;
 uniform mat4 uVP, uM; uniform float uInst, uPt, uVH;
-out vec3 vW; out vec3 vN; out vec2 vUV; out vec3 vB; flat out int vM; out vec3 vIC;
+out vec3 vW; out vec3 vN; out vec2 vUV; out vec3 vB; flat out int vM; out vec3 vIC; out float vIG;
 void main(){
-  mat4 M=uM; vIC=vec3(1.);
-  if(uInst>.5){ M=uM*mat4(iM0,iM1,iM2,iM3); vIC=iC; }
+  mat4 M=uM; vIC=vec3(1.); vIG=0.;
+  if(uInst>.5){ M=uM*mat4(iM0,iM1,iM2,iM3); vIC=iC; vIG=iG; }
   vec4 w=M*vec4(aP,1.); vW=w.xyz;
   vN=normalize(transpose(inverse(mat3(M)))*aN);
   vUV=aUV; vB=aB; vM=int(aM+.5);
@@ -153,7 +153,7 @@ void main(){
 
 const FRAG = `#version 300 es
 precision highp float; precision highp sampler2DShadow;
-in vec3 vW; in vec3 vN; in vec2 vUV; in vec3 vB; flat in int vM; in vec3 vIC;
+in vec3 vW; in vec3 vN; in vec2 vUV; in vec3 vB; flat in int vM; in vec3 vIC; in float vIG;
 layout(location=0) out vec4 oC; layout(location=1) out vec4 oG;
 uniform vec3 uEye,uFwd,uRight,uUpV;
 uniform float uNL; uniform vec4 uLP[4]; uniform vec3 uLC[4]; uniform vec4 uLD[4]; uniform vec4 uLX[4];
@@ -227,25 +227,27 @@ void main(){
     c=mix(c,bgAt(),smoothstep(.2,.95,length(vW.xz-uFloorXZ)/uFloorR));
   } else {
     vec3 alb=(uTexOn>.5?texture(uTex,vUV).rgb:uCol)*vIC;
-    if(uMode>1.5){ vec2 q=gl_PointCoord-.5; float d=length(q); if(d>.5) discard; c=alb*(1.2+uEmit)*(.45+.55*smoothstep(.5,.15,d)); }
+    // the material's own glow, plus any a clone has been given (a Cloner's picture, an effector lighting it up)
+    float emit=uEmit+vIG;
+    if(uMode>1.5){ vec2 q=gl_PointCoord-.5; float d=length(q); if(d>.5) discard; c=alb*(1.2+emit)*(.45+.55*smoothstep(.5,.15,d)); }
     else if(uMode>.5){
       float ed=1e5; if((vM&1)!=0) ed=min(ed,px(vB.z)); if((vM&2)!=0) ed=min(ed,px(vB.x)); if((vM&4)!=0) ed=min(ed,px(vB.y));
       if(ed>uWireW*.5+.5) discard;
-      c=alb*(1.2+uEmit);
+      c=alb*(1.2+emit);
       if(uBack<.5 && !gl_FrontFacing) c*=.35;
     }
     else if(uKind>3.5) c=N*.5+.5;
-    else if(uKind>2.5) c=light(alb,vW,N,uRough,0.,true,1.)+alb*uEmit;
-    else if(uKind>1.5) c=alb*(1.+uEmit*1.5)+alb*.15*max(dot(N,normalize(uEye-vW)),0.);
+    else if(uKind>2.5) c=light(alb,vW,N,uRough,0.,true,1.)+alb*emit;
+    else if(uKind>1.5) c=alb*(1.+emit*1.5)+alb*.15*max(dot(N,normalize(uEye-vW)),0.);
     else if(uKind>.5){
       vec3 V=normalize(uEye-vW); float F=.04+.96*pow(1.-max(dot(N,V),0.),5.);
       vec3 tint=mix(vec3(1.),alb/(max(alb.r,max(alb.g,alb.b))+.05),.7);
       vec3 behind=envLook(refract(-V,N,.72));
       if(uSceneOn>.5){ vec3 rd=refract(-V,N,.72)-(-V); vec2 o=vec2(dot(rd,uRight),dot(rd,uUpV));
         vec2 suv=gl_FragCoord.xy/uVPs+o*.12; behind=vec3(texture(uScene,suv+vec2(.003,0.)).r,texture(uScene,suv).g,texture(uScene,suv-vec2(.003,0.)).b); }
-      c=mix(behind*tint*1.05+alb*.04,envLook(reflect(-V,N)),F)+light(vec3(0.),vW,N,.08,0.,false,0.);
+      c=mix(behind*tint*1.05+alb*.04,envLook(reflect(-V,N)),F)+light(vec3(0.),vW,N,.08,0.,false,0.)+alb*vIG;
     }
-    else c=light(alb,vW,N,uRough,uMetal,false,1.)+alb*uEmit;
+    else c=light(alb,vW,N,uRough,uMetal,false,1.)+alb*emit;
   }
   c=mix(c,bgAt(),clamp(1.-exp(-max(viewD-.5,0.)*uFog*.2),0.,1.));
   if(uDirect>.5) c=aces(c*uExpo); else c*=uExpo;
@@ -365,7 +367,9 @@ export function drawScene(c, scene, o) {
       if (m) items.push({ ...it, mesh: m, curve: null });
     }
   }
-  const b = sceneBounds(items);
+  // A helper drawn only in a node's own preview (an effector's field) is left out of the framing, so the view
+  // does not breathe as the field sweeps out past the clones and back.
+  const b = sceneBounds(items.some(it => it.noFrame) ? items.filter(it => !it.noFrame) : items);
   // camera
   const cam = scene.cam || defaultCam(b, t, quick ? 1 : (o.turn ?? 1), out.w / out.h);
   let eye = cam.eye,
@@ -483,6 +487,17 @@ export function drawScene(c, scene, o) {
           gl.disableVertexAttribArray(9);
           gl.vertexAttrib3f(9, 1, 1, 1);
         }
+        // how much each copy lights itself (clones only)
+        if (it.iglow) {
+          const gb = instGPU(gl, it.iglow, it.slot && it.slot + ':g');
+          gl.bindBuffer(gl.ARRAY_BUFFER, gb.b);
+          gl.enableVertexAttribArray(10);
+          gl.vertexAttribPointer(10, 1, gl.FLOAT, false, 0, 0);
+          gl.vertexAttribDivisor(10, 1);
+        } else {
+          gl.disableVertexAttribArray(10);
+          gl.vertexAttrib1f(10, 0);
+        }
       }
       const open = mode !== 0 || it.mesh.open;
       if (open) gl.disable(gl.CULL_FACE);
@@ -493,7 +508,7 @@ export function drawScene(c, scene, o) {
         it.inst
           ? gl.drawElementsInstanced(gl.TRIANGLES, geo.count, gl.UNSIGNED_INT, 0, count)
           : gl.drawElements(gl.TRIANGLES, geo.count, gl.UNSIGNED_INT, 0);
-      if (it.inst) for (let k = 5; k <= 9; k++) (gl.vertexAttribDivisor(k, 0), gl.disableVertexAttribArray(k));
+      if (it.inst) for (let k = 5; k <= 10; k++) (gl.vertexAttribDivisor(k, 0), gl.disableVertexAttribArray(k));
       gl.bindVertexArray(null);
     }
     gl.disable(gl.CULL_FACE);
