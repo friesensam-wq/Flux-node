@@ -43,7 +43,9 @@ link that opens live for anyone. Everything runs on the device with WebGL 2; not
     a finger) and Particle (POP) emitters. The Picture emitter turns the whole picture into particles by default, one
     on every spot of a grid, in its colours (a video keeps playing in them). They are held to their spots, so forces
     bend and ripple the picture and it comes back together; pulled too far, or passed by a sweep, pieces tear off and
-    blow away as dust, and are born again on their spots.
+    blow away as dust, and are born again on their spots. Primitive, Mesh and Curve emitters take an optional picture:
+    each particle takes its colour from the spot where it is born, and the picture travels on with the particles, so
+    Picture UV and Texture render's pieces use it without another wire.
   - **Forces:** Axial, Buoyancy, Collision, Curl noise, Custom data, Avoid (a point, ball or your finger), Radial,
     Wind, Flock, Follow surface, Follow curve, Turbulence, Optical flow (real movement in a video pushes them),
     3D field (including Lorenz, Thomas and Aizawa attractors), Vortex, FLIP fluid (a real liquid solver: particles to

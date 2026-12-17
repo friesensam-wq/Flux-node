@@ -34,10 +34,12 @@ export function popDef(d) {
     render(c) {
       if (!popsOK(c.eng)) return unsupported(c);
       c.state.onDemo = 0;
+      // a node can leave a note for the editor to show on it (one of def.notes), such as a missing picture
+      c.state.popNote = '';
       const s = def.step(c);
       const was = popStatus.get(c.node);
-      if (was?.demo !== c.state.onDemo) {
-        popStatus.set(c.node, { demo: c.state.onDemo });
+      if (was?.demo !== c.state.onDemo || (was?.note || '') !== c.state.popNote) {
+        popStatus.set(c.node, { demo: c.state.onDemo, note: c.state.popNote });
         bumpPopStatus();
       }
       if (!s) return;

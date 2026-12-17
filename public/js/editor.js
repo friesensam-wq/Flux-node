@@ -336,6 +336,8 @@ export class Editor {
             }),
           ]
         : [];
+      const note = pop?.note && def.notes?.[pop.note];
+      if (note) demo.push(h('span', { class: 'badge warn', text: note[0], title: note[1] }));
       b.replaceChildren(
         ...demo,
         ...n.mods.map(m => {

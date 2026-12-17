@@ -1362,6 +1362,175 @@ async function page(b, url, opts = {}) {
       ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
       await p.ctx.close();
     }
+    if (!only || only === 'picin') {
+      // The Primitive, Mesh and Curve emitters had no input at all, so footage tapped onto one only got "That node
+      // has no inputs". And Picture UV with nothing in its picture port did nothing you could see, while with a
+      // picture it took the colours as they were, so a glowing cloud all but vanished: it looked broken either way.
+      console.log('Particles take a picture: the emitters, Picture UV and Texture pieces');
+      const p = await page(b, url, { viewport: { width: 900, height: 600 } });
+      const r = await p.evaluate(async () => {
+        const f = window.__flux,
+          g = f.graph,
+          gl = f.runner.eng.gl;
+        const { popStatus } = await import('./js/pops/core.js');
+        const { Graph } = await import('./js/graph.js');
+        g.cfg.height = 360;
+        // a node's particles: how many, their average colour, and the average red left and right of the middle
+        const read = id => {
+          const s = f.runner.rts.get(id)?.pop;
+          if (!s) return null;
+          const fb = gl.createFramebuffer(),
+            get = tex => {
+              gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+              gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+              const a = new Float32Array(256 * s.rows * 4);
+              gl.readPixels(0, 0, 256, s.rows, gl.RGBA, gl.FLOAT, a);
+              return a;
+            };
+          const P = get(s.P),
+            V = get(s.V),
+            C = get(s.C);
+          gl.deleteFramebuffer(fb);
+          const alive = [];
+          for (let i = 0; i < 256 * s.rows; i++) if (V[i * 4 + 3] > 0 && P[i * 4 + 3] < V[i * 4 + 3]) alive.push(i);
+          const avg = (list, k) => list.reduce((t, i) => t + C[i * 4 + k], 0) / Math.max(1, list.length);
+          const left = alive.filter(i => P[i * 4] < -0.25),
+            right = alive.filter(i => P[i * 4] > 0.25);
+          const r3 = v => +v.toFixed(3);
+          return { n: alive.length, rgb: [0, 1, 2].map(k => r3(avg(alive, k))), left: r3(avg(left, 0)), right: r3(avg(right, 0)) };
+        };
+        const build = (chain, frames = 20) => {
+          for (const id of [...g.nodes.keys()]) g.remove(id);
+          f.runner.errors.clear();
+          const ids = [];
+          chain.forEach(([type, params, ins], i) => {
+            const n = g.add(type, { x: i * 250, params: params || {} });
+            ids.push(n.id);
+            (ins || (i ? [i - 1] : [])).forEach((k, slot) => k != null && g.connect(ids[k], n.id, slot));
+          });
+          const out = g.add('output', { x: chain.length * 250 });
+          g.connect(ids[ids.length - 1], out.id, 0);
+          for (let i = 0; i < frames; i++) f.runner.frame(1 / 30, new Set());
+          return ids;
+        };
+        const flat = hex => ['gradient', { c1: hex, c2: hex, c3: hex }, []];
+        // a disc of particles that stay where they are born, facing the camera
+        const disc = { shape: 3, scale: 1.5, speed: 0, spread: 0, outward: 0, rate: 6000, life: 10 };
+        const res = {};
+        let ids = build([flat('#ff0000'), ['popemitprim', { ...disc, picbright: 1 }, [0]]]);
+        res.red = read(ids[1]);
+        res.wired = ['popemitprim', 'popemitmesh', 'popemitcurve'].map(t => {
+          const e = g.add(t, {});
+          return g.whyNot(ids[0], e.id, 0);
+        });
+        ids = build([flat('#ff0000'), ['popemitprim', disc, [0]]]);
+        res.redBright = read(ids[1]);
+        ids = build([
+          ['gradient', { kind: 0, angle: 0, c1: '#000000', c2: '#808080', c3: '#ffffff' }, []],
+          ['popemitprim', { ...disc, picbright: 1 }, [0]],
+        ]);
+        res.ramp = read(ids[1]);
+        ids = build([['popemitprim', disc, []]]);
+        res.bare = read(ids[0]);
+        ids = build([flat('#ff0000'), ['popemitmesh', { shape: 0, speed: 0, outward: 0, picbright: 1 }, [0]]]);
+        res.mesh = read(ids[1]);
+        ids = build([flat('#ff0000'), ['popemitcurve', { curve: 0, speed: 0, outward: 0, picbright: 1 }, [0]]]);
+        res.curve = read(ids[1]);
+        // Picture UV with its port empty, after an emitter that has the red picture but keeps its own colour
+        ids = build([flat('#ff0000'), ['popemitprim', { ...disc, piccol: 0 }, [0]], ['poptopuv', { bright: 1 }, [1]]]);
+        res.uvOwn = read(ids[2]);
+        res.uvOwnNote = popStatus.get(g.nodes.get(ids[2]))?.note || '';
+        // and after an emitter with no picture at all: nothing to take colours from, and the node says so
+        ids = build([
+          ['popemitprim', disc, []],
+          ['poptopuv', {}, [0]],
+        ]);
+        res.uvNone = read(ids[1]);
+        res.uvNoneNote = popStatus.get(g.nodes.get(ids[1]))?.note || '';
+        // Texture render cutting pieces with its port empty: from the particles' red picture, not the white sprite
+        const pieces = own => {
+          ids = build(
+            [flat('#ff0000'), ['popemitprim', { ...disc, piccol: 0 }, [0]], ['poptexture', { mode: 1, size: 20, own, rx: 0, ry: 0 }, [1]]],
+            12,
+          );
+          const px = f.runner.eng.readSmall(f.runner.res.get(ids[2]), 32, 18, {});
+          let r = 0,
+            b = 0;
+          for (let i = 0; i < px.length; i += 4) {
+            r += px[i];
+            b += px[i + 2];
+          }
+          return { r, b, note: popStatus.get(g.nodes.get(ids[2]))?.note || '' };
+        };
+        res.texOwn = pieces(true);
+        res.texSprite = pieces(false);
+        // a project saved before these changes opens as it was: no borrowed picture, colours as they were
+        const old = Graph.from({
+          v: 6,
+          nodes: [
+            { id: 1, type: 'poptopuv', params: {} },
+            { id: 2, type: 'poptexture', params: { mode: 1 } },
+            { id: 3, type: 'popemitprim', params: {}, inputs: [] },
+          ],
+        });
+        const now = Graph.from(JSON.parse(JSON.stringify(old.toJSON())));
+        const pp = gr => [1, 2].map(id => gr.nodes.get(id).params);
+        res.old = {
+          uv: [pp(old)[0].own, pp(old)[0].bright],
+          tex: pp(old)[1].own,
+          kept: [pp(now)[0].own, pp(now)[0].bright, pp(now)[1].own],
+          ports: old.nodes.get(3).inputs.length,
+        };
+        res.fresh = [g.add('poptopuv', {}).params.own, g.add('poptexture', {}).params.own];
+        return res;
+      });
+      ok(
+        r.wired.every(w => w === null),
+        'a picture can be plugged into the Primitive, Mesh and Curve emitters' + (r.wired.some(Boolean) ? `: ${r.wired}` : ''),
+      );
+      ok(
+        r.red?.n > 200 && r.red.rgb[0] > 0.95 && r.red.rgb[1] < 0.05 && r.red.rgb[2] < 0.05,
+        `particles born on a red picture are red (${r.red?.n} of them, colour ${r.red?.rgb})`,
+      );
+      ok(r.redBright?.rgb[0] > 1.7, `and brightened by default, so a glowing cloud stays visible (red ${r.redBright?.rgb[0]})`);
+      ok(
+        r.ramp?.right - r.ramp?.left > 0.3,
+        `each takes the colour under the spot where it is born: dark on the left of a dark-to-light picture (${r.ramp?.left}), light on the right (${r.ramp?.right})`,
+      );
+      ok(
+        Math.abs(r.bare?.rgb[0] - 0x7f / 255) < 0.02 && Math.abs(r.bare?.rgb[2] - 1) < 0.02,
+        `with nothing plugged in an emitter keeps its own colour (${r.bare?.rgb})`,
+      );
+      ok(r.mesh?.rgb[0] > 0.95 && r.mesh.rgb[2] < 0.05, `the Mesh emitter takes the picture's colour (${r.mesh?.rgb})`);
+      ok(r.curve?.rgb[0] > 0.95 && r.curve.rgb[2] < 0.05, `the Curve emitter takes the picture's colour (${r.curve?.rgb})`);
+      ok(
+        r.uvOwn?.rgb[0] > 0.95 && r.uvOwn.rgb[2] < 0.05 && !r.uvOwnNote,
+        `Picture UV with its port empty uses the picture the particles came from (${r.uvOwn?.rgb})`,
+      );
+      ok(
+        Math.abs(r.uvNone?.rgb[0] - 0x7f / 255) < 0.02 && r.uvNoneNote === 'nopic',
+        `with no picture anywhere it leaves the colours alone and says so on the node (${r.uvNone?.rgb}, note "${r.uvNoneNote}")`,
+      );
+      ok(
+        r.texOwn.r > 2 * r.texOwn.b + 500 && !r.texOwn.note,
+        `Texture render cuts its pieces from the particles' picture when its port is empty (red ${r.texOwn.r}, blue ${r.texOwn.b})`,
+      );
+      ok(
+        r.texSprite.b > 0.5 * r.texSprite.r && r.texSprite.note === 'nopic',
+        `with that turned off it uses the sprite, as before, and says there is no picture (red ${r.texSprite.r}, blue ${r.texSprite.b})`,
+      );
+      ok(
+        r.old.uv[0] === false && r.old.uv[1] === 1 && r.old.tex === false,
+        'a project saved before opens with Picture UV and Texture as they were',
+      );
+      ok(
+        r.old.kept.join() === 'false,1,false' && r.fresh.join() === 'true,true',
+        'and saves that way again, while new nodes get the new behaviour',
+      );
+      ok(r.old.ports === 1, 'an old Primitive emitter gets the new picture port, empty');
+      ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
+      await p.ctx.close();
+    }
 
     if (!only || only === 'video') {
       // A phone will not always start a loaded video by itself. iOS refuses in Low Power Mode, and

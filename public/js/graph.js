@@ -76,7 +76,7 @@ export function cleanParams(def, raw) {
 // nothing downstream — the node, the editor, the shader — ever has to know there was an older meaning.
 // A share link drops any setting that sat at its default (share.js slim), so a project that was at the
 // old default simply arrives at the new one, which is what you want.
-export const SAVE_VERSION = 6;
+export const SAVE_VERSION = 7;
 // Settings whose default changed, by the version that changed it: a project saved before then (and a share
 // link, which leaves out every setting at its default) gets the old default back, so it opens as it was made.
 const OLD_DEFAULTS = {
@@ -92,6 +92,14 @@ const OLD_DEFAULTS = {
   // a project made then most likely feeds them to Plexus lines or Wire lattice, which would lock onto the writing.
   6: {
     soundspots: { follow: 0, boxes: 0, label: 0, links: 0, hud: false, glow: 0, back3d: 0, space3d: 0, dim: 0, size: 1.2, voices: 1 },
+  },
+  // v7: Picture UV brightens the picture's colours so a glowing cloud does not all but vanish, and with nothing in
+  // its picture port it uses the picture the particles came from; before, it took the colours as they were and
+  // did nothing with the port empty. Texture render's pieces likewise come from the particles' own picture when
+  // its port is empty; before, they were cut from the round sprite.
+  7: {
+    poptopuv: { bright: 1, own: false },
+    poptexture: { own: false },
   },
 };
 export function migrateParams(type, raw, v) {

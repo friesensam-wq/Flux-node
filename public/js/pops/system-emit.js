@@ -277,8 +277,9 @@ const picEmit = emitDef({
   emit: { ...PIC_EMIT, life: 6, cap: 2 },
   body: PIC_GRID,
   grid: (c, P) => (P.layout | 0) === 0,
-  // tells Texture how big the picture is, so each particle's own piece is exactly as big as the particle
-  meta: (c, P) => ((P.layout | 0) === 0 ? { gridFit: P.fit } : {}),
+  // tells Texture how big the picture is, so each particle's own piece is exactly as big as the particle, and
+  // hands the picture on with the particles, for a Picture UV further down with nothing in its picture port
+  meta: (c, P) => ({ ...((P.layout | 0) === 0 ? { gridFit: P.fit } : {}), pic: c.ins[0] || null }),
   keep: true,
   samplers: c => ({ uIn1: c.ins[0]?.tex, uIn2: c.ins[0]?.tex }),
 });
@@ -295,14 +296,40 @@ const maskEmit = emitDef({
   emit: PIC_EMIT,
   body: pickBody(`(p_soft>.5? smoothstep(p_thr*.5,1.,luma(texture(uIn1,uv).rgb)) : step(p_thr,luma(texture(uIn1,uv).rgb)))`),
   samplers: c => ({ uIn1: c.ins[0]?.tex, uIn2: (c.ins[1] || c.ins[0])?.tex }),
+  meta: c => ({ pic: c.ins[1] || c.ins[0] || null }),
 });
+
+// The emitters that make particles from a shape used to have no input at all, so a picture tapped onto one only
+// got "That node has no inputs" and there was no way to put your footage on them. Now each takes an optional
+// picture: a particle takes its colour where it is born (the spot under it, seen from the front), remembers that
+// spot for Picture UV and Texture render's pieces, and the picture travels on down the chain with the particles.
+// With nothing plugged in nothing changes.
+const PICIN_PARAMS = () => [
+  G('Picture (plug one into the port)'),
+  R('piccol', "Take the picture's colour", 0, 1, 1),
+  R('picbright', 'Picture brightness', 0.3, 3, 1.8),
+  R('picfit', 'Picture size', 0.2, 2, 1),
+];
+const PICIN_GLSL = `
+uniform sampler2D uPicIn; uniform float uPicOn;
+void takePic(inout Pt q){
+  if(uPicOn<.5) return;
+  vec2 uv=clamp(vec2(q.p.x/(uAspect*p_picfit)*.5+.5,q.p.y/p_picfit*.5+.5),0.,1.);
+  q.a.yz=uv; q.c.rgb=mix(q.c.rgb,texture(uPicIn,uv).rgb*p_picbright,p_piccol); }`;
+const picIn = {
+  inputs: 1,
+  inputNames: ['picture (optional)'],
+  meta: c => ({ pic: c.ins[0] || null }),
+};
+const picUniforms = c => ({ uPicOn: c.ins[0] ? 1 : 0 });
+const picSamplers = c => ({ uPicIn: c.ins[0]?.tex });
 
 const primEmit = emitDef({
   type: 'popemitprim',
   label: 'Primitive emitter',
   cat: EMIT,
-  inputs: 0,
-  desc: 'Particles are born on a simple shape: a point, line, circle, disc, ball, box, plane, donut, cone or spiral. Place, tilt and spin the shape.',
+  ...picIn,
+  desc: 'Particles are born on a simple shape: a point, line, circle, disc, ball, box, plane, donut, cone or spiral. Place, tilt and spin the shape. Plug a picture or your footage in and each particle takes its colour from the spot where it is born.',
   params: [
     G('Shape'),
     S(
@@ -325,9 +352,10 @@ const primEmit = emitDef({
       2,
     ),
     ...PLACE_PARAMS(),
+    ...PICIN_PARAMS(),
   ],
   emit: { rate: 4000, life: 4, speed: 0.15, spread: 0.2, dy: 0, outward: 0.35, color: '#7fd8ff' },
-  extra: PLACE_GLSL,
+  extra: PLACE_GLSL + PICIN_GLSL,
   body: `void spawn(inout Pt q, inout vec3 n, inout vec3 inh){
   vec3 r=h13(q.seed*11.7+.3); int sh=int(p_shape+.5); vec3 p=vec3(0.); n=unitRand(q.seed*5.3);
   if(sh==1){ p=vec3(r.x*2.-1.,0.,0.); n=normalize(vec3(0.,n.y,n.z)+1e-5); }
@@ -341,16 +369,18 @@ const primEmit = emitDef({
   else if(sh==9){ p=meshAt(2,r,n); }
   else if(sh==10){ p=meshAt(4,r,n); }
   else if(sh==11){ float s=r.x; p=vec3(cos(s*TAU*3.)*s,sin(s*TAU*3.)*s,0.)*.8; n=normalize(p+1e-5); }
-  q.p=p; place(q,n,inh);
+  q.p=p; place(q,n,inh); takePic(q);
 }`,
+  uniforms: picUniforms,
+  samplers: picSamplers,
 });
 
 const meshEmit = emitDef({
   type: 'popemitmesh',
   label: 'Mesh emitter',
   cat: EMIT,
-  inputs: 0,
-  desc: 'Particles are born on the surface (or inside) of a 3D shape, or on your own 3D scan from Polycam. Scan particles can take the scan’s colours.',
+  ...picIn,
+  desc: 'Particles are born on the surface (or inside) of a 3D shape, or on your own 3D scan from Polycam. Scan particles can take the scan’s colours. Plug a picture or your footage in and each particle takes its colour from the spot where it is born.',
   actions: SCAN_ACTIONS,
   params: [
     G('Shape'),
@@ -358,25 +388,26 @@ const meshEmit = emitDef({
     B('inside', 'Fill the inside too'),
     R('scancol', 'Take the scan’s colours', 0, 1, 1),
     ...PLACE_PARAMS(),
+    ...PICIN_PARAMS(),
   ],
   emit: { rate: 6000, life: 3, speed: 0.05, spread: 1, dy: 0, outward: 0.15, color: '#ffb0e0' },
-  extra: PLACE_GLSL + '\nuniform sampler2D uScanC;',
+  extra: PLACE_GLSL + PICIN_GLSL + '\nuniform sampler2D uScanC;',
   body: `void spawn(inout Pt q, inout vec3 n, inout vec3 inh){
   vec3 r=h13(q.seed*7.7+.1); int m=int(p_shape+.5); vec3 p=meshAt(m,r,n);
   if(m==9){ float i=floor(r.x*uScanN); q.c.rgb=mix(q.c.rgb,texelFetch(uScanC,ivec2(int(mod(i,uScanW)),int(floor(i/uScanW))),0).rgb,p_scancol); }
   if(p_inside>.5) p*=pow(h11(q.seed*3.3+.4),1./3.);
-  q.p=p; place(q,n,inh);
+  q.p=p; place(q,n,inh); takePic(q);
 }`,
-  uniforms: (c, P) => ((P.shape | 0) === 9 ? scanUniforms(c) : {}),
-  samplers: (c, P) => ((P.shape | 0) === 9 ? scanSamplers(c) : {}),
+  uniforms: (c, P) => ({ ...picUniforms(c), ...((P.shape | 0) === 9 ? scanUniforms(c) : {}) }),
+  samplers: (c, P) => ({ ...picSamplers(c), ...((P.shape | 0) === 9 ? scanSamplers(c) : {}) }),
 });
 
 const curveEmit = emitDef({
   type: 'popemitcurve',
   label: 'Curve emitter',
   cat: EMIT,
-  inputs: 0,
-  desc: 'Particles are born along a curve: a circle, helix, knot, heart, star… or a path you draw with your finger on the output. They can be spread along it or come from a point that travels along it.',
+  ...picIn,
+  desc: 'Particles are born along a curve: a circle, helix, knot, heart, star… or a path you draw with your finger on the output. They can be spread along it or come from a point that travels along it. Plug a picture or your footage in and each particle takes its colour from the spot where it is born.',
   params: [
     G('Curve'),
     S('curve', 'Curve', CURVES, 3),
@@ -386,18 +417,20 @@ const curveEmit = emitDef({
     R('thick', 'Thickness', 0, 0.5, 0.02),
     R('along', 'Push along the curve', -3, 3, 0),
     ...PLACE_PARAMS(),
+    ...PICIN_PARAMS(),
   ],
   emit: { rate: 5000, life: 3, speed: 0.05, spread: 1, dy: 0, outward: 0.1, color: '#9dffb0' },
-  extra: PLACE_GLSL,
+  extra: PLACE_GLSL + PICIN_GLSL,
   body: `void spawn(inout Pt q, inout vec3 n, inout vec3 inh){
   int t=int(p_curve+.5);
   float s=p_travel>.5? fract(uTime*p_tspeed+(h11(q.seed*2.9)-.5)*p_tlen) : h11(q.seed*4.1);
   vec3 j=unitRand(q.seed*8.3)*p_thick*sqrt(h11(q.seed*1.9));
   q.p=curveAt(t,s)+j; n=normalize(j+1e-5);
   vec3 T=curveTan(t,s);
-  place(q,n,inh); q.v=placeM()*T*p_along;
+  place(q,n,inh); q.v=placeM()*T*p_along; takePic(q);
 }`,
-  uniforms: (c, P) => ((P.curve | 0) === 9 ? pathUniforms(c) : {}),
+  uniforms: (c, P) => ({ ...picUniforms(c), ...((P.curve | 0) === 9 ? pathUniforms(c) : {}) }),
+  samplers: picSamplers,
   arrays: (c, P) => ((P.curve | 0) === 9 ? pathArrays(c) : null),
 });
 

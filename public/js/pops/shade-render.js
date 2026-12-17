@@ -1,5 +1,5 @@
 // Particles: Shading (colour, size, turn) and Render (dots, trails, lines, 3D shapes, pictures, volumes) nodes.
-import { R, S, C, B, G, hexRGB } from '../kit.js';
+import { R, S, C, B, G, W, hexRGB } from '../kit.js';
 import { VIEW_PARAMS } from '../packs/wire-and-sparkle.js';
 import { popDef, opDef } from './common.js';
 import { inStream, drawPoints, clearTo, viewFrom, ownRT, particlePass, PW, CAM_GLSL_EXPORT, disposePop } from './core.js';
@@ -167,27 +167,45 @@ const orientation = popDef({
   },
 });
 
+// The picture Picture UV reads: the one in its picture port, or with that empty, the picture the particles were made
+// from (a Picture or Mask emitter hands it on with them). It used to do nothing you could see with the port empty,
+// and the picture's own colours made a glowing cloud all but disappear, so it looked as though it did not work.
+const uvPicture = (c, P, s) => c.ins[1] || (P.own ? s.meta.pic : null) || null;
 const topUV = opDef({
   type: 'poptopuv',
   label: 'Picture UV',
   cat: SH,
   inputs: 2,
-  inputNames: ['particles', 'picture (optional)'],
-  desc: 'Gives each particle a spot on a picture (like TouchDesigner’s TOP UV): where it sits seen from the front, or where it was born. Texture render then shows that piece of the picture on it, and it can take the picture’s colour there.',
+  inputNames: ['particles', 'picture'],
+  desc: 'Puts a picture on the particles (like TouchDesigner’s TOP UV): each gets a spot on it, where it sits seen from the front or where it was born, and takes the picture’s colour there. Plug your footage into the second port; particles from a Picture emitter already know their picture. Then Texture render (Its own piece) shows that piece of the picture on each particle.',
+  notes: {
+    nopic: [
+      'no picture · plug one in',
+      'Nothing is plugged into the picture port, and these particles were not made from a picture, so there is nothing to put on them. Plug your footage (or any picture) into the second port.',
+    ],
+  },
   params: [
     G('Spot on the picture'),
     S('mode', 'Spot', ['Where it is now (front view)', 'Where it was born, then kept'], 0),
     R('fit', 'Picture size', 0.2, 2, 1),
     R('pcol', "Take the picture's colour", 0, 1, 1),
+    R('bright', 'Brightness', 0.3, 3, 1.8),
+    B('own', 'Nothing plugged in: use the picture the particles came from', true),
   ],
   body: `void op(inout Pt q){
   vec2 uv=vec2(q.p.x/(uAspect*p_fit)*.5+.5,q.p.y/p_fit*.5+.5);
   bool set=p_mode<.5 || q.age<=uDt*1.5;
   if(set) q.a.yz=mix(q.a.yz,clamp(uv,0.,1.),q.k);
-  if(uHasPic>.5) q.c.rgb=mix(q.c.rgb,texture(uIn1,q.a.yz).rgb,p_pcol*q.k); }`,
+  if(uHasPic>.5) q.c.rgb=mix(q.c.rgb,texture(uIn1,q.a.yz).rgb*p_bright,p_pcol*q.k); }`,
   extra: 'uniform float uHasPic;',
-  uniforms: c => ({ uHasPic: c.ins[1] ? 1 : 0 }),
-  samplers: c => ({ uIn1: c.ins[1]?.tex }),
+  uniforms: (c, P, s) => ({ uHasPic: uvPicture(c, P, s) ? 1 : 0 }),
+  samplers: (c, P, s) => ({ uIn1: uvPicture(c, P, s)?.tex }),
+  // Texture render further down shows this same picture in its pieces when its own port is empty
+  after(c, s, out) {
+    const pic = uvPicture(c, c.P, s);
+    out.meta.uvPic = pic;
+    if (!pic) c.state.popNote = 'nopic';
+  },
 });
 
 // ================================================================================================ Render
@@ -599,10 +617,17 @@ const texture = renderDef({
   label: 'Texture',
   cat: RN,
   inputNames: ['particles', 'picture for the particles'],
-  desc: 'Each particle shows your own picture: plug any picture, video or the camera into the second port. Or give each particle its own piece of the picture, so together they rebuild it and can scatter it. When the particles are a whole picture (the Picture emitter’s default), each piece is sized to its particle, so they fit together exactly.',
+  notes: {
+    nopic: [
+      'no picture · plug one in',
+      'Pieces of a picture need a picture: plug one into the second port, or start the particles from a picture (a Picture emitter, or a picture plugged into the emitter). Until then the pieces are cut from the round sprite.',
+    ],
+  },
+  desc: 'Each particle shows your own picture: plug any picture, video or the camera into the second port. Or give each particle its own piece of the picture, so together they rebuild it and can scatter it (with the port empty, the pieces come from the picture the particles were made from). When the particles are a whole picture (the Picture emitter’s default), each piece is sized to its particle, so they fit together exactly.',
   params: [
     G('Picture'),
     S('mode', 'Each particle shows', ['The whole picture', 'Its own piece (where it came from)', 'A random piece'], 0),
+    W(B('own', 'Port empty: use the picture the particles came from', true), { mode: [1, 2] }),
     R('size', 'Size', 0.5, 60, 14),
     R('piece', 'Piece size', 0.005, 0.3, 0.04),
     B('tint', 'Tint with the particle colours'),
@@ -616,13 +641,16 @@ const texture = renderDef({
     ...VIEW(),
   ],
   draw(c, s, P) {
-    let tex = c.ins[1]?.tex;
+    const m = P.mode | 0;
+    // pieces of a picture need a picture: with this port empty, the one the particles came from (a Picture UV up
+    // the chain, or the emitter's own picture). Before, it cut pieces out of the round sprite instead.
+    let tex = c.ins[1]?.tex || (m > 0 && P.own ? (s.meta.uvPic || s.meta.pic)?.tex : null);
+    if (!tex && m > 0) c.state.popNote = 'nopic';
     if (!tex) {
       const r = ownRT(c, 'sprite', 128, 128);
       c.eng.pass('pop:sprite', SPRITE_FRAG, r, { uTime: c.t }, {});
       tex = r.tex;
     }
-    const m = P.mode | 0;
     drawPoints(c, s, c.out, {
       ...viewFrom(c, P),
       size: P.size,
