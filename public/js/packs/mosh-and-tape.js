@@ -15,7 +15,9 @@ const add = d => FX2_NODES.push(d);
 // "Bloom" keeps the motion going, as when the same frame of motion is repeated; "Melt" makes a still picture move;
 // a second picture plugged in is the one that gets moved, the classic mosh from one clip into another.
 const MOSH_VEC = `
-uniform sampler2D uPrevIn,uOldV; uniform vec2 uFull; uniform float uKey,uSeed;
+uniform sampler2D uPrevIn,uOldV; uniform vec2 uFull; uniform float uKey,uSeed,uVS;
+// uVS>0: the vectors are stored as v/uVS+.5, for devices whose render targets are 8-bit (no negatives)
+vec2 unV(vec2 t){ return uVS>0.?(t-.5)*uVS:t; }
 float L(sampler2D t,vec2 p){ return luma(texture(t,p/uFull).rgb); }
 // how unlike the frame before is at an offset, with a pull towards no motion, as an encoder has
 float costAt(vec2 o,vec2 d,float cur[16]){ float c=0.;
@@ -37,19 +39,20 @@ void main(){
   float h=hash21(b*.37+floor(uTime*.6)), a=radians(p_meltdir)+(h-.5)*p_meltvar*2.4;
   v-=vec2(cos(a),sin(a))*p_melt*(1.-p_meltvar*.5+p_meltvar*hash21(b*1.7+3.1));
   // bloom: the motion of the frames before keeps going
-  v=mix(v,texelFetch(uOldV,ivec2(b),0).xy,p_bloom);
+  v=mix(v,unV(texelFetch(uOldV,ivec2(b),0).xy),p_bloom);
   // a few blocks a frame break, and jump
   if(hash21(b+uSeed)<p_broken*.03) v+=(vec2(hash21(b*3.1+uSeed),hash21(b*5.3+uSeed))-.5)*p_reach*4.;
-  fragColor=vec4(v,best,1.);
+  fragColor=vec4(uVS>0.?v/uVS+.5:v,best,1.);
 }`;
 const MOSH_MAIN = `
-uniform sampler2D uM,uPrevIn,uV; uniform vec2 uVRes; uniform float uKey;
+uniform sampler2D uM,uPrevIn,uV; uniform vec2 uVRes; uniform float uKey,uVS;
+vec2 unV(vec2 t){ return uVS>0.?(t-.5)*uVS:t; }
 void main(){
   vec3 cur=T0(vUv), src=uHas.y>.5?texture(uIn1,vUv).rgb:cur;
   if(uKey>.5){ fragColor=vec4(src,1.); return; }
   vec2 px=vUv*uRes, bc=px/p_block;
   // this pixel's block's motion: the block's own, or blended with its neighbours' when less blocky
-  vec2 d=mix(texture(uV,bc/uVRes).xy,texelFetch(uV,ivec2(bc),0).xy,p_blocky)*p_gain;
+  vec2 d=unV(mix(texture(uV,bc/uVRes).xy,texelFetch(uV,ivec2(bc),0).xy,p_blocky))*p_gain;
   // in whole pixels, so however long the picture is dragged it stays sharp
   d=floor(d+.5);
   vec2 q=(px+d)/uRes;
@@ -125,9 +128,11 @@ add({
       s.k0 = c.t;
       s.vkey = bs + '|' + bw;
     }
-    const k = key ? 1 : 0;
-    c.run('vec', s.tmps.vb, { uKey: k, uFull: [c.W, c.H], uSeed: (c.t * 13.7) % 97 }, { uPrevIn: pin.tex, uOldV: s.tmps.va.tex });
-    c.run('main', c.out, { uKey: k, uVRes: [bw, bh] }, { uM: pm.tex, uPrevIn: pin.tex, uV: s.tmps.vb.tex });
+    const k = key ? 1 : 0,
+      // 8-bit targets can't hold negative or large vectors: store them scaled round 0.5
+      uVS = e.floatOK ? 0 : 8 * Math.max(1, P.reach) + 8 * (P.melt || 0);
+    c.run('vec', s.tmps.vb, { uKey: k, uFull: [c.W, c.H], uSeed: (c.t * 13.7) % 97, uVS }, { uPrevIn: pin.tex, uOldV: s.tmps.va.tex });
+    c.run('main', c.out, { uKey: k, uVRes: [bw, bh], uVS }, { uM: pm.tex, uPrevIn: pin.tex, uV: s.tmps.vb.tex });
     [s.tmps.va, s.tmps.vb] = [s.tmps.vb, s.tmps.va];
     e.copy(c.out, pm);
     e.copy(c.ins[0], pin);

@@ -638,6 +638,14 @@ async function page(b, url, opts = {}) {
         const noteOf = n => popStatus.get(g.nodes.get(n.id))?.note || '';
         const dist = (P, a, c) => Math.hypot(P[c * 3] - P[a * 3], P[c * 3 + 1] - P[a * 3 + 1], P[c * 3 + 2] - P[a * 3 + 2]);
         const res = {};
+        // a tool that reshapes a moved cloth must not frame the cloth's old, unmoved box
+        {
+          const { sceneBounds } = await import('./js/geo/core.js');
+          const ns = chain([['g3cloth'], ['g3xform', { ty: 5 }, [0]], ['g3twist', {}, [1]]]);
+          run(4);
+          const yOf = n => +sceneBounds(items(n)).c[1].toFixed(2);
+          res.reframe = { moved: yOf(ns[1]), twisted: yOf(ns[2]) };
+        }
         // a sheet let fall onto a ball comes to rest on it: nothing inside the ball, its middle on top, its edges lower
         {
           const ns = chain([
@@ -871,6 +879,10 @@ async function page(b, url, opts = {}) {
         return res;
       });
       const d = r.drop;
+      ok(
+        Math.abs(r.reframe.twisted - r.reframe.moved) < 0.5 && r.reframe.moved > 3,
+        `Cloth: a twist after a Transform 3D frames the cloth where it was moved to (${JSON.stringify(r.reframe)})`,
+      );
       ok(
         d.inside === 0 && d.top > 1 && d.top < 1.1 && d.low > -1.01 && d.low < 0.5 && d.items === 2 && d.open,
         `Cloth 3D: a sheet let fall comes to rest over a ball, with nothing inside it (${JSON.stringify(d)})`,
@@ -1445,6 +1457,16 @@ async function page(b, url, opts = {}) {
             st = pic(b);
           res.drag = { key, moved: diff(out, st, 36), still: diff(out, st), err: gl.getError() };
         }
+        // the same on a device whose render targets are 8-bit: the vectors are stored scaled, so they still work
+        {
+          const e = f.runner.eng,
+            was = e.floatOK;
+          e.floatOK = false;
+          const { b, dm } = make('slide', 'stripes', {});
+          run(12);
+          res.drag8 = { moved: diff(pic(dm), pic(b), 36), still: diff(pic(dm), pic(b)) };
+          e.floatOK = was;
+        }
         // bloom: once the motion stops, it keeps going
         for (const bloom of [0, 0.9]) {
           const { a, dm } = make('slide', 'stripes', { bloom });
@@ -1479,6 +1501,10 @@ async function page(b, url, opts = {}) {
       ok(
         d.key < 0.01 && d.moved < 0.03 && d.still > 0.3 && d.err === 0,
         `Datamosh: the video's motion drags the picture in the second port along, block by block and crisp (${JSON.stringify(d)})`,
+      );
+      ok(
+        r.drag8.moved < 0.05 && r.drag8.still > 0.3,
+        `Datamosh: the motion drags just as well where the graphics chip has no float targets (${JSON.stringify(r.drag8)})`,
       );
       ok(
         r.bloom0 < 0.01 && r['bloom0.9'] > 0.05,

@@ -840,7 +840,7 @@ add({
       }
       const mesh = reshape(it.mesh, out, 'n' + c.node.id + ':' + i);
       mesh.open = true;
-      return { mesh, xf: I4(), mat: it.mat, frame: frameOf(b, dt, (P.pin | 0) === 5 ? o.floor : null) };
+      return { mesh, xf: I4(), mat: it.mat, frame: { ...frameOf(b, dt, (P.pin | 0) === 5 ? o.floor : null), of: mesh } };
     });
     note(c, !g ? 'standin' : !own ? 'nomesh' : big ? 'big' : '');
     show(c, {
@@ -1012,10 +1012,10 @@ add({
       const slot = 'n' + c.node.id + ':' + i,
         frame = frameOf(b, dt, pin === 2 ? o.floor : null, pin === 3 ? fingerArea(boxOf(home, n)) : null),
         curve = { ...makeCurve(Float32Array.from(b.x), closed), slot };
-      if ((P.as | 0) === 1) return { curve, xf: I4(), mat: it.mat, frame };
+      if ((P.as | 0) === 1) return { curve, xf: I4(), mat: it.mat, frame: { ...frame, of: curve } };
       const mesh = tubeAlong(curve, P.width, 8);
       if (mesh) mesh.slot = slot;
-      return mesh ? { mesh, xf: I4(), mat: it.mat, frame } : it;
+      return mesh ? { mesh, xf: I4(), mat: it.mat, frame: { ...frame, of: mesh } } : it;
     });
     note(c, !g ? 'standin' : !own ? 'nocurve' : '');
     show(c, {

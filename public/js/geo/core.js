@@ -509,7 +509,10 @@ export function sceneBounds(items) {
     balls.push([apply(M, b.c), b.r * maxScale(M)]);
   };
   for (const it of items) {
-    const b = it.frame || (it.mesh ? it.mesh.bounds : it.curve ? (it.curve.bounds ||= boundsOf(it.curve.pts)) : null);
+    // a framing box counts only for the mesh it was made for: a tool that reshapes the mesh drops it
+    const b =
+      (it.frame && it.frame.of === (it.mesh || it.curve) ? it.frame : null) ||
+      (it.mesh ? it.mesh.bounds : it.curve ? (it.curve.bounds ||= boundsOf(it.curve.pts)) : null);
     if (!b) continue;
     if (it.inst) for (let i = 0; i < it.inst.length; i += 16) corner(mul(it.xf, it.inst.subarray(i, i + 16)), b);
     else corner(it.xf, b);
