@@ -233,9 +233,9 @@ dialog::backdrop{background:rgba(3,4,8,.72);backdrop-filter:blur(3px)}
 /* phone Build mode: a node's settings open as a card over the map. The card lives outside #app
    (main.js moves it) because a scrolling panel inside #app hides the GL node previews behind it. */
 body.pb #inspector{position:fixed;z-index:20;left:8px;right:8px;bottom:calc(62px + env(safe-area-inset-bottom,0px));max-height:min(50dvh,440px);border:2px solid var(--cat,var(--line2));border-radius:18px;box-shadow:0 -10px 34px rgba(0,0,0,.55);padding:8px 14px 18px;overscroll-behavior:contain;animation:card-in .18s ease-out}
-body.pb #inspector:has(.insp-empty){display:none}
+body.pb #inspector:has(.insp-empty),body.pb:not(.settings-open) #inspector{display:none}
 body.pb .insp-close{display:inline-grid}
-body.pb:has(#inspector .insp-head) .fab,body.pb:has(#inspector .insp-head) .graph-tools{display:none}
+body.pb.settings-open:has(#inspector .insp-head) .fab,body.pb.settings-open:has(#inspector .insp-head) .graph-tools{display:none}
 
 /* full screen output */
 body.fs .bar,body.fs .graph,body.fs .inspector,body.fs .viewer-bar,body.fs .tabs{visibility:hidden}

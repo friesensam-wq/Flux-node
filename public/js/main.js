@@ -118,7 +118,16 @@ const editor = new Editor({
       updateViewerBar();
       commit();
     },
-    onSelect: id => buildMode.reveal(id),
+    // the map slides the node clear of its settings card only when the card is open; the first time a node is
+    // picked out on a phone, say how to open its settings, since a tap no longer does
+    onSelect: (id, open) => {
+      if (open) buildMode.reveal(id);
+      else if (id != null && buildMode.on() && !store.get(TAP_HINT)) {
+        store.set(TAP_HINT, 1);
+        toast('Double-tap a node to open its settings.');
+      }
+    },
+    onOpen: id => buildMode.reveal(id),
     onEmpty: empty => {
       $('#empty').hidden = !empty;
     },
@@ -1015,11 +1024,12 @@ document.addEventListener('focusout', e => {
 
 // ---------- phone modes ----------
 // Build: the node map fills the screen, the output floats in a movable window,
-// and a node's settings open as a card when you tap it. Output: the big preview with all its tools.
+// and a node's settings open as a card when you double-tap it. Output: the big preview with all its tools.
 const stage = $('#stage'),
   viewer = $('#viewer'),
   MODE_KEY = 'flux-phone-mode',
-  PIP_KEY = 'flux-pip';
+  PIP_KEY = 'flux-pip',
+  TAP_HINT = 'flux-tap-hint';
 const narrow = () => innerWidth <= 900;
 const store = {
   get(k) {

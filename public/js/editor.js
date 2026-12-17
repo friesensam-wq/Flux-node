@@ -507,7 +507,15 @@ export class Editor {
     }
     if (nodeEl) {
       const n = this.graph.nodes.get(+nodeEl.dataset.id);
-      this.select(n.id);
+      // One tap or click picks a node out, to drag or wire it; two in quick succession on the same node open its
+      // settings. Counted here rather than from the browser's double-click, which a phone does not reliably send,
+      // and timed by when each tap happened, not when it was handled, so a busy frame cannot split a double tap.
+      const now = e.timeStamp || performance.now(),
+        last = this.lastTap,
+        twice = last && last.id === n.id && now - last.t < 400 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 24;
+      this.lastTap = twice ? null : { id: n.id, t: now, x: e.clientX, y: e.clientY };
+      if (twice) this.openSettings(n.id);
+      else this.select(n.id);
       this.drag = { type: 'node', n, sx: e.clientX, sy: e.clientY, ox: n.x, oy: n.y, moved: false };
       return;
     }
@@ -766,12 +774,32 @@ export class Editor {
     this.tempPath.setAttribute('d', this.cablePath(this.outPort(d.src), w));
   }
 
+  // Picking a node out does not open its settings: on a phone they come up as a card over half the map, which
+  // got in the way of simply moving or wiring nodes. Once the settings are open (a double tap or double-click),
+  // they follow whichever node is picked next, until closed or the empty map is tapped.
   select(id) {
     this.sel = id;
+    if (id == null) this.settingsOpen = false;
+    this.showSettings();
     this.refreshAll();
     this.drawCables();
     this.renderInspector();
-    this.cb.onSelect?.(id);
+    this.cb.onSelect?.(id, !!this.settingsOpen);
+  }
+  openSettings(id) {
+    this.settingsOpen = true;
+    this.select(id);
+    this.cb.onOpen?.(id);
+  }
+  // On a phone the X puts the card away and leaves the node picked; on a computer, where the panel stays, it clears it.
+  closeSettings() {
+    if (!document.body.classList.contains('pb')) return this.select(null);
+    this.settingsOpen = false;
+    this.showSettings();
+  }
+  // the phone's settings card is only shown while open; on a computer the settings panel is always there
+  showSettings() {
+    document.body.classList.toggle('settings-open', !!this.settingsOpen && this.sel != null);
   }
 
   // ---------- menus ----------
@@ -1126,7 +1154,7 @@ export class Editor {
       mod || ['src', 'out'].includes(def.cat) ? null : this.tool(ICON.pack, 'Pack into a Block', () => this.cb.pack?.(n)),
       def.type === 'output' ? null : this.tool(ICON.trash, 'Delete node', () => this.deleteSel()),
       Object.assign(
-        this.tool(ICON.x, 'Close settings', () => this.select(null)),
+        this.tool(ICON.x, 'Close settings', () => this.closeSettings()),
         { className: 'icon-btn insp-close' },
       ),
     );

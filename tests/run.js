@@ -1236,6 +1236,61 @@ async function page(b, url, opts = {}) {
       c = await pos(id);
       const k1 = await p.evaluate(() => window.__flux.editor.view.k);
       ok(c[0] !== a[0] && k0 === k1, 'still works after a lost finger (no accidental zoom)');
+      // In Build mode a tap picks a node out without covering half the map with its settings card; a double tap
+      // opens the card, and closing it leaves the node picked out.
+      await p.evaluate(() => document.querySelector('[data-tab=build]')?.click());
+      await p.waitForTimeout(300);
+      const tap = async (x, y) => {
+        await touch('touchStart', [[x, y]]);
+        await touch('touchEnd', []);
+      };
+      const card = () =>
+        p.evaluate(() => {
+          const i = document.querySelector('#inspector');
+          return {
+            shown: !!i && getComputedStyle(i).display !== 'none' && !!i.querySelector('.insp-head'),
+            pb: document.body.classList.contains('pb'),
+            sel: window.__flux.editor.sel,
+          };
+        });
+      // The drag above can leave one node lying under another's port, so tap a header point
+      // that really lands on its own node.
+      v = await p.evaluate(
+        pts =>
+          pts.filter(([id, x, y]) => {
+            const e = document.elementFromPoint(x, y);
+            return e && !e.closest('.port') && +e.closest('.node')?.dataset.id === id;
+          }),
+        await visible(),
+      );
+      ok(v.length >= 1, 'a node header is clear to tap');
+      [id, x, y] = v[0];
+      await tap(x, y);
+      await p.waitForTimeout(600);
+      const c1 = await card();
+      ok(c1.pb && c1.sel === id && !c1.shown, 'one tap selects a node without opening its settings card');
+      // Each touch here waits for a slow software-GPU frame, so the four touches of a double tap are sent
+      // together, stamped 120 ms apart as a finger would make them.
+      const t0 = Date.now() / 1000,
+        at = (type, pts, dt) =>
+          cdp.send('Input.dispatchTouchEvent', {
+            type,
+            timestamp: t0 + dt,
+            touchPoints: pts.map((q, i) => ({ x: q[0], y: q[1], id: i })),
+          });
+      await Promise.all([
+        at('touchStart', [[x, y]], 0),
+        at('touchEnd', [], 0.04),
+        at('touchStart', [[x, y]], 0.16),
+        at('touchEnd', [], 0.2),
+      ]);
+      await p.waitForTimeout(500);
+      const c2 = await card();
+      ok(c2.shown && c2.sel === id, 'a double tap opens its settings');
+      await p.evaluate(() => document.querySelector('#inspector .insp-close')?.click());
+      await p.waitForTimeout(200);
+      const c3 = await card();
+      ok(!c3.shown && c3.sel === id, 'closing the settings keeps the node selected');
       ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
       await p.ctx.close();
     }
@@ -1359,7 +1414,7 @@ async function page(b, url, opts = {}) {
         g.connect(m.id, o.id, 0);
         g.viewId = o.id;
         window.__flux.editor.sync();
-        window.__flux.editor.select(m.id);
+        window.__flux.editor.openSettings(m.id);
         return m.id;
       });
       const [fc] = await Promise.all([
@@ -1394,7 +1449,7 @@ async function page(b, url, opts = {}) {
         const g = window.__flux.graph,
           n = g.add('soundspots', { x: 200, y: 260 });
         window.__flux.editor.sync();
-        window.__flux.editor.select(n.id);
+        window.__flux.editor.openSettings(n.id);
         return n.id;
       });
       await p
