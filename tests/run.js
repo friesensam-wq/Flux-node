@@ -8,7 +8,7 @@
 //  7. Blocks pack, run, publish controls, save, load and unpack,
 //  8. MIDI in reads controllers and learns, share links open safely, recordings come out as files.
 // Usage:  node tests/run.js            (needs Playwright with Chromium; no other setup)
-//         node tests/run.js nodes      (just one part: nodes, clone, pops, looks, signals, loops, shader, blocks,
+//         node tests/run.js nodes      (just one part: nodes, clone, cloth, pops, looks, signals, loops, shader, blocks,
 //                                       midi, share, record, touch or files)
 const http = require('http'),
   fs = require('fs'),
@@ -607,6 +607,331 @@ async function page(b, url, opts = {}) {
       ok(r.copyColours > 0.8, `Copy 3D after a Cloner keeps the clones' colours (${r.copyColours})`);
       ok(r.matFollows, 'a cached 3D tool after a Material follows the Material when it changes');
       ok(r.glErr === 0 && r.rendered, `Cloner and effectors draw through Render 3D with no GL error (${r.glErr})`);
+      ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
+      await p.ctx.close();
+    }
+    if (!only || only === 'cloth') {
+      console.log('Cloth and rope');
+      const p = await page(b, url, { viewport: { width: 900, height: 600 } });
+      const r = await p.evaluate(async () => {
+        const f = window.__flux,
+          g = f.graph,
+          gl = f.runner.eng.gl;
+        const { popStatus } = await import('./js/pops/core.js');
+        g.cfg.height = 360;
+        f.inputs.touch.pts = [];
+        const clear = () => {
+          for (const id of [...g.nodes.keys()]) g.remove(id);
+        };
+        const run = (k = 3) => {
+          for (let i = 0; i < k; i++) f.runner.frame(1 / 30, new Set());
+        };
+        const chain = list => {
+          clear();
+          const ns = list.map(([type, params]) => g.add(type, { params: params || {} }));
+          list.forEach(([, , ins], i) => (ins || []).forEach((src, port) => src != null && g.connect(ns[src].id, ns[i].id, port)));
+          g.viewId = ns[ns.length - 1].id;
+          return ns;
+        };
+        const items = n => f.runner.res.get(n.id)?.geo?.items || [];
+        const geo = n => f.runner.res.get(n.id)?.geo || {};
+        const noteOf = n => popStatus.get(g.nodes.get(n.id))?.note || '';
+        const dist = (P, a, c) => Math.hypot(P[c * 3] - P[a * 3], P[c * 3 + 1] - P[a * 3 + 1], P[c * 3 + 2] - P[a * 3 + 2]);
+        const res = {};
+        // a sheet let fall onto a ball comes to rest on it: nothing inside the ball, its middle on top, its edges lower
+        {
+          const ns = chain([
+            ['g3grid', { w: 4, l: 4, nx: 20, ny: 20 }],
+            ['g3xform', { ty: 2 }, [0]],
+            ['g3sphere', { r: 1 }],
+            ['g3cloth', { pin: 5, wind: 0, thick: 0.03 }, [1, 2]],
+          ]);
+          run(90);
+          const m = items(ns[3])[0].mesh,
+            P = m.pos;
+          let inside = 0,
+            top = -Infinity,
+            low = Infinity;
+          for (let i = 0; i < P.length; i += 3) {
+            if (Math.hypot(P[i], P[i + 1], P[i + 2]) < 1.02) inside++;
+            if (Math.hypot(P[i], P[i + 2]) < 0.15) top = Math.max(top, P[i + 1]);
+            low = Math.min(low, P[i + 1]);
+          }
+          res.drop = { inside, top: +top.toFixed(3), low: +low.toFixed(3), items: items(ns[3]).length, open: !!m.open };
+        }
+        // held by its top edge with no wind: the top stays put, and its lengths hold
+        {
+          const ns = chain([
+            ['g3grid', { w: 2, l: 2, nx: 10, ny: 10, face: 1 }],
+            ['g3cloth', { pin: 0, wind: 0, stiff: 1 }, [0]],
+          ]);
+          run(60);
+          const m = items(ns[1])[0].mesh,
+            P = m.pos,
+            Q = items(ns[0])[0].mesh.pos;
+          let topMoved = 0,
+            stretch = 0;
+          for (let i = 0; i < Q.length; i += 3)
+            if (Q[i + 1] > 0.999) topMoved = Math.max(topMoved, Math.hypot(P[i] - Q[i], P[i + 1] - Q[i + 1], P[i + 2] - Q[i + 2]));
+          for (let t = 0; t < m.idx.length; t += 3)
+            for (let e = 0; e < 3; e++) {
+              const a = m.idx[t + e],
+                c = m.idx[t + ((e + 1) % 3)];
+              stretch = Math.max(stretch, dist(P, a, c) / dist(Q, a, c) - 1);
+            }
+          res.hang = { topMoved: +topMoved.toFixed(5), stretch: +stretch.toFixed(3) };
+        }
+        // notes on the card
+        {
+          const [c1] = chain([['g3cloth']]);
+          run(1);
+          const n1 = noteOf(c1);
+          const [, c2] = chain([['g3line'], ['g3cloth', {}, [0]]]);
+          run(1);
+          const n2 = noteOf(c2);
+          const [r1] = chain([['g3rope']]);
+          run(1);
+          const n3 = noteOf(r1);
+          const [, r2] = chain([['g3box'], ['g3rope', {}, [0]]]);
+          run(1);
+          res.notes = { standin: n1, nomesh: n2, rope: n3, nocurve: noteOf(r2) };
+        }
+        // a fresh shape every frame in the same GPU slot, framed by a box that holds it and moves less than it does
+        {
+          const [c1] = chain([['g3cloth']]);
+          run(30);
+          const a = items(c1)[0];
+          run(1);
+          const b1 = items(c1)[0];
+          let fMove = 0,
+            mMove = 0,
+            holds = true,
+            f0 = b1.frame,
+            m0 = b1.mesh.bounds;
+          for (let i = 0; i < 60; i++) {
+            run(1);
+            const it = items(c1)[0],
+              fb = it.frame,
+              mb = it.mesh.bounds;
+            for (let k = 0; k < 3; k++) {
+              fMove += Math.abs(fb.lo[k] - f0.lo[k]) + Math.abs(fb.hi[k] - f0.hi[k]);
+              mMove += Math.abs(mb.lo[k] - m0.lo[k]) + Math.abs(mb.hi[k] - m0.hi[k]);
+              if (fb.lo[k] > mb.lo[k] + 1e-5 || fb.hi[k] < mb.hi[k] - 1e-5) holds = false;
+            }
+            f0 = fb;
+            m0 = mb;
+          }
+          res.fresh = {
+            newMesh: a.mesh !== b1.mesh && a.mesh.id !== b1.mesh.id,
+            sameSlot: !!a.mesh.slot && a.mesh.slot === b1.mesh.slot,
+            holds,
+            fMove: +fMove.toFixed(3),
+            mMove: +mMove.toFixed(3),
+          };
+        }
+        // Start again puts it back as it came in
+        {
+          const ns = chain([
+            ['g3grid', { w: 2, l: 2, nx: 8, ny: 8, face: 1 }],
+            ['g3cloth', { pin: 5, wind: 0 }, [0]],
+          ]);
+          run(30);
+          const fell = items(ns[1])[0].mesh.bounds.lo[1];
+          g.nodes.get(ns[1].id).params.restart = true;
+          run(1);
+          res.restart = { fell: +fell.toFixed(3), back: +items(ns[1])[0].mesh.bounds.lo[1].toFixed(3) };
+          // and by the clock: every second, it is put back and falls again
+          const c2 = chain([
+            ['g3grid', { w: 2, l: 2, nx: 8, ny: 8, face: 1 }],
+            ['g3cloth', { pin: 5, wind: 0, every: 1 }, [0]],
+          ])[1];
+          run(25);
+          const lo1 = items(c2)[0].mesh.bounds.lo[1];
+          run(7);
+          const lo2 = items(c2)[0].mesh.bounds.lo[1];
+          run(25);
+          res.restart.every = [lo1, lo2, items(c2)[0].mesh.bounds.lo[1]].map(v => +v.toFixed(3));
+        }
+        // a finger takes hold: the cloth reaches out to it, and Render 3D is told to leave dragging alone
+        {
+          const ns = chain([
+            ['g3cloth', { wind: 0 }],
+            ['g3render', {}, [0]],
+          ]);
+          run(10);
+          const before = !!geo(ns[0]).fingerBusy;
+          f.inputs.touch.pts = [{ x: 0.95, y: 0.1 }];
+          run(10);
+          const bb = items(ns[0])[0].mesh.bounds,
+            busy = !!geo(ns[0]).fingerBusy;
+          f.inputs.touch.pts = [];
+          run(1);
+          res.finger = { before, busy, after: !!geo(ns[0]).fingerBusy, hiX: +bb.hi[0].toFixed(2), hiY: +bb.hi[1].toFixed(2) };
+        }
+        // a rope held at both ends sags between them smoothly, without buckling, and keeps its length
+        {
+          const ns = chain([
+            ['g3line', { len: 4, n: 2 }],
+            ['g3rope', { pin: 1, wind: 0, slack: 1.15, as: 1 }, [0]],
+          ]);
+          // how far the line turns at each point, in its own upright plane: hanging, it only ever bends upwards
+          // (anticlockwise, going left to right); a buckle would bend it the other way too
+          const turns = P => {
+            const n = P.length / 3,
+              t = [];
+            for (let q = 1; q < n - 1; q++) {
+              const ax = P[q * 3] - P[q * 3 - 3],
+                ay = P[q * 3 + 1] - P[q * 3 - 2],
+                bx = P[q * 3 + 3] - P[q * 3],
+                by = P[q * 3 + 4] - P[q * 3 + 1];
+              t.push((Math.atan2(ax * by - ay * bx, ax * bx + ay * by) * 180) / Math.PI);
+            }
+            return t;
+          };
+          let down = 0;
+          for (let i = 0; i < 60; i++) {
+            run(1);
+            for (const t of turns(items(ns[1])[0].curve.pts)) down = Math.max(down, -t);
+          }
+          const last = turns(items(ns[1])[0].curve.pts);
+          const P = items(ns[1])[0].curve.pts,
+            n = P.length / 3;
+          let len = 0,
+            low = Infinity;
+          for (let q = 1; q < n; q++) len += dist(P, q - 1, q);
+          for (let q = 0; q < n; q++) low = Math.min(low, P[q * 3 + 1]);
+          res.sag = {
+            ends: [P[0], P[1], P[n * 3 - 3], P[n * 3 - 2]].map(v => +v.toFixed(3)),
+            low: +low.toFixed(3),
+            len: +len.toFixed(3),
+            down: +down.toFixed(2),
+            bend: +Math.max(...last.map(Math.abs)).toFixed(2),
+          };
+        }
+        // a rope let fall onto a box drapes over it, with nothing inside it
+        {
+          const ns = chain([
+            ['g3line', { len: 5, n: 2 }],
+            ['g3xform', { ty: 2 }, [0]],
+            ['g3box', { w: 1, h: 1, d: 3 }],
+            ['g3rope', { pin: 2, wind: 0, as: 1 }, [1, 2]],
+          ]);
+          run(60);
+          const P = items(ns[3])[0].curve.pts;
+          let inside = 0,
+            onTop = 0;
+          for (let i = 0; i < P.length; i += 3) {
+            if (Math.abs(P[i]) < 0.495 && Math.abs(P[i + 1]) < 0.495 && Math.abs(P[i + 2]) < 1.495) inside++;
+            if (Math.abs(P[i]) < 0.4 && P[i + 1] > 0.5) onTop++;
+          }
+          res.ropeBox = { inside, onTop, items: items(ns[3]).length };
+        }
+        // a coil that keeps its bends still winds round after hanging for two seconds; a plain rope straightens out
+        {
+          const winds = coil => {
+            const ns = chain([
+              ['g3spiral', { h: 2.5, turns: 5 }],
+              ['g3rope', { pin: 0, wind: 0, slack: 1, coil, bend: 0.8, stiff: 1, pts: 160, as: 1 }, [0]],
+            ]);
+            run(60);
+            const P = items(ns[1])[0].curve.pts,
+              n = P.length / 3;
+            let cx = 0,
+              cz = 0,
+              turn = 0;
+            for (let q = 0; q < n; q++) ((cx += P[q * 3] / n), (cz += P[q * 3 + 2] / n));
+            for (let q = 1; q < n; q++) {
+              let d = Math.atan2(P[q * 3 + 2] - cz, P[q * 3] - cx) - Math.atan2(P[q * 3 - 1] - cz, P[q * 3 - 3] - cx);
+              d -= Math.round(d / (2 * Math.PI)) * 2 * Math.PI;
+              turn += d;
+            }
+            return +(Math.abs(turn) / (2 * Math.PI)).toFixed(2);
+          };
+          res.coil = { coil: winds(true), plain: winds(false) };
+        }
+        // a body that comes apart starts again from the shape coming in, instead of taking the scene with it
+        {
+          const ns = chain([['g3cloth'], ['g3rope'], ['g3merge', {}, [0, 1]]]);
+          run(5);
+          for (const n of [ns[0], ns[1]]) f.runner.states.get(n.id).bodies.get(0).x[3] = NaN;
+          run(1);
+          const fin = n => items(n).every(it => (it.mesh ? it.mesh.pos : it.curve.pts).every(Number.isFinite));
+          const now = { cloth: fin(ns[0]), rope: fin(ns[1]) };
+          run(3);
+          res.broken = { now, later: { cloth: fin(ns[0]), rope: fin(ns[1]) } };
+        }
+        // through Render 3D with no GL error
+        {
+          const ns = chain([['g3cloth'], ['g3rope'], ['g3merge', {}, [0, 1]], ['g3render', {}, [2]]]);
+          while (gl.getError()) {}
+          run(4);
+          res.glErr = gl.getError();
+          res.rendered = !!f.runner.res.get(ns[3].id);
+        }
+        return res;
+      });
+      const d = r.drop;
+      ok(
+        d.inside === 0 && d.top > 1 && d.top < 1.1 && d.low > -1.01 && d.low < 0.5 && d.items === 2 && d.open,
+        `Cloth 3D: a sheet let fall comes to rest over a ball, with nothing inside it (${JSON.stringify(d)})`,
+      );
+      ok(
+        r.hang.topMoved < 1e-4 && r.hang.stretch < 0.08,
+        `Cloth 3D: held by its top edge, the edge stays put and the cloth hardly stretches (${JSON.stringify(r.hang)})`,
+      );
+      const nt = r.notes;
+      ok(
+        nt.standin === 'standin' && nt.nomesh === 'nomesh' && nt.rope === 'standin' && nt.nocurve === 'nocurve',
+        `Cloth and rope: the card says when they fly a stand-in (${JSON.stringify(nt)})`,
+      );
+      const fr = r.fresh;
+      ok(fr.newMesh && fr.sameSlot, 'Cloth 3D: a fresh shape every frame, refilling the same GPU buffers');
+      ok(
+        fr.holds && fr.fMove < fr.mMove * 0.8,
+        `Cloth 3D: framed by a box that always holds it and moves less than it does (${fr.fMove} against ${fr.mMove})`,
+      );
+      ok(
+        r.restart.fell < -1.5 && r.restart.back > -1.05,
+        `Cloth 3D: Start again puts it back as it came in (${JSON.stringify(r.restart)})`,
+      );
+      const ev = r.restart.every;
+      ok(
+        ev[0] < -1.5 && ev[1] > -1.05 && ev[2] < -1.5,
+        `Cloth 3D: Start again every second puts it back by the clock (${JSON.stringify(ev)})`,
+      );
+      const fg = r.finger;
+      ok(
+        !fg.before && fg.busy && !fg.after && fg.hiX > 1.5 && fg.hiY > 1.1,
+        `Cloth 3D: a finger takes hold and pulls it, and Render 3D leaves dragging alone meanwhile (${JSON.stringify(fg)})`,
+      );
+      const sg = r.sag;
+      ok(
+        Math.abs(sg.ends[0] + 2) < 1e-3 &&
+          Math.abs(sg.ends[1]) < 1e-3 &&
+          Math.abs(sg.ends[2] - 2) < 1e-3 &&
+          Math.abs(sg.ends[3]) < 1e-3 &&
+          sg.low < -0.5 &&
+          sg.low > -1.4 &&
+          sg.len > 4.6 * 0.97 &&
+          sg.len < 4.6 * 1.06 &&
+          sg.down < 10 &&
+          sg.bend < 8,
+        `Rope 3D: held at both ends it sags smoothly between them and keeps its length (${JSON.stringify(sg)})`,
+      );
+      ok(
+        r.ropeBox.inside === 0 && r.ropeBox.onTop >= 3 && r.ropeBox.items === 2,
+        `Rope 3D: let fall onto a box, it drapes over it (${JSON.stringify(r.ropeBox)})`,
+      );
+      ok(
+        r.coil.coil > 3.5 && r.coil.plain < 2.5,
+        `Rope 3D: a coil that keeps its bends still winds round; a plain rope loses most of its turns (${JSON.stringify(r.coil)})`,
+      );
+      const bk = r.broken;
+      ok(
+        bk.now.cloth && bk.now.rope && bk.later.cloth && bk.later.rope,
+        `Cloth and rope: one that comes apart starts again instead of breaking the scene (${JSON.stringify(bk)})`,
+      );
+      ok(r.glErr === 0 && r.rendered, `Cloth and rope draw through Render 3D with no GL error (${r.glErr})`);
       ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
       await p.ctx.close();
     }

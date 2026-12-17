@@ -80,6 +80,14 @@ link that opens live for anyone. Everything runs on the device with WebGL 2; not
     - **Delay**: they follow the others a little behind, springing past and wobbling back.
 
     Looks: Effector wave, Sound city, Picture in cubes.
+  - **Cloth and rope** (`js/packs/cloth-3d.js`). Cloth 3D turns a shape (a Grid works best) into cloth that hangs from
+    an edge, two corners, its middle or all round, flaps and billows in gusty, swirling wind, falls and drapes over the
+    objects plugged into its second port, and lands on the floor. Rope 3D does the same for a line: it sags between its
+    ends, swings, blows about, falls over things, or follows your finger, and with "keeps the line's own bends" a
+    Spiral hangs as a spring and keeps its coils. Drag a finger across the screen to grab either and fling it. Both
+    can start again by hand or every few seconds by the clock. They work by position-based dynamics: points that move
+    on by their own speed, pulled back into shape by their lengths a few times a frame, with air pressing on every
+    triangle. Looks: Flag in the wind, Picture on cloth, String lights.
 
 ## Run it
 
@@ -107,7 +115,7 @@ empty, deploy command `npx wrangler deploy`, root directory `/`.
 ## Tests
 
 ```
-npm test             # or: node tests/run.js [nodes|clone|pops|looks|signals|loops|shader|blocks|midi|share|record|touch|files]
+npm test             # or: node tests/run.js [nodes|clone|cloth|pops|looks|signals|loops|shader|blocks|midi|share|record|touch|files]
 ```
 
 Runs the site in headless Chromium (needs Playwright) and checks that:
@@ -116,6 +124,8 @@ Runs the site in headless Chromium (needs Playwright) and checks that:
 - Cloners make the clones each layout says, take a picture's colours, and hand unchanged clones on without uploading
   them again; effectors change only the clones their field reaches, and Look-at, Delay, Sound and a domino tip each do
   what they say;
+- cloth falls and comes to rest over a ball, hangs without stretching, starts again by hand and by the clock, and
+  follows a finger; rope sags smoothly between its ends without buckling, drapes over a box, and a coil keeps its turns;
 - particles fall under gravity, collide, die in a kill area, join with Multi spawn, flow as FLIP fluid, and shading
   doesn't pile up from frame to frame;
 - signal chains, feedback loops and formulas work;
@@ -137,7 +147,7 @@ The website lives in `public/`; paths below are inside it.
 | `js/main.js` | App start-up: wires the editor, renderer, inputs, toolbar, phone modes and saving together |
 | `js/engine.js` | Thin WebGL 2 layer: render targets, shader programs, full-screen passes |
 | `js/geo/core.js`, `js/geo/render.js`, `js/geo/models.js` | The 3D build kit's scene (objects, copies, curves, materials, lights, camera), its renderer, and 3D model import |
-| `js/packs/build-3d.js`, `js/packs/build-3d-tools.js`, `js/packs/clone-3d.js` | The 3D build nodes: shapes, Transform, Merge, Material, Camera, Light and Render 3D; the shape tools; the Cloner and its effectors |
+| `js/packs/build-3d.js`, `js/packs/build-3d-tools.js`, `js/packs/clone-3d.js`, `js/packs/cloth-3d.js` | The 3D build nodes: shapes, Transform, Merge, Material, Camera, Light and Render 3D; the shape tools; the Cloner and its effectors; Cloth 3D and Rope 3D |
 | `js/r3d.js` | Spectra's own 3D renderer: camera and light maths, instanced shapes, lit materials with real shadows, and the finishing chain (contact shadows, depth blur, glow, filmic tone mapping, edge smoothing). Used by the 3D instancing node in `js/packs/instance-3d.js` |
 | `js/graph.js` | The graph model (nodes, cables, signal bindings, Block insides), undo history, and the per-frame runner |
 | `js/editor.js` | The node map: touch and mouse interaction, menus, the settings panel |

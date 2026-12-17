@@ -6,9 +6,13 @@
 //          Clones (clone-3d.js) also carry iglow (1 per copy: how much it lights itself), cid (1 per copy: which
 //          clone it is, out of cn) and iv, a stamp that changes whenever the copies do, so a cached tool after
 //          them knows to look again.
-//   fingerBusy  an effector is following the finger, so Render 3D leaves dragging to it instead of turning round
+//          frame, a box ({ lo, hi, c, r }, in the item's own space) to frame it by in place of its shape's own: cloth
+//          and rope (cloth-3d.js) hand on a steadier one, so the camera and floor hold still while they flap about.
+//   fingerBusy  an effector, or a cloth or rope being pulled, is following the finger, so Render 3D leaves dragging
+//          to it instead of turning round
 //   mesh   { pos, nrm, uv, idx, em, n, t, id, bounds }   em = one byte per triangle: which of its edges are real
 //          edges (bit 0 = v0-v1, bit 1 = v1-v2, bit 2 = v2-v0), so a wireframe skips the diagonals that split quads
+//          open = true for a sheet that is seen from both sides (cloth), so it is drawn without hiding its back
 //   curve  { pts, closed, id }                            a line through space, drawn as a thin tube
 //   light  { kind: 0 sun, 1 point, 2 spot, 3 sky, col, pos, dir, cone, soft, shadow, shSoft }
 //   cam    { eye, target, up, fov }
@@ -505,7 +509,7 @@ export function sceneBounds(items) {
     balls.push([apply(M, b.c), b.r * maxScale(M)]);
   };
   for (const it of items) {
-    const b = it.mesh ? it.mesh.bounds : it.curve ? (it.curve.bounds ||= boundsOf(it.curve.pts)) : null;
+    const b = it.frame || (it.mesh ? it.mesh.bounds : it.curve ? (it.curve.bounds ||= boundsOf(it.curve.pts)) : null);
     if (!b) continue;
     if (it.inst) for (let i = 0; i < it.inst.length; i += 16) corner(mul(it.xf, it.inst.subarray(i, i + 16)), b);
     else corner(it.xf, b);
