@@ -8,7 +8,7 @@
 //  7. Blocks pack, run, publish controls, save, load and unpack,
 //  8. MIDI in reads controllers and learns, share links open safely, recordings come out as files.
 // Usage:  node tests/run.js            (needs Playwright with Chromium; no other setup)
-//         node tests/run.js nodes      (just one part: nodes, clone, cloth, smoke, pops, looks, signals, loops, shader,
+//         node tests/run.js nodes      (just one part: nodes, clone, cloth, smoke, mosh, pops, looks, signals, loops, shader,
 //                                       blocks, midi, share, record, touch or files)
 const http = require('http'),
   fs = require('fs'),
@@ -1359,6 +1359,132 @@ async function page(b, url, opts = {}) {
         `Smoke 3D: Transform moves it, Twist, Subdivide and Extrude leave it as it is, and a Cloner copies it (${JSON.stringify(tl)})`,
       );
       ok(r.freed === 0, `Smoke 3D: removing it frees what it made (${r.freed})`);
+      ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
+      await p.ctx.close();
+    }
+    if (!only || only === 'mosh') {
+      console.log('Datamosh');
+      const p = await page(b, url, { viewport: { width: 900, height: 600 } });
+      const r = await p.evaluate(async () => {
+        const f = window.__flux,
+          g = f.graph,
+          gl = f.runner.eng.gl;
+        g.cfg.height = 360;
+        const run = (k = 1) => {
+          for (let i = 0; i < k; i++) f.runner.frame(1 / 30, new Set());
+        };
+        const clear = () => {
+          for (const id of [...g.nodes.keys()]) g.remove(id);
+        };
+        // pictures made from code: still stripes, flat red, flat blue, still noise, and smooth noise sliding right 3
+        // pixels a frame (so every block has one true motion an encoder would find)
+        const CODE = {
+          stripes: 'void main(){ float s=step(.5,fract(vUv.x*uRes.x/64.)); fragColor=vec4(s,.3,1.-s,1.); }',
+          red: 'void main(){ fragColor=vec4(.9,.1,.1,1.); }',
+          blue: 'void main(){ fragColor=vec4(.1,.2,.9,1.); }',
+          still: 'void main(){ float n=hash21(floor(vUv*uRes)); fragColor=vec4(n,n,n,1.); }',
+          slide: 'void main(){ vec2 p=floor(vUv*uRes); p.x-=floor(uTime*90.+.5); float n=vnoise(p/5.); fragColor=vec4(n,n,n,1.); }',
+        };
+        const pic = n => {
+          const rt = f.runner.res.get(n.id);
+          return { p: f.runner.eng.readSmall(rt, rt.w, rt.h, {}), w: rt.w, h: rt.h };
+        };
+        // average difference, 0..1, optionally of a against b moved right by dx pixels (left edge left out)
+        const diff = (a, b, dx = 0) => {
+          let s = 0,
+            n = 0;
+          for (let y = 0; y < a.h; y++)
+            for (let x = Math.max(dx, 0) + 4; x < a.w; x++) {
+              const i = (y * a.w + x) * 4,
+                j = (y * a.w + x - dx) * 4;
+              s += Math.abs(a.p[i] - b.p[j]) + Math.abs(a.p[i + 1] - b.p[j + 1]) + Math.abs(a.p[i + 2] - b.p[j + 2]);
+              n += 3;
+            }
+          return +(s / n / 255).toFixed(4);
+        };
+        const set = (n, params) => Object.assign(n.params, params);
+        const make = (code0, code1, params) => {
+          clear();
+          const a = g.add('glsl', { params: { code: CODE[code0] } }),
+            b = code1 ? g.add('glsl', { params: { code: CODE[code1] } }) : null,
+            dm = g.add('datamosh', { params: { interval: 0, amount: 1, ...params } });
+          g.connect(a.id, dm.id, 0);
+          if (b) g.connect(b.id, dm.id, 1);
+          g.viewId = dm.id;
+          run(1);
+          return { a, b, dm };
+        };
+        const res = {};
+        // a keyframe shows the picture as it is; then a cut to another picture with nothing moving leaves the
+        // old picture standing, as a video that lost its keyframe does; Keyframe now brings the new one back
+        {
+          const { a, dm } = make('red', null, {});
+          const key = diff(pic(dm), pic(a)),
+            old = pic(dm);
+          set(a, { code: CODE.blue });
+          run(10);
+          const fromOld = diff(pic(dm), old),
+            fromNew = diff(pic(dm), pic(a));
+          set(dm, { restart: true });
+          run(2);
+          const healed = diff(pic(dm), pic(a));
+          set(dm, { restart: false, interval: 0.5 });
+          set(a, { code: CODE.red });
+          run(5);
+          const before = diff(pic(dm), pic(a));
+          run(14);
+          res.cut = { key, fromOld, fromNew, healed, before, every: diff(pic(dm), pic(a)) };
+        }
+        // with a picture in the second port, a keyframe shows that picture, and the video's motion then drags it
+        // along, block by block, crisp: stripes moved right exactly as far as the noise slid
+        {
+          const { b, dm } = make('slide', 'stripes', {});
+          const key = diff(pic(dm), pic(b));
+          run(12);
+          const out = pic(dm),
+            st = pic(b);
+          res.drag = { key, moved: diff(out, st, 36), still: diff(out, st), err: gl.getError() };
+        }
+        // bloom: once the motion stops, it keeps going
+        for (const bloom of [0, 0.9]) {
+          const { a, dm } = make('slide', 'stripes', { bloom });
+          run(10);
+          set(a, { code: CODE.still });
+          run(2);
+          const at = pic(dm);
+          run(6);
+          res['bloom' + bloom] = diff(pic(dm), at);
+        }
+        // a still picture can be made to melt
+        {
+          const { dm } = make('stripes', null, { melt: 4, meltvar: 0, meltdir: 0 });
+          const at = pic(dm);
+          run(8);
+          res.melt = diff(pic(dm), at);
+        }
+        res.err = gl.getError();
+        return res;
+      });
+      const c = r.cut;
+      ok(c.key < 0.01, `Datamosh: a keyframe shows the picture as it is (${JSON.stringify(c)})`);
+      ok(
+        c.fromOld < 0.12 && c.fromNew > 0.4,
+        `Datamosh: after a cut with nothing moving, the old picture stays, as in a video that lost its keyframe (${JSON.stringify(c)})`,
+      );
+      ok(
+        c.healed < 0.01 && c.before > 0.4 && c.every < 0.01,
+        `Datamosh: Keyframe now, and keyframes by the clock, bring the real picture back (${JSON.stringify(c)})`,
+      );
+      const d = r.drag;
+      ok(
+        d.key < 0.01 && d.moved < 0.03 && d.still > 0.3 && d.err === 0,
+        `Datamosh: the video's motion drags the picture in the second port along, block by block and crisp (${JSON.stringify(d)})`,
+      );
+      ok(
+        r.bloom0 < 0.01 && r['bloom0.9'] > 0.05,
+        `Datamosh: with bloom, the motion keeps going after the video stops (${r.bloom0}, ${r['bloom0.9']})`,
+      );
+      ok(r.melt > 0.1 && r.err === 0, `Datamosh: Melt moves a still picture (${r.melt})`);
       ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
       await p.ctx.close();
     }

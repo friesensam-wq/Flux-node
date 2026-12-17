@@ -24,6 +24,13 @@ link that opens live for anyone. Everything runs on the device with WebGL 2; not
   Android; iPhone and iPad browsers have no Web MIDI.
 - **Recording.** Records MP4 (H.264) where the browser can (Safari, Chrome, Edge), falling back to WebM. On a phone,
   finished videos and saved frames open the share sheet, so Save Video puts them straight into Photos.
+- **Datamosh** (`js/packs/mosh-and-tape.js`). Does what a video does when it loses its keyframes. It finds each
+  square block's motion the way an encoder does, by searching the frame before for where the block came from. Then it
+  keeps its own last picture and moves it block by block by that motion, adding only what changed. The old picture
+  stays and melts along with whatever moves, still areas freeze, the new picture shows through as ghostly edges, and
+  a keyframe (every few seconds, or by hand) brings the real picture back. A picture plugged into its second port is
+  the one that gets dragged by the video's motion, the classic mosh from one clip into another. Bloom keeps the
+  motion going; Melt makes a still picture drip.
 - **3D scan set.** Five separate 3D nodes in `js/packs/wire-and-sparkle.js` that use the same camera as Wire cube,
   3D points and 3D dust, so with matching Turn and camera settings they all line up:
   - **Depth ghost 3D** slices the picture by brightness into see-through layers in depth.
@@ -128,7 +135,7 @@ empty, deploy command `npx wrangler deploy`, root directory `/`.
 ## Tests
 
 ```
-npm test             # or: node tests/run.js [nodes|clone|cloth|smoke|pops|looks|signals|loops|shader|blocks|midi|share|record|touch|files]
+npm test             # or: node tests/run.js [nodes|clone|cloth|smoke|mosh|pops|looks|signals|loops|shader|blocks|midi|share|record|touch|files]
 ```
 
 Runs the site in headless Chromium (needs Playwright) and checks that:
@@ -139,6 +146,8 @@ Runs the site in headless Chromium (needs Playwright) and checks that:
   what they say;
 - cloth falls and comes to rest over a ball, hangs without stretching, starts again by hand and by the clock, and
   follows a finger; rope sags smoothly between its ends without buckling, drapes over a box, and a coil keeps its turns;
+- a datamosh keeps the old picture after a cut, drags a picture along exactly as far as the video moved, heals at a
+  keyframe, keeps moving with bloom, and melts a still picture;
 - smoke rises, drifts downwind, flows round a ball without getting inside it, comes off a burning shape's surface,
   follows a finger, stays finite under extreme settings, starts again by hand and by the clock, hides behind solid
   things in Render 3D, survives the shape tools and the Cloner, and frees its memory when deleted;

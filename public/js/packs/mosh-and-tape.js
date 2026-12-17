@@ -5,78 +5,132 @@ export const FX2_NODES = [];
 const add = d => FX2_NODES.push(d);
 
 // ---- Datamosh -------------------------------------------------------------
-// Keeps the previous result and drags it along the motion it measures between frames, so moving areas smear
-// like a video file that lost its keyframes. Still areas keep updating unless you ask them to freeze too.
+// What a video does when it loses its keyframes. A video file mostly stores, for each square block of a frame,
+// where that block came from in the frame before and what changed; a keyframe now and then stores the whole
+// picture. Take the keyframes out and the player keeps the last picture it had and goes on moving it, block by
+// block, by the new frames' motion, adding only their changes. So the old picture stays and melts along with
+// whatever moves, the new one shows through only as ghostly edges where things move, still areas freeze, and the
+// next keyframe brings the real picture back. This works the same way: it finds each block's motion as an encoder
+// does, by searching the frame before for where the block came from, and moves its own last picture by it.
+// "Bloom" keeps the motion going, as when the same frame of motion is repeated; "Melt" makes a still picture move;
+// a second picture plugged in is the one that gets moved, the classic mosh from one clip into another.
+const MOSH_VEC = `
+uniform sampler2D uPrevIn,uOldV; uniform vec2 uFull; uniform float uKey,uSeed;
+float L(sampler2D t,vec2 p){ return luma(texture(t,p/uFull).rgb); }
+// how unlike the frame before is at an offset, with a pull towards no motion, as an encoder has
+float costAt(vec2 o,vec2 d,float cur[16]){ float c=0.;
+  for(int k=0;k<16;k++) c+=abs(cur[k]-L(uPrevIn,o+(vec2(float(k%4),float(k/4))+.5)*p_block*.25+d));
+  return c+.02*length(d); }
+void main(){
+  vec2 b=floor(gl_FragCoord.xy), o=b*p_block;
+  if(uKey>.5){ fragColor=vec4(0.); return; }
+  // the block, sampled four by four
+  float cur[16];
+  for(int k=0;k<16;k++) cur[k]=L(uIn0,o+(vec2(float(k%4),float(k/4))+.5)*p_block*.25);
+  // search the frame before for where it came from: a coarse sweep across the reach, then pixel by pixel
+  float best=1e9, st=max(1.,floor(p_reach/4.)); vec2 bd=vec2(0.);
+  for(int j=-4;j<=4;j++) for(int i=-4;i<=4;i++){ vec2 d=vec2(float(i),float(j))*st; float c=costAt(o,d,cur); if(c<best){ best=c; bd=d; } }
+  vec2 cd=bd;
+  if(st>1.) for(int j=-2;j<=2;j++) for(int i=-2;i<=2;i++){ vec2 d=cd+vec2(float(i),float(j)); float c=costAt(o,d,cur); if(c<best){ best=c; bd=d; } }
+  vec2 v=length(bd)<p_thr?vec2(0.):bd;
+  // a still picture made to melt: every block drifts its own way, round the direction set
+  float h=hash21(b*.37+floor(uTime*.6)), a=radians(p_meltdir)+(h-.5)*p_meltvar*2.4;
+  v-=vec2(cos(a),sin(a))*p_melt*(1.-p_meltvar*.5+p_meltvar*hash21(b*1.7+3.1));
+  // bloom: the motion of the frames before keeps going
+  v=mix(v,texelFetch(uOldV,ivec2(b),0).xy,p_bloom);
+  // a few blocks a frame break, and jump
+  if(hash21(b+uSeed)<p_broken*.03) v+=(vec2(hash21(b*3.1+uSeed),hash21(b*5.3+uSeed))-.5)*p_reach*4.;
+  fragColor=vec4(v,best,1.);
+}`;
+const MOSH_MAIN = `
+uniform sampler2D uM,uPrevIn,uV; uniform vec2 uVRes; uniform float uKey;
+void main(){
+  vec3 cur=T0(vUv), src=uHas.y>.5?texture(uIn1,vUv).rgb:cur;
+  if(uKey>.5){ fragColor=vec4(src,1.); return; }
+  vec2 px=vUv*uRes, bc=px/p_block;
+  // this pixel's block's motion: the block's own, or blended with its neighbours' when less blocky
+  vec2 d=mix(texture(uV,bc/uVRes).xy,texelFetch(uV,ivec2(bc),0).xy,p_blocky)*p_gain;
+  // in whole pixels, so however long the picture is dragged it stays sharp
+  d=floor(d+.5);
+  vec2 q=(px+d)/uRes;
+  vec3 m=texture(uM,q).rgb;
+  // what an encoder adds to the moved block: the new frame less where it came from in the frame before
+  vec3 r=cur-texture(uPrevIn,q).rgb;
+  vec3 res=m+r*(1.-p_amount*.92);
+  if(p_bleed>0.) res.r=texture(uM,q+vec2(p_bleed,0.)/uRes).r+r.r*(1.-p_amount*.92);
+  fragColor=vec4(clamp(mix(res,src,p_leak),0.,1.),1.);
+}`;
 add({
   type: 'datamosh',
   label: 'Datamosh',
   cat: 'glitch',
-  inputs: 1,
-  desc: 'Moving areas drag the old picture along with them, like a video that lost its keyframes. Set a keyframe interval to let it heal now and then.',
-  frags: {
-    main: `
-uniform sampler2D uPrevIn; uniform sampler2D uPrevOut; uniform float uKey;
-float Lm(sampler2D t,vec2 uv){ return luma(texture(t,uv).rgb); }
-vec2 flowAt(vec2 uv){
-  vec2 px=1./uRes; float bs=p_block; vec2 bc=(floor(uv*uRes/bs)+.5)*bs*px;
-  float sxx=.004,sxy=0.,syy=.004,sxt=0.,syt=0.;
-  for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){
-    vec2 q=bc+vec2(float(i),float(j))*bs*.33*px;
-    float ix=(Lm(uIn0,q+vec2(px.x*1.5,0.))-Lm(uIn0,q-vec2(px.x*1.5,0.)))/3.;
-    float iy=(Lm(uIn0,q+vec2(0.,px.y*1.5))-Lm(uIn0,q-vec2(0.,px.y*1.5)))/3.;
-    float it=Lm(uIn0,q)-Lm(uPrevIn,q);
-    sxx+=ix*ix; sxy+=ix*iy; syy+=iy*iy; sxt+=ix*it; syt+=iy*it;
-  }
-  float det=sxx*syy-sxy*sxy;
-  vec2 v=vec2(-(syy*sxt-sxy*syt),-(sxx*syt-sxy*sxt))/det;
-  float m=length(v); return v*min(m,p_reach)/max(m,1e-4);
-}
-void main(){
-  vec2 px=1./uRes; vec3 cur=T0(vUv);
-  if(uKey>.5){ fragColor=vec4(cur,1.); return; }
-  vec2 v=flowAt(vUv); float mv=length(v);
-  vec2 uv=vUv-v*px*p_gain; uv=mix(uv,(floor(uv*uRes/p_block)+.5)*p_block*px,p_blocky);
-  vec3 old=texture(uPrevOut,uv).rgb;
-  float k=max(smoothstep(p_thr,p_thr+1.5,mv)*p_amount,p_freeze);
-  vec3 res=mix(cur,old,k);
-  res=mix(res,cur,p_leak);
-  if(p_bleed>0.){ vec3 o2=texture(uPrevOut,uv+vec2(p_bleed,0.)*px).rgb; res.r=mix(res.r,o2.r,k*.7); }
-  fragColor=vec4(res,1.);
-}`,
-  },
+  inputs: 2,
+  inputNames: ['video (its motion does the moshing)', 'picture to mosh (optional)'],
+  desc: 'A real datamosh: what a video does when it loses its keyframes. The old picture stays and is dragged along, block by block, by the motion in the video, with the new picture showing through only as ghostly edges, until a keyframe brings it back. Plug a second picture in to have the video’s motion drag that one instead. Bloom keeps the motion going; Melt moves a still picture.',
+  frags: { vec: MOSH_VEC, main: MOSH_MAIN },
   params: [
-    R('amount', 'Smear strength', 0, 1, 1),
-    R('gain', 'Drag distance', 0, 3, 1.8),
-    R('thr', 'Motion needed', 0, 6, 0.35, 0.1, 'px'),
+    G('Mosh'),
+    R('amount', 'Mosh (how much of the old picture stays)', 0, 1, 0.85),
+    R('interval', 'Keyframe every (s, 0 = never)', 0, 20, 5, 0.5, 's'),
+    B('restart', 'Keyframe now'),
     R('block', 'Block size', 4, 64, 16, 1, 'px'),
-    R('blocky', 'Blockiness', 0, 1, 0.5),
-    R('freeze', 'Hold still areas', 0, 1, 0),
-    R('leak', 'Healing', 0, 0.2, 0.01, 0.005),
-    R('interval', 'Keyframe every', 0, 20, 0, 0.5, 's'),
-    R('reach', 'Max drag per frame', 1, 30, 10, 1, 'px'),
+    R('reach', 'How far it looks for motion', 2, 48, 16, 1, 'px'),
+    R('gain', 'Motion strength', 0, 3, 1),
+    R('thr', 'Ignore motion under', 0, 6, 1, 0.1, 'px'),
+    R('bloom', 'Bloom (the motion keeps going)', 0, 0.98, 0),
+    R('blocky', 'Blockiness', 0, 1, 0.9),
+    R('broken', 'Broken blocks', 0, 1, 0),
+    R('leak', 'Healing', 0, 0.2, 0, 0.005),
     R('bleed', 'Color bleed', 0, 20, 0, 1, 'px'),
+    G('Melt a still picture'),
+    R('melt', 'Melt', 0, 12, 0, 0.1, 'px'),
+    R('meltdir', 'Melt direction', -180, 180, -90, 1, '°'),
+    R('meltvar', 'Melt wobble', 0, 1, 0.5),
+  ],
+  presets: [
+    { n: 'Melt into the motion', p: {} },
+    { n: 'Bloom', p: { bloom: 0.92, amount: 0.95, gain: 1.2 } },
+    { n: 'Never heal', p: { interval: 0 } },
+    { n: 'Big broken blocks', p: { block: 32, reach: 32, broken: 0.3 } },
+    { n: 'Melt a photo', p: { melt: 3, meltvar: 0.6, amount: 0.9 } },
   ],
   render(c) {
     const s = c.state,
-      P = c.P;
+      P = c.P,
+      e = c.eng;
     if (!c.ins[0]) {
       c.run('main', c.out, { uKey: 1 });
       return;
     }
     const pin = c.tmp('pin'),
-      pout = c.tmp('pout');
-    let key = 0;
-    if (!s.init || c.t < s.k0) {
+      pm = c.tmp('pout'),
+      bs = Math.max(4, P.block | 0),
+      bw = Math.ceil(c.W / bs),
+      bh = Math.ceil(c.H / bs);
+    // the motion of every block, this frame's and the last (for bloom)
+    s.tmps ||= {};
+    for (const k of ['va', 'vb'])
+      if (!s.tmps[k] || s.tmps[k].w !== bw || s.tmps[k].h !== bh) {
+        if (s.tmps[k]) e.free(s.tmps[k]);
+        s.tmps[k] = e.rt(bw, bh);
+        s.vkey = null;
+      }
+    // a keyframe: at the start, every so often, by hand, or when the blocks change size
+    const hand = !!P.restart && !s.rs;
+    s.rs = !!P.restart;
+    let key = !s.init || c.t < s.k0 || hand || s.vkey !== bs + '|' + bw;
+    if (!key && P.interval > 0 && c.t - s.k0 >= P.interval) key = true;
+    if (key) {
       s.init = 1;
-      key = 1;
       s.k0 = c.t;
-    } else if (P.interval > 0 && c.t - s.k0 >= P.interval) {
-      key = 1;
-      s.k0 = c.t;
+      s.vkey = bs + '|' + bw;
     }
-    c.run('main', c.out, { uKey: key }, { uPrevIn: pin.tex, uPrevOut: pout.tex });
-    c.eng.copy(c.out, pout);
-    c.eng.copy(c.ins[0], pin);
+    const k = key ? 1 : 0;
+    c.run('vec', s.tmps.vb, { uKey: k, uFull: [c.W, c.H], uSeed: (c.t * 13.7) % 97 }, { uPrevIn: pin.tex, uOldV: s.tmps.va.tex });
+    c.run('main', c.out, { uKey: k, uVRes: [bw, bh] }, { uM: pm.tex, uPrevIn: pin.tex, uV: s.tmps.vb.tex });
+    [s.tmps.va, s.tmps.vb] = [s.tmps.vb, s.tmps.va];
+    e.copy(c.out, pm);
+    e.copy(c.ins[0], pin);
   },
 });
 
