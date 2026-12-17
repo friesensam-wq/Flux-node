@@ -60,6 +60,26 @@ link that opens live for anyone. Everything runs on the device with WebGL 2; not
   velocity and lifetime, colour, group/custom data/size), each node is one GPU pass, and each emitter starts the next
   frame from where the end of its chain left its particles. Looks: Particle fountain, Liquid in a tank, Gather into
   shapes, Picture to dust, Whirlpool, Strange attractor, Particle nebula, Constellation web.
+- **3D build.** 3D scenes made from separate pieces wired together, the way TouchDesigner builds with SOPs: shapes
+  (Sphere, Box, Torus, Tube, Grid, Circle, Line, Spiral) or your own 3D model (glTF/GLB, OBJ, STL), tools (Transform,
+  Merge, Copy, Subdivide, Extrude, Sweep, Twist, Bend, Noise), Material, Light and Camera, all drawn by Render 3D with
+  real shadows, reflections, contact shadows, depth blur and glow. The Camera can frame everything by itself, on a
+  phone held upright as well as on a wide screen. Looks: Pulse sculpture, Cube field.
+  - **Cloners and effectors**, the motion-graphics way (`js/packs/clone-3d.js`). A Cloner lays copies of any object
+    out in a grid or honeycomb, a ring, a line (each copy moved, turned and sized on from the last), a spiral, over a
+    ball, scattered through a box, or over the surface or points of another shape, thousands of them drawn in one go.
+    Plug a picture into it and each clone takes the colour under it, grows, stands out and lights up where the
+    picture is bright, on a grid shaped like the picture. Effectors then change the clones a field reaches. The
+    field is everywhere, a ball or box that sweeps, circles, wanders or follows your finger, a wipe, moving noise,
+    the clones' order, or a picture. The effectors:
+    - **Effector**: lifts, turns, sizes, stretches, colours, lights up or hides them, or tips them over like dominoes.
+    - **Random**: each clone nudged its own way, fixed, drifting, or as noise rolling through them.
+    - **Sound**: a city of bars dancing to the demo beat, bird song, the microphone or a video's own sound, each clone
+      listening to its own pitch.
+    - **Look-at**: turns them to face the camera, a point or your finger.
+    - **Delay**: they follow the others a little behind, springing past and wobbling back.
+
+    Looks: Effector wave, Sound city, Picture in cubes.
 
 ## Run it
 
@@ -87,12 +107,15 @@ empty, deploy command `npx wrangler deploy`, root directory `/`.
 ## Tests
 
 ```
-npm test             # or: node tests/run.js [nodes|pops|looks|signals|loops|shader|blocks|midi|share|record|touch|files]
+npm test             # or: node tests/run.js [nodes|clone|pops|looks|signals|loops|shader|blocks|midi|share|record|touch|files]
 ```
 
 Runs the site in headless Chromium (needs Playwright) and checks that:
 
 - every node type and every Look renders without errors;
+- Cloners make the clones each layout says, take a picture's colours, and hand unchanged clones on without uploading
+  them again; effectors change only the clones their field reaches, and Look-at, Delay, Sound and a domino tip each do
+  what they say;
 - particles fall under gravity, collide, die in a kill area, join with Multi spawn, flow as FLIP fluid, and shading
   doesn't pile up from frame to frame;
 - signal chains, feedback loops and formulas work;
@@ -113,6 +136,8 @@ The website lives in `public/`; paths below are inside it.
 | `index.html` | The page and all of its CSS (kept inline so the claude.ai preview can show it) |
 | `js/main.js` | App start-up: wires the editor, renderer, inputs, toolbar, phone modes and saving together |
 | `js/engine.js` | Thin WebGL 2 layer: render targets, shader programs, full-screen passes |
+| `js/geo/core.js`, `js/geo/render.js`, `js/geo/models.js` | The 3D build kit's scene (objects, copies, curves, materials, lights, camera), its renderer, and 3D model import |
+| `js/packs/build-3d.js`, `js/packs/build-3d-tools.js`, `js/packs/clone-3d.js` | The 3D build nodes: shapes, Transform, Merge, Material, Camera, Light and Render 3D; the shape tools; the Cloner and its effectors |
 | `js/r3d.js` | Spectra's own 3D renderer: camera and light maths, instanced shapes, lit materials with real shadows, and the finishing chain (contact shadows, depth blur, glow, filmic tone mapping, edge smoothing). Used by the 3D instancing node in `js/packs/instance-3d.js` |
 | `js/graph.js` | The graph model (nodes, cables, signal bindings, Block insides), undo history, and the per-frame runner |
 | `js/editor.js` | The node map: touch and mouse interaction, menus, the settings panel |

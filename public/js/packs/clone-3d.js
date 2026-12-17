@@ -736,6 +736,7 @@ add({
     W(C('ca', 'Colour A', '#5cf2ff'), { colour: [1, 2] }),
     W(C('cb', 'Colour B', '#ff4fb0'), { colour: [1, 2] }),
     G('Picture (plug one into port 3)'),
+    W(B('picfit', 'Shape the grid like the picture (sets Up, or Deep for a floor)'), { layout: [0] }),
     R('piccol', 'Take the picture’s colour', 0, 1, 1),
     R('picsize', 'Bright parts bigger', 0, 1, 0),
     R('picpush', 'Bright parts stand out', 0, 4, 0),
@@ -762,15 +763,22 @@ add({
       g = sceneOf(c.ins[0]),
       L = P.layout | 0,
       g2 = L >= 6 ? sceneOf(c.ins[1]) : null,
-      shape = L >= 6 ? (g2 && g2.items.length ? g2 : BALL) : null;
-    const lkey = [L, ...LAYOUT_KEYS[L].map(k => P[k]), shape ? itemsKey(shape.items) : ''].join('|');
+      shape = L >= 6 ? (g2 && g2.items.length ? g2 : BALL) : null,
+      pic = c.ins[2] || null;
+    // shaped like the picture: a wall gets as many rows up, and a floor as many rows deep, as its shape asks for
+    let PL = P;
+    if (L === 0 && P.picfit && pic && pic.w > 0 && pic.h > 0) {
+      const rows = Math.max(1, Math.round(Math.round(P.nx) / (pic.w / pic.h)));
+      if (Math.round(P.nz) === 1) PL = { ...P, ny: rows };
+      else if (Math.round(P.ny) === 1) PL = { ...P, nz: rows };
+    }
+    const lkey = [L, ...LAYOUT_KEYS[L].map(k => PL[k]), shape ? itemsKey(shape.items) : ''].join('|');
     if (st.lkey !== lkey || !st.lay) {
       st.lkey = lkey;
-      st.lay = makeLayout(P, L, shape);
+      st.lay = makeLayout(PL, L, shape);
     }
     const lay = st.lay,
-      objs = objectsOf(c, g),
-      pic = c.ins[2] || null;
+      objs = objectsOf(c, g);
     note(c, !g || !g.items.length ? 'standin' : shape && shape === BALL ? 'noshape' : lay.capped ? 'capped' : '');
     // Made again when anything they depend on changes; every frame when they spin or a picture drives them
     // (a picture can be a video).

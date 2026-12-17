@@ -2,7 +2,7 @@
 // and lights, each its own node, wired into one Render 3D node. Between these nodes travels a 3D scene (core.js),
 // not a picture; every one of them also shows a quick preview of what it holds, so it can be looked at, or plugged
 // into any picture node, on its own.
-import { R, S, C, B, G } from '../kit.js';
+import { R, S, C, B, G, W } from '../kit.js';
 import { FINISH_FRAGS, freeSceneTargets } from '../r3d.js';
 import { dragOrbit } from '../touch.js';
 import {
@@ -24,8 +24,9 @@ import {
   emptyScene,
   mergeScenes,
   sceneOf,
+  sceneBounds,
 } from '../geo/core.js';
-import { drawScene, GPASS } from '../geo/render.js';
+import { drawScene, GPASS, fitDistance, ALL_ROUND } from '../geo/render.js';
 import { MODELS } from '../geo/models.js';
 
 export const BUILD3D_NODES = [];
@@ -350,17 +351,18 @@ add({
   inputs: 1,
   inputNames: ['3D objects (optional)'],
   geoIn: [0],
-  desc: 'Where Render 3D looks from. Circle round the middle, swing from side to side or hold still, with a lens from wide to telephoto and an optional handheld wobble. Chain it after your objects, or merge it in.',
+  desc: 'Where Render 3D looks from. Circle round the middle, swing from side to side or hold still, with a lens from wide to telephoto and an optional handheld wobble. Turn on Frame everything and it aims at the middle of what comes in and stands back just far enough to see all of it, on a phone held upright as well as on a wide screen. Chain it after your objects, or merge it in.',
   params: [
     S('move', 'Moves', ['Circles round', 'Swings side to side', 'Holds still'], 1),
     R('turn', 'Turn', -180, 180, 30, 1, '°'),
     R('height', 'Look down from', -80, 85, 20, 1, '°'),
-    R('dist', 'Distance', 0.3, 40, 6),
+    B('fit', 'Frame everything: aim at the middle and stand back to see it all'),
+    W(R('dist', 'Distance', 0.3, 40, 6), P => !P.fit),
     R('speed', 'Speed', -90, 90, 10, 1, '°/s'),
     R('swing', 'Swing width', 0, 180, 40, 1, '°'),
     R('lens', 'Lens (low = wide, high = zoomed in)', 10, 120, 40, 1, '°'),
     R('shake', 'Handheld wobble', 0, 1, 0),
-    G('Looks at'),
+    G('Looks at (with Frame everything: moved from the middle)'),
     R('lx', 'Left / right', -10, 10, 0),
     R('ly', 'Down / up', -10, 10, 0),
     R('lz', 'Back / front', -10, 10, 0),
@@ -371,11 +373,19 @@ add({
       g = sceneOf(c.ins[0]) || emptyScene();
     const m = P.move | 0,
       turn = P.turn + (m === 0 ? P.speed * t : m === 1 ? Math.sin((t * P.speed * Math.PI) / 180) * P.swing * 0.5 : 0);
-    const w = P.shake,
-      tgt = [P.lx, P.ly, P.lz];
+    const w = P.shake;
+    let tgt = [P.lx, P.ly, P.lz],
+      dist = P.dist;
+    if (P.fit && g.items.length) {
+      const b = sceneBounds(g.items.some(it => it.noFrame) ? g.items.filter(it => !it.noFrame) : g.items);
+      tgt = [b.c[0] + P.lx, b.c[1] + P.ly, b.c[2] + P.lz];
+      // far enough back from every way it looks as it moves, so the framing holds steady instead of breathing
+      const yaws = m === 0 ? ALL_ROUND : m === 1 ? [-0.5, -0.25, 0, 0.25, 0.5].map(f => P.turn + f * P.swing) : [P.turn];
+      dist = fitDistance(b, yaws, P.height, P.lens, c.out.w / c.out.h);
+    }
     const d = dirFrom(turn + Math.sin(t * 1.7) * w * 2, P.height + Math.sin(t * 2.3 + 1) * w * 1.5);
     const cam = {
-      eye: [tgt[0] + d[0] * P.dist, tgt[1] + d[1] * P.dist, tgt[2] + d[2] * P.dist],
+      eye: [tgt[0] + d[0] * dist, tgt[1] + d[1] * dist, tgt[2] + d[2] * dist],
       target: [tgt[0] + Math.sin(t * 1.1) * w * 0.05, tgt[1] + Math.sin(t * 1.9) * w * 0.05, tgt[2]],
       up: [0, 1, 0],
       fov: P.lens,

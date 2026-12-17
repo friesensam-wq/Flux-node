@@ -275,21 +275,21 @@ void main(){
 }`;
 
 // ---------------------------------------------------------------- default camera and lights
-// With no Camera node: circle the scene slowly, standing just far enough back that the whole box round
-// it stays in the frame from every side (so the framing doesn't breathe as it turns), at this screen shape.
-export function defaultCam(b, t, turn = 1, aspect = 16 / 9) {
-  const fov = 38,
-    tv = Math.tan((fov * Math.PI) / 360),
+// How far back a camera aimed at the middle of box b stands to see all of it from every one of these directions
+// (degrees round, and degrees down from above), through a lens fov degrees from top to bottom, on a picture this
+// many times as wide as it is tall: each corner of the box is taken into the camera's frame and kept inside it.
+export function fitDistance(b, yaws, pitchDeg, fov, aspect) {
+  const tv = Math.tan((fov * Math.PI) / 360),
     th = tv * aspect,
-    pitch = (20 * Math.PI) / 180,
+    pitch = (pitchDeg * Math.PI) / 180,
     cp = Math.cos(pitch),
     sp = Math.sin(pitch);
   const hx = (b.hi[0] - b.lo[0]) / 2,
     hy = (b.hi[1] - b.lo[1]) / 2,
     hz = (b.hi[2] - b.lo[2]) / 2;
   let dist = 0;
-  for (let k = 0; k < 16; k++) {
-    const y0 = (k / 16) * Math.PI * 2,
+  for (const yd of yaws) {
+    const y0 = (yd * Math.PI) / 180,
       sy = Math.sin(y0),
       cy = Math.cos(y0);
     for (let i = 0; i < 8; i++) {
@@ -305,7 +305,18 @@ export function defaultCam(b, t, turn = 1, aspect = 16 / 9) {
     }
   }
   // a ball round everything sometimes fits closer than the box does; on a tall screen it is the narrow side that counts
-  dist = Math.min(dist, (b.r / Math.sin(Math.atan(Math.min(tv, th)))) * 1.05) * 1.12 + 0.2;
+  return Math.min(dist, (b.r / Math.sin(Math.atan(Math.min(tv, th)))) * 1.05) * 1.12 + 0.2;
+}
+// sixteen ways round, for a camera that circles
+export const ALL_ROUND = Array.from({ length: 16 }, (_, k) => (k / 16) * 360);
+// With no Camera node: circle the scene slowly, standing just far enough back that the whole box round
+// it stays in the frame from every side (so the framing doesn't breathe as it turns), at this screen shape.
+export function defaultCam(b, t, turn = 1, aspect = 16 / 9) {
+  const fov = 38,
+    pitch = (20 * Math.PI) / 180,
+    cp = Math.cos(pitch),
+    sp = Math.sin(pitch),
+    dist = fitDistance(b, ALL_ROUND, 20, fov, aspect);
   const yaw = ((30 + t * 10 * turn) * Math.PI) / 180;
   return {
     eye: [b.c[0] + Math.sin(yaw) * cp * dist, b.c[1] + sp * dist, b.c[2] + Math.cos(yaw) * cp * dist],

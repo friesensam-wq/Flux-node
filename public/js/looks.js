@@ -1454,6 +1454,93 @@ defs.push(
   },
 );
 
+// Three Looks built round the Cloner and its effectors
+defs.push(
+  {
+    name: 'Effector wave',
+    note: 'A floor of cubes laid out by a Cloner. A glowing ball circles through it, lifting, turning and colouring the cubes it reaches, and a Delay effector makes them spring after it and wobble back. Open the Effector to change what it does or where it goes: set its field to follow your finger and drag across the screen.',
+    nodes: [
+      { k: 'bx', type: 'g3box', col: 0, row: 0, p: { w: 1, h: 1, d: 1 } },
+      { k: 'm1', type: 'g3mat', col: 1, row: 0, in: ['bx'], p: { kind: 0, col: '#f2f4f8', rough: 0.3 } },
+      { k: 'cl', type: 'g3clone', col: 2, row: 0, in: ['m1'], p: { layout: 0, nx: 16, ny: 1, nz: 16, gap: 0.42, size: 0.36 } },
+      {
+        k: 'ef',
+        type: 'g3effect',
+        col: 3,
+        row: 0,
+        in: ['cl'],
+        p: { my: 1, ry: 45, sc: 1.15, col: '#ff4fb0', colamt: 1, glow: 0.8, field: 1, fmove: 2, fr: 1.5, fsoft: 0.6, fspeed: 0.5 },
+      },
+      { k: 'dl', type: 'g3effdelay', col: 4, row: 0, in: ['ef'], p: { lag: 0.6, spring: 0.6 } },
+      { k: 'li', type: 'g3light', col: 5, row: 0, in: ['dl'], p: { kind: 0, col: '#ffe7d0', power: 3, turn: 50, height: 40, shsoft: 0.5 } },
+      { k: 'rn', type: 'g3render', col: 6, row: 0, in: ['li'], p: { glow: 0.55, ao: 1, vig: 0.3 } },
+      { k: 'out', type: 'output', col: 7, row: 0, in: ['rn'] },
+    ],
+  },
+  {
+    name: 'Sound city',
+    note: 'A city of bars laid out by a Cloner and raised by a Sound effector: bass in the middle and treble at the edge, each bar listening to its own pitch and lighting up when it is loud. It plays a demo beat: open the Sound effector to switch to bird song, your microphone, or the sound of a video you have loaded.',
+    nodes: [
+      { k: 'bx', type: 'g3box', col: 0, row: 0, p: { w: 1, h: 1, d: 1 } },
+      { k: 'm1', type: 'g3mat', col: 1, row: 0, in: ['bx'], p: { kind: 0, col: '#aab4cc', rough: 0.35, metal: 0.3 } },
+      { k: 'cl', type: 'g3clone', col: 2, row: 0, in: ['m1'], p: { layout: 0, nx: 18, ny: 1, nz: 18, gap: 0.34, size: 0.28 } },
+      {
+        k: 'sd',
+        type: 'g3effsound',
+        col: 3,
+        row: 0,
+        in: ['cl'],
+        p: { src: 0, map: 1, tall: 7, col: '#00b4ff', colamt: 1, glow: 0.5, fall: 0.92 },
+      },
+      {
+        k: 'li',
+        type: 'g3light',
+        col: 4,
+        row: 0,
+        in: ['sd'],
+        p: { kind: 0, col: '#ffffff', power: 2.6, turn: -30, height: 55, shsoft: 0.5 },
+      },
+      { k: 'rn', type: 'g3render', col: 5, row: 0, in: ['li'], p: { glow: 0.7, gthr: 0.9, ao: 1, vig: 0.35, fog: 0.2 } },
+      { k: 'out', type: 'output', col: 6, row: 0, in: ['rn'] },
+    ],
+  },
+  {
+    name: 'Picture in cubes',
+    note: 'Your picture rebuilt from cubes by a Cloner: each cube takes the colour under it, and the bright parts grow and stand out of the wall. Drag a finger across the screen and the cubes under it come forward and light up. Load your own photo or video in Footage to build it from that.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 1, p: { scene: 0 } },
+      { k: 'bx', type: 'g3box', col: 0, row: 0, p: { w: 1, h: 1, d: 1 } },
+      {
+        k: 'cl',
+        type: 'g3clone',
+        col: 1,
+        row: 0.5,
+        in: ['bx', null, 'm'],
+        p: { layout: 0, nx: 60, ny: 34, nz: 1, gap: 0.11, size: 0.1, picfit: true, picsize: 0.5, picpush: 0.6, picglow: 0.3 },
+      },
+      {
+        k: 'ef',
+        type: 'g3effect',
+        col: 2,
+        row: 0.5,
+        in: ['cl'],
+        p: { my: 0, mz: 1, ry: 0, sc: 1.4, colamt: 0, glow: 1, field: 1, fmove: 3, fr: 0.8, fsoft: 0.7 },
+      },
+      { k: 'dl', type: 'g3effdelay', col: 3, row: 0.5, in: ['ef'], p: { lag: 0.5, spring: 0.5 } },
+      {
+        k: 'ca',
+        type: 'g3cam',
+        col: 4,
+        row: 0.5,
+        in: ['dl'],
+        p: { fit: true, move: 1, turn: 0, swing: 50, speed: 12, height: 8, lens: 34 },
+      },
+      { k: 'rn', type: 'g3render', col: 5, row: 0.5, in: ['ca'], p: { floor: false, glow: 0.5, ao: 0.9, vig: 0.3 } },
+      { k: 'out', type: 'output', col: 6, row: 0.5, in: ['rn'] },
+    ],
+  },
+);
+
 export const LOOKS = defs.map(d => ({
   name: d.name,
   note: d.note,
