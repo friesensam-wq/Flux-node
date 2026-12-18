@@ -100,6 +100,12 @@ function spawnSpot(s, P, snd, level, t, since) {
     x = clamp(x + (prev.x + (rx - 0.5) * 0.14 - x) * cl, 0.06, 0.94);
     y = clamp(y + (prev.y + (ry - 0.5) * 0.16 - y) * cl * 0.7, 0.06, 0.94);
   }
+  // with a picture plugged in, the target lands on a point of what the picture shows instead, and stays on it
+  const on = (P.land | 0) === 1 ? pickFeature(s, P, n, cur, cl, snd) : null;
+  if (on) {
+    x = on.x;
+    y = on.y;
+  }
   s.burst = inBurst ? s.burst : { pitch: snd.pitch, n, t0: t };
   s.loudSpawn = Math.max(s.loudSpawn || 0, level);
   const sp = {
@@ -108,7 +114,9 @@ function spawnSpot(s, P, snd, level, t, since) {
     ty: y,
     ry,
     // how far in front of or behind the middle it sits, for when the targets turn in 3D
-    z: hash(n * 4.1) * 2 - 1,
+    z: on ? on.z : hash(n * 4.1) * 2 - 1,
+    // the point of the picture it landed on, which it follows as the picture moves
+    fid: on ? on.id : null,
     pitch: snd.pitch,
     hz: snd.hz,
     db: snd.db,
@@ -138,7 +146,7 @@ function carryOn(sp, snd, level, t, dt, P) {
   sp.db = Math.max(sp.db - dt * 10, snd.db);
   sp.spread += ((snd.spread || 0) - sp.spread) * k;
   sp.amp = Math.max(sp.amp, clamp(0.45 + level * 0.8, 0, 1.4));
-  sp.ty = heightOf(sp.pitch, sp.ry, P);
+  if (sp.fid == null) sp.ty = heightOf(sp.pitch, sp.ry, P);
   sp.age = Math.min(sp.age, 0.12 * sp.life);
   sp.heard = t;
 }
@@ -261,6 +269,14 @@ export function stepSpots(s, P, snd, t, a = null) {
   }
   for (const sp of s.spots) {
     sp.age += dt;
+    // a target on the picture stays on its point as the subject moves
+    const q = sp.fid != null && s.feat ? s.feat.get(sp.fid) : null;
+    if (q) {
+      const k = Math.min(1, dt * 10);
+      sp.x += (q.x - sp.x) * k;
+      sp.z += (q.z - sp.z) * k;
+      sp.ty = q.y;
+    }
     sp.y += (sp.ty - sp.y) * Math.min(1, dt * 8);
   }
   s.spots = s.spots.filter(sp => sp.age < sp.life);
@@ -345,6 +361,198 @@ const worldOf = (sp, cam, P) => [
   cam.flat ? 0 : sp.z * 0.5 * P.depth3d + (P.back3d || 0) * 0.9 * clamp(sp.age / sp.life),
 ];
 
+// ---------------------------------------------------------------- the picture as a web
+// Machine vision's view of the picture: the points along its edges, the way a tracker finds the corners and outline
+// of what it sees. A small copy of the picture is read back and the strongest edge in each little patch kept, so the
+// points gather along the subject's outline and its markings while a plain sky or a soft background gives none. Each
+// patch keeps its point from frame to frame, eased, so the web holds still on a still subject and follows a moving
+// one. Depth makes the subject a rounded shape: the middle of the cloud of points comes forward, its edge goes back,
+// so it reads as a solid thing when the camera turns round it. Points are { id, x, y (0..1, down), z (-1..1, near
+// is negative), w (edge strength 0..1), a (fade 0..1) }.
+const FROWS = 112,
+  FCELL = 4;
+function stepFeatures(s, c, P) {
+  const pic = c.ins[0];
+  if (!pic?.tex || !(P.web > 0 || (P.land | 0) === 1)) {
+    s.feat = null;
+    s.featList = null;
+    return;
+  }
+  const gh = FROWS,
+    gw = Math.max(24, Math.round((FROWS * c.out.w) / c.out.h)),
+    hold = s.fhold || (s.fhold = {}),
+    px = c.eng.readSmallLater(pic, gw, gh, hold, c.t),
+    feat = s.feat || (s.feat = new Map());
+  if (hold.fresh) {
+    const n = gw * gh,
+      L = s.fL?.length === n ? s.fL : (s.fL = new Float32Array(n));
+    for (let i = 0; i < n; i++) L[i] = (px[i * 4] * 0.299 + px[i * 4 + 1] * 0.587 + px[i * 4 + 2] * 0.114) / 255;
+    // the strongest edge in each patch (Sobel), and how strong edges in this picture run, to judge them by
+    const cw = Math.floor(gw / FCELL),
+      ch = Math.floor(gh / FCELL),
+      best = [];
+    for (let cy = 0; cy < ch; cy++)
+      for (let cx = 0; cx < cw; cx++) {
+        let e = 0,
+          bi = -1;
+        for (let y = cy * FCELL; y < cy * FCELL + FCELL; y++) {
+          if (y < 1 || y >= gh - 1) continue;
+          for (let x = cx * FCELL; x < cx * FCELL + FCELL; x++) {
+            if (x < 1 || x >= gw - 1) continue;
+            const i = y * gw + x,
+              gx = L[i - gw + 1] + 2 * L[i + 1] + L[i + gw + 1] - L[i - gw - 1] - 2 * L[i - 1] - L[i + gw - 1],
+              gy = L[i + gw - 1] + 2 * L[i + gw] + L[i + gw + 1] - L[i - gw - 1] - 2 * L[i - gw] - L[i - gw + 1],
+              m = gx * gx + gy * gy;
+            if (m > e) {
+              e = m;
+              bi = i;
+            }
+          }
+        }
+        if (bi >= 0) best.push([Math.sqrt(e), bi, cy * cw + cx]);
+      }
+    const sorted = best.map(b => b[0]).sort((a, b) => a - b),
+      ref = Math.max(0.12, sorted[Math.floor(sorted.length * 0.92)] || 0),
+      keep = best.filter(b => b[0] > Math.max(0.08, ref * 0.32));
+    // the middle of the subject, and how far its points reach, for its depth
+    let mx = 0,
+      my = 0,
+      ws = 0;
+    for (const [e, i] of keep) {
+      mx += (i % gw) * e;
+      my += Math.floor(i / gw) * e;
+      ws += e;
+    }
+    mx /= ws || 1;
+    my /= ws || 1;
+    let reach = 1;
+    for (const [, i] of keep) reach = Math.max(reach, Math.hypot((i % gw) - mx, Math.floor(i / gw) - my));
+    const seen = new Set();
+    for (const [e, i, id] of keep) {
+      const gx = i % gw,
+        gy = Math.floor(i / gw),
+        d = Math.hypot(gx - mx, gy - my) / reach,
+        x = (gx + 0.5) / gw,
+        y = 1 - (gy + 0.5) / gh,
+        z = clamp(0.5 - 1.1 * (1 - d * d) + (hash(id * 1.37) - 0.5) * 0.35, -1, 1),
+        w = clamp(e / (ref * 1.2));
+      seen.add(id);
+      const q = feat.get(id);
+      if (q) {
+        q.x += (x - q.x) * 0.6;
+        q.y += (y - q.y) * 0.6;
+        q.z += (z - q.z) * 0.3;
+        q.w = w;
+        q.on = true;
+      } else feat.set(id, { id, x, y, z, w, a: 0, on: true, cx: id % cw, cy: Math.floor(id / cw) });
+    }
+    for (const q of feat.values()) if (!seen.has(q.id)) q.on = false;
+  }
+  for (const [id, q] of feat) {
+    q.a += ((q.on ? 1 : 0) - q.a) * 0.25;
+    if (!q.on && q.a < 0.04) feat.delete(id);
+  }
+  s.featList = [...feat.values()];
+}
+
+// The point of the picture a new sound lands on: any edge point, the strong ones likelier, kept near the sound before
+// it when a burst keeps together, and higher up for a higher note as far as Pitch sets height says.
+function pickFeature(s, P, n, prev, cl, snd) {
+  const pts = s.featList;
+  if (!pts || pts.length < 6) return null;
+  const yP = 0.12 + 0.76 * (1 - snd.pitch),
+    near = cl > 0 && prev ? 0.05 + 0.3 * (1 - cl) : P.jump < 1 && prev ? 0.08 + 0.9 * P.jump : 0;
+  let best = null,
+    bw = -1;
+  for (const q of pts) {
+    if (q.a < 0.5) continue;
+    let w = (0.2 + q.w) * hash(n * 11.31 + q.id * 0.377);
+    if (P.pitchy > 0) w *= Math.exp(-(((q.y - yP) / 0.32) ** 2) * P.pitchy);
+    if (near) w *= Math.exp(-((Math.hypot(q.x - prev.x, q.y - prev.y) / near) ** 2));
+    if (w > bw) {
+      bw = w;
+      best = q;
+    }
+  }
+  return best;
+}
+
+// The web: each point strung to its nearest few, the strands in one colour and the knots where they meet in another,
+// all adding up so the thick of the subject glows; and a few long pale lines right across the frame between points
+// far apart, the way a tracker's guide lines run off past the picture.
+function drawWeb(ctx, W, H, s, P, cam, t) {
+  const pts = s.featList;
+  if (!pts?.length || !(P.web > 0)) return;
+  const zk = 0.5 * P.depth3d,
+    v = pts.map(q => cam.at((q.x - 0.5) * cam.asp, q.y - 0.5, cam.flat ? 0 : q.z * zk)),
+    byCell = new Map();
+  pts.forEach((q, i) => byCell.set(q.cy * 10000 + q.cx, i));
+  const lw = Math.max(1, H / 1400),
+    al = clamp(0.3 * P.web);
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.lineWidth = lw;
+  ctx.strokeStyle = rgba(P.webcol, al);
+  ctx.beginPath();
+  for (let i = 0; i < pts.length; i++) {
+    const q = pts[i],
+      cand = [];
+    for (let dy = -3; dy <= 3; dy++)
+      for (let dx = -3; dx <= 3; dx++) {
+        if (dy < 0 || (dy === 0 && dx <= 0)) continue;
+        const j = byCell.get((q.cy + dy) * 10000 + q.cx + dx);
+        if (j !== undefined) cand.push([dx * dx + dy * dy, j]);
+      }
+    cand.sort((a, b) => a[0] - b[0]);
+    for (let k = 0; k < Math.min(3, cand.length); k++) {
+      const j = cand[k][1];
+      if (Math.min(q.a, pts[j].a) < 0.3) continue;
+      ctx.moveTo(v[i][0], v[i][1]);
+      ctx.lineTo(v[j][0], v[j][1]);
+    }
+    // one longer strand through the body from some of the points, so the web criss-crosses rather than tiles
+    if (hash(q.id * 3.17) < 0.35) {
+      const j = Math.floor(hash(q.id * 7.9 + Math.floor(t / 4)) * pts.length);
+      if (j !== i && Math.hypot(pts[j].x - q.x, pts[j].y - q.y) < 0.28 && pts[j].a > 0.3) {
+        ctx.moveTo(v[i][0], v[i][1]);
+        ctx.lineTo(v[j][0], v[j][1]);
+      }
+    }
+  }
+  ctx.stroke();
+  // the knots
+  ctx.fillStyle = rgba(P.knotcol, clamp(0.85 * P.web));
+  const kr = Math.max(1, H * 0.0016);
+  for (let i = 0; i < pts.length; i++) {
+    if (pts[i].a < 0.3 || pts[i].w < 0.45) continue;
+    const r = kr * (0.6 + pts[i].w) * clamp(v[i][2], 0.5, 1.5);
+    ctx.fillRect(v[i][0] - r, v[i][1] - r, r * 2, r * 2);
+  }
+  // long pale guide lines between points far apart, run on past both ends; a new set every few seconds
+  const nl = Math.round(24 * (P.chords || 0));
+  if (nl > 0 && pts.length > 8) {
+    const ep = Math.floor(t / 5);
+    ctx.lineWidth = Math.max(1, H / 1800);
+    ctx.strokeStyle = `rgba(200,205,220,${0.16 * P.web})`;
+    ctx.beginPath();
+    for (let k = 0; k < nl; k++) {
+      const i = Math.floor(hash(k * 5.71 + ep * 1.3) * pts.length),
+        j = Math.floor(hash(k * 9.13 + ep * 2.7) * pts.length);
+      if (i === j) continue;
+      const [ax, ay] = v[i],
+        [bx, by] = v[j],
+        dx = bx - ax,
+        dy = by - ay,
+        d = Math.hypot(dx, dy);
+      if (d < H * 0.15) continue;
+      const e = (H * 1.5) / d;
+      ctx.moveTo(ax - dx * e, ay - dy * e);
+      ctx.lineTo(bx + dx * e, by + dy * e);
+    }
+    ctx.stroke();
+  }
+  ctx.globalCompositeOperation = 'source-over';
+}
+
 // ---------------------------------------------------------------- drawing
 // The bright spot itself: a soft glow and a few dots, the part Plexus lines and Wire lattice lock onto.
 function drawSpot(ctx, H, cam, sp, X, Y, Z, v, hex, P) {
@@ -356,7 +564,8 @@ function drawSpot(ctx, H, cam, sp, X, Y, Z, v, hex, P) {
     lit = fade * clamp(0.35 + (0.65 * (near - 0.6)) / 0.5, 0.35, 1.2);
   }
   const blob = (P.boxes | 0) === 5,
-    R0 = sp.r * 0.16 * H * v[2] * (blob ? 0.55 : 1);
+    onWeb = P.web > 0 && sp.fid != null,
+    R0 = sp.r * 0.16 * H * v[2] * (blob ? 0.55 : 1) * (onWeb ? 0.35 : 1);
   const g = ctx.createRadialGradient(v[0], v[1], 0, v[0], v[1], R0 * 1.6);
   // with boxes round them the spots are the small bright middle of a target; bare, they are the light that Plexus
   // lines and Wire lattice lock onto, and keep the size and glow they always had
@@ -714,6 +923,7 @@ export function drawSpots(ctx, W, H, s, P, t = 0, a = null, snd = null, route = 
     hi = Math.max(P.hi, P.lo + 500),
     mv = (P.boxes | 0) > 0 || (P.label | 0) > 0;
   if (!cam.flat) drawSpace(ctx, H, cam, P, lo, hi, P.color);
+  drawWeb(ctx, W, H, s, P, cam, t);
   // far targets first, so the near ones land on top
   const placed = s.spots
     .map(sp => {
@@ -839,7 +1049,7 @@ add({
   optionalInput: true,
   inputNames: ['picture (optional)'],
   micSrc: 2,
-  desc: 'Machine vision for sound. Every sound it hears becomes a tracked target: a bright spot where it landed (higher notes higher up, louder ones bigger), a box with its number, its pitch in Hz and as a note, and how loud it was, and a line on to the next sound. A held note keeps its target and glides with the pitch. Turn in 3D puts the targets in a turning space with wire cubes, a floor grid and a pitch scale. The strip along the bottom shows what it hears and from where. Turn the boxes, labels and readout off for plain spots to feed Plexus lines, Linked 3D boxes or Wire lattice 3D.',
+  desc: 'Machine vision for sound. Every sound it hears becomes a tracked target: a bright spot where it landed (higher notes higher up, louder ones bigger), a box with its number, its pitch in Hz and as a note, and how loud it was, and a line on to the next sound. A held note keeps its target and glides with the pitch. Turn in 3D puts the targets in a turning space with wire cubes, a floor grid and a pitch scale. The strip along the bottom shows what it hears and from where. Plug in a picture and it becomes a glowing 3D web of the points along its edges, the way machine vision sees it, and each sound’s target lands on what the picture shows. Turn the boxes, labels and readout off for plain spots to feed Plexus lines, Linked 3D boxes or Wire lattice 3D.',
   actions: [
     { id: 'mic', label: 'Enable microphone' },
     { id: 'footsound', label: 'Use the video’s sound (Media node)' },
@@ -881,23 +1091,27 @@ void main(){
         burstcol: true,
         cluster: 0.7,
         rays: 0.5,
-        size: 0.25,
+        size: 0.3,
         dots: 4,
         linger: 2.4,
         max: 26,
-        txt: 0.014,
+        txt: 0.018,
         glow: 0.5,
+        // a picture plugged in becomes the glowing web of the clip, and the boxes land on it
+        web: 1,
+        land: 1,
+        chords: 0.6,
         // flat squares facing the camera, as in the clip, while the notes themselves turn in 3D
         cubes: false,
         turn3d: 0.3,
         cut3d: 0.7,
         depth3d: 0.9,
-        back3d: 0.2,
+        back3d: 0,
         space3d: 0,
         dim: 0,
       },
     },
-    { n: 'Just the spots', p: { boxes: 0, label: 0, links: 0, hud: false, follow: 0, glow: 0, back3d: 0, space3d: 0 } },
+    { n: 'Just the spots', p: { boxes: 0, label: 0, links: 0, hud: false, follow: 0, glow: 0, back3d: 0, space3d: 0, web: 0, land: 0 } },
   ],
   params: [
     G('Listen'),
@@ -912,6 +1126,7 @@ void main(){
     G('Targets'),
     R('pitchy', 'Pitch sets height', 0, 1, 0.8),
     R('jump', 'Jump between spots', 0, 1, 1),
+    S('land', 'Targets land', ['Where the pitch says', 'On the picture plugged in'], 1),
     R('cluster', 'A burst keeps together', 0, 1, 0),
     R('size', 'Spot size', 0.1, 3, 0.4),
     R('dots', 'Dots per spot', 1, 14, 7, 1),
@@ -947,7 +1162,11 @@ void main(){
     R('space3d', 'Show the 3D space', 0, 1, 0.5),
     B('cubes', 'Boxes are cubes in 3D', true),
     G('Picture'),
-    R('dim', 'Show picture behind', 0, 1, 0.55),
+    R('web', 'Picture as a 3D web', 0, 1, 1),
+    C('webcol', 'Web colour', '#6d52ff'),
+    C('knotcol', 'Knot colour', '#ff4f8b'),
+    R('chords', 'Long guide lines', 0, 1, 0.5),
+    R('dim', 'Show picture behind', 0, 1, 0),
   ],
   render(c) {
     const s = c.state,
@@ -958,6 +1177,7 @@ void main(){
     const kind = ['bird', 'beat', 'mic', 'foot'][P.src | 0] || 'bird';
     const a = c.app.inputs.audioFrame(kind, c.t),
       snd = listen(a, P.lo, Math.max(P.hi, P.lo + 500));
+    stepFeatures(s, c, P);
     stepSpots(s, P, snd, c.t, a);
     stepCamera(s, P, c.t);
     // say why nothing is happening, rather than leave a black frame: what the sound source reports, or, when sound

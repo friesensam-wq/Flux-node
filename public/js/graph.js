@@ -78,7 +78,7 @@ export function cleanParams(def, raw) {
 // nothing downstream — the node, the editor, the shader — ever has to know there was an older meaning.
 // A share link drops any setting that sat at its default (share.js slim), so a project that was at the
 // old default simply arrives at the new one, which is what you want.
-export const SAVE_VERSION = 7;
+export const SAVE_VERSION = 8;
 // Settings whose default changed, by the version that changed it: a project saved before then (and a share
 // link, which leaves out every setting at its default) gets the old default back, so it opens as it was made.
 const OLD_DEFAULTS = {
@@ -102,6 +102,11 @@ const OLD_DEFAULTS = {
   7: {
     poptopuv: { bright: 1, own: false },
     poptexture: { own: false },
+  },
+  // v8: Sound spots draws a picture plugged into it as a 3D web and lands its targets on it, with no photo behind;
+  // before, it showed the photo dimmed behind targets placed by pitch alone.
+  8: {
+    soundspots: { web: 0, land: 0, dim: 0.55 },
   },
 };
 export function migrateParams(type, raw, v) {

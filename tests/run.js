@@ -3188,11 +3188,78 @@ async function page(b, url, opts = {}) {
         const old = g.constructor.from({ v: 5, nodes: [{ id: 1, type: 'soundspots', params: { src: 0 } }], wires: [] }),
           op = [...old.nodes.values()][0].params;
         const why = f.inputs.audioFrame('foot', 1).why;
-        return { lit, old: { boxes: op.boxes, voices: op.voices, hud: op.hud }, why };
+        return { lit, old: { boxes: op.boxes, voices: op.voices, hud: op.hud, web: op.web, land: op.land }, why };
       });
       ok(seen.lit > 10, `it draws targets on the demo bird song (${seen.lit} lit cells)`);
       ok(seen.why === 'novideo', `with no video loaded it says so (${seen.why})`);
-      ok(seen.old.boxes === 0 && seen.old.voices === 1 && seen.old.hud === false, 'a project saved before keeps its bare spots');
+      ok(
+        seen.old.boxes === 0 && seen.old.voices === 1 && seen.old.hud === false && seen.old.web === 0 && seen.old.land === 0,
+        'a project saved before keeps its bare spots',
+      );
+      // a picture plugged in becomes a web of the points along its edges, and the sounds' targets land on it
+      const web = await p.evaluate(async () => {
+        const f = window.__flux,
+          g = f.graph;
+        for (const id of [...g.nodes.keys()]) g.remove(id);
+        g.cfg.aspect = '9:16';
+        g.cfg.height = 360;
+        // a dark round body on a pale sky, above the middle
+        const cv = document.createElement('canvas');
+        cv.width = 360;
+        cv.height = 640;
+        const x = cv.getContext('2d');
+        x.fillStyle = '#f4f4f0';
+        x.fillRect(0, 0, 360, 640);
+        x.fillStyle = '#3a2a20';
+        x.beginPath();
+        x.ellipse(180, 256, 90, 115, 0, 0, Math.PI * 2);
+        x.fill();
+        const img = new Image();
+        img.src = cv.toDataURL();
+        await img.decode();
+        const m = g.add('media', { params: { src: 1 } });
+        f.inputs.media.set(m.id, { el: img, kind: 'image', name: 'bird.png' });
+        const ss = g.add('soundspots', { params: { src: 0, turn3d: 0 } }),
+          o = g.add('output');
+        g.connect(m.id, ss.id, 0);
+        g.connect(ss.id, o.id, 0);
+        g.viewId = ss.id;
+        // how far off the outline a point is, as a share of the radius
+        const off = q => Math.abs(Math.hypot((q.x - 0.5) / 0.25, (q.y - 0.4) / (115 / 640)) - 1),
+          made = new Map();
+        // a whole phrase of the demo bird song, noting where every target was while it lasted
+        for (let i = 0; i < 230; i++) {
+          g.previewCap = null;
+          f.runner.frame(1 / 30, new Set([ss.id]));
+          for (const sp of f.runner.states.get(ss.id).spots)
+            made.set(sp.seed, sp.fid != null ? Math.max(made.get(sp.seed) || 0, off(sp)) : -1);
+        }
+        const s = f.runner.states.get(ss.id),
+          pts = s.featList || [],
+          landed = [...made.values()].filter(v => v >= 0),
+          px = f.runner.eng.readSmall(f.runner.res.get(ss.id), 90, 160, {});
+        let lit = 0;
+        for (let i = 0; i < px.length; i += 4) lit += px[i] + px[i + 1] + px[i + 2] > 90 ? 1 : 0;
+        f.inputs.media.delete(m.id);
+        return {
+          n: pts.length,
+          worst: +Math.max(...pts.map(off)).toFixed(3),
+          meanY: +(pts.reduce((a, q) => a + q.y, 0) / Math.max(1, pts.length)).toFixed(3),
+          spots: made.size,
+          landed: landed.length,
+          landedOff: +Math.max(0, ...landed).toFixed(3),
+          lit,
+        };
+      });
+      ok(
+        web.n > 20 && web.worst < 0.2 && Math.abs(web.meanY - 0.4) < 0.05,
+        `a picture plugged in is read as the points along its outline (${JSON.stringify(web)})`,
+      );
+      ok(
+        web.landed > 0 && web.landed === web.spots && web.landedOff < 0.25,
+        `each sound's target lands on the picture (${web.landed} of ${web.spots})`,
+      );
+      ok(web.lit > 150, `the picture is drawn as a glowing web (${web.lit} lit cells)`);
       ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
       await p.ctx.close();
     }
