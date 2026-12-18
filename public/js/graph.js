@@ -780,10 +780,18 @@ export class Runner {
         st.tmps = st.tmps || {};
         tgt = st.tmps.__wet || (st.tmps.__wet = eng.rt(W, H));
       }
-      const ctx = this.ctxFor(def, n, P, ins, tgt, st, t, W, H);
+      // Ray-traced shapes take one sample per pixel, so their outlines come out stepped. Those nodes
+      // draw into a scratch picture first and have their edges smoothed on the way to the output.
+      let draw = tgt;
+      if (def.smooth) {
+        st.tmps = st.tmps || {};
+        draw = st.tmps.__raw || (st.tmps.__raw = eng.rt(W, H));
+      }
+      const ctx = this.ctxFor(def, n, P, ins, draw, st, t, W, H);
       try {
         if (def.render) def.render(ctx);
         else ctx.run('main');
+        if (draw !== tgt) eng.smooth(draw, tgt);
         if (wet) {
           let paint = null;
           if (mk === 7) {

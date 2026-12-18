@@ -540,7 +540,7 @@ void main(){
   float fade=(uFadeIn>0.?smoothstep(0.,uFadeIn,P.w):1.)*(uFadeOut>0.?1.-smoothstep(1.-uFadeOut,1.,lf):1.);
   float sz=uSize*(A.w>0.?A.w:1.)*mix(1.,k,uAtten)*uH/700.;
   gl_Position=vec4(cp.xyz,1.);
-  float ps=clamp(sz,1.,256.); gl_PointSize=ps;
+  float ps=clamp(sz,1.,256.*max(1.,uH/1080.)); gl_PointSize=ps;
   vCol=vec4(C.rgb,C.a*fade*clamp(sz,uMinA,1.));
   float sd=fract(A.x); vSeed=sd; vPiece=uPieceRand>.5?vec2(h11(sd*3.7+.1),h11(sd*9.1+.7)):A.yz;
   // particles that are a whole picture (uPieceFit = its size) get pieces as big as they are drawn, so together

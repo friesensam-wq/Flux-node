@@ -149,7 +149,7 @@ void main(){
   vN=normalize(transpose(inverse(mat3(M)))*aN);
   vUV=aUV; vB=aB; vM=int(aM+.5);
   gl_Position=uVP*w;
-  gl_PointSize=clamp(uPt*uVH*.01/max(gl_Position.w,.05),1.,96.);
+  gl_PointSize=clamp(uPt*uVH*.01/max(gl_Position.w,.05),1.,96.*max(1.,uVH/1080.));
 }`;
 
 const FRAG = `#version 300 es

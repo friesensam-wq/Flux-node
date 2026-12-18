@@ -21,6 +21,7 @@ const run = c => {
 // ------------------------------------------------------------------ extrude
 add({
   type: 'extrude3d',
+  smooth: true,
   label: 'Extrude to 3D',
   cat: 'd3',
   inputs: 1,
@@ -90,6 +91,7 @@ void main(){
 // ------------------------------------------------------------------ lathe
 add({
   type: 'lathe3d',
+  smooth: true,
   label: 'Spin into 3D (lathe)',
   cat: 'd3',
   inputs: 1,
@@ -154,6 +156,7 @@ void main(){
 // ------------------------------------------------------------------ paper layers
 add({
   type: 'papercut3d',
+  smooth: true,
   label: 'Paper layers 3D',
   cat: 'd3',
   inputs: 1,
@@ -203,6 +206,7 @@ void main(){
 // ------------------------------------------------------------------ picture card in 3D
 add({
   type: 'card3d',
+  smooth: true,
   label: 'Picture in 3D room',
   cat: 'd3',
   inputs: 1,

@@ -484,6 +484,7 @@ void main(){
 // =============================================================== 3D (separate scenes)
 add({
   type: 'metal3d',
+  smooth: true,
   label: 'Liquid metal',
   cat: 'd3',
   inputs: 1,
@@ -534,6 +535,7 @@ void main(){
 
 add({
   type: 'ocean3d',
+  smooth: true,
   label: '3D ocean',
   cat: 'd3',
   inputs: 1,
@@ -581,6 +583,7 @@ void main(){
 
 add({
   type: 'cave3d',
+  smooth: true,
   label: 'Crystal cave',
   cat: 'd3',
   inputs: 1,
@@ -622,6 +625,7 @@ void main(){
 
 add({
   type: 'planet3d',
+  smooth: true,
   label: 'Planet',
   cat: 'd3',
   inputs: 1,
@@ -673,6 +677,7 @@ void main(){
 
 add({
   type: 'gyro3d',
+  smooth: true,
   label: 'Gyroscope rings',
   cat: 'd3',
   inputs: 1,

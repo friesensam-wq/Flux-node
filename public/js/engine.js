@@ -7,6 +7,26 @@ const BLIT = `#version 300 es
 precision highp float; in vec2 vUv; out vec4 o; uniform sampler2D uT;
 void main(){ o=vec4(texture(uT,vUv).rgb,1.); }`;
 
+// Edge smoothing for pictures drawn one sample per pixel (ray-traced shapes). Finds the direction of
+// each hard edge from the corners' brightness and blends along it. Low-contrast detail is left alone,
+// so a photo wrapped on a shape stays as sharp as it was.
+const SMOOTH = `#version 300 es
+precision highp float; in vec2 vUv; out vec4 o; uniform sampler2D uT; uniform vec2 uPx;
+float lt(vec3 c){ return dot(c,vec3(.299,.587,.114)); }
+void main(){
+  vec3 M=texture(uT,vUv).rgb;
+  float lM=lt(M), lNW=lt(texture(uT,vUv+vec2(-1.,-1.)*uPx).rgb), lNE=lt(texture(uT,vUv+vec2(1.,-1.)*uPx).rgb);
+  float lSW=lt(texture(uT,vUv+vec2(-1.,1.)*uPx).rgb), lSE=lt(texture(uT,vUv+vec2(1.,1.)*uPx).rgb);
+  float mn=min(lM,min(min(lNW,lNE),min(lSW,lSE))), mx=max(lM,max(max(lNW,lNE),max(lSW,lSE)));
+  if(mx-mn<max(.04,mx*.125)){ o=vec4(M,1.); return; }
+  vec2 d=vec2(-((lNW+lNE)-(lSW+lSE)),(lNW+lSW)-(lNE+lSE));
+  float red=max((lNW+lNE+lSW+lSE)*.03125,1./128.);
+  d=clamp(d/(min(abs(d.x),abs(d.y))+red),-8.,8.)*uPx;
+  vec3 A=.5*(texture(uT,vUv-d/6.).rgb+texture(uT,vUv+d/6.).rgb);
+  vec3 B=A*.5+.25*(texture(uT,vUv-d*.5).rgb+texture(uT,vUv+d*.5).rgb);
+  float lB=lt(B); o=vec4((lB<mn||lB>mx)?A:B,1.);
+}`;
+
 export class Engine {
   constructor(canvas) {
     const gl = canvas.getContext('webgl2', {
@@ -398,6 +418,10 @@ export class Engine {
 
   copy(src, dst) {
     this.pass('blit', BLIT, dst, {}, { uT: src.tex });
+  }
+
+  smooth(src, dst) {
+    this.pass('smooth', SMOOTH, dst, { uPx: [1 / src.w, 1 / src.h] }, { uT: src.tex });
   }
 
   // Read an RT back as ImageData (top-down), optionally scaled

@@ -102,7 +102,7 @@ void main(){
   // over itself instead of summing, so it needs none of this.
   float cover=sz*halo/max(spacing,1e-3);
   if(uBlendN<.5) a*=min(1.,8.3/max(cover*cover,1e-3));
-  gl_PointSize=clamp(sz*halo,1.,256.); vPx=gl_PointSize; vCol=col; vA=a;
+  gl_PointSize=clamp(sz*halo,1.,256.*max(1.,uRes.y/1080.)); vPx=gl_PointSize; vCol=col; vA=a;
   // rotation: fixed, spinning, or along the motion
   vec2 sv=(rotv(vel)).xy; float va=atan(sv.y,sv.x+1e-5);
   vRotO=mix(uRotA+uSpin*uTime*(h-.5)*2.,va,uAlign);

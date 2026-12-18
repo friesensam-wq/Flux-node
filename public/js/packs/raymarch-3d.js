@@ -16,6 +16,7 @@ vec3 envPic(vec3 r){ return textureLod(uIn0,mirr(vec2(atan(r.x,r.z)/TAU+.5,asin(
 // ---------------------------------------------------------------- 3D object
 add({
   type: 'obj3d',
+  smooth: true,
   label: '3D object',
   cat: 'd3',
   inputs: 1,
@@ -130,6 +131,7 @@ void main(){
 // ---------------------------------------------------------------- terrain fly-over
 add({
   type: 'terrain3d',
+  smooth: true,
   label: 'Fly-over terrain',
   cat: 'd3',
   inputs: 1,
@@ -206,6 +208,7 @@ void main(){
 // ---------------------------------------------------------------- tunnel
 add({
   type: 'tunnel3d',
+  smooth: true,
   label: '3D tunnel ride',
   cat: 'd3',
   inputs: 1,
@@ -255,6 +258,7 @@ void main(){
 // ---------------------------------------------------------------- fractals
 add({
   type: 'fractal3d',
+  smooth: true,
   label: '3D fractal',
   cat: 'd3',
   inputs: 1,
@@ -489,6 +493,7 @@ void main(){
 // ---------------------------------------------------------------- 3D scene (many objects, carving, folds, floor, materials)
 add({
   type: 'scene3d',
+  smooth: true,
   label: '3D scene',
   cat: 'd3',
   inputs: 1,

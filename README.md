@@ -31,7 +31,10 @@ link that opens live for anyone. Everything runs on the device with WebGL 2; not
   restarts when it does: a new frame size keeps every simulation, cloth, smoke and trail going. Recordings and Save
   frame still use the chosen quality. Photos and videos bigger than the frame shrink smoothly (mipmaps), as do pictures
   on 3D objects. The demo scenes, tracking overlays and ASCII letters are drawn at the frame's own size. 3D shapes and
-  particle shapes and lines are anti-aliased.
+  particle shapes and lines are anti-aliased. The ray-traced 3D nodes (3D object, fractal, planet, terrain, the picture
+  extrusions and the rest) draw one ray per pixel, so their outlines get an edge-smoothing pass (FXAA). It only touches
+  hard edges, so a photo wrapped on a shape stays sharp. Particle sizes are capped relative to the frame, so a 4K
+  render keeps the sprite sizes of the preview.
 - **Datamosh** (`js/packs/mosh-and-tape.js`). Does what a video does when it loses its keyframes. It finds each
   square block's motion the way an encoder does, by searching the frame before for where the block came from. Then it
   keeps its own last picture and moves it block by block by that motion, adding only what changed. The old picture

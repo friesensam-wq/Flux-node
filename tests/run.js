@@ -2459,6 +2459,35 @@ async function page(b, url, opts = {}) {
           return v === gl.LINEAR_MIPMAP_LINEAR ? 'mips' : v === gl.LINEAR ? 'plain' : v;
         };
         res.mips = { big: await minOf(3000, 2000), small: await minOf(320, 180) };
+        // ray-traced shapes get their stepped outlines smoothed: only pixels at hard edges change
+        const ob = g.add('obj3d', { params: { shape: 1, tx: 25, ty: 35 } });
+        g.viewId = ob.id;
+        g.cfg.height = 360;
+        run();
+        const ort = f.runner.res.get(ob.id),
+          OW = ort.w,
+          OH = ort.h,
+          raw = f.runner.eng.readSmall(f.runner.states.get(ob.id).tmps.__raw, OW, OH, {}),
+          smo = f.runner.eng.readSmall(ort, OW, OH, {}),
+          lum = j => raw[j] * 0.299 + raw[j + 1] * 0.587 + raw[j + 2] * 0.114;
+        let changed = 0,
+          atEdge = 0;
+        for (let y = 1; y < OH - 1; y++)
+          for (let x = 1; x < OW - 1; x++) {
+            const i = (y * OW + x) * 4;
+            if (Math.abs(raw[i] - smo[i]) + Math.abs(raw[i + 1] - smo[i + 1]) + Math.abs(raw[i + 2] - smo[i + 2]) <= 6) continue;
+            changed++;
+            let lo = 255,
+              hi = 0;
+            for (let dy = -1; dy <= 1; dy++)
+              for (let dx = -1; dx <= 1; dx++) {
+                const v = lum(i + (dy * OW + dx) * 4);
+                lo = Math.min(lo, v);
+                hi = Math.max(hi, v);
+              }
+            if (hi - lo > 25) atEdge++;
+          }
+        res.smooth = { changed: +(changed / (OW * OH)).toFixed(4), atEdges: +(atEdge / Math.max(1, changed)).toFixed(3) };
         res.err = gl.getError();
         return res;
       });
@@ -2481,6 +2510,10 @@ async function page(b, url, opts = {}) {
         `a new frame size keeps every node going: the cloth is not started again, the datamosh keeps its pictures, scaled (${JSON.stringify(r.keep)})`,
       );
       ok(r.mips.big === 'mips' && r.mips.small === 'plain', `a photo bigger than the frame shrinks smoothly (${JSON.stringify(r.mips)})`);
+      ok(
+        r.smooth.changed > 0.002 && r.smooth.changed < 0.1 && r.smooth.atEdges > 0.9,
+        `ray-traced 3D shapes get smooth outlines, and nothing away from their edges changes (${JSON.stringify(r.smooth)})`,
+      );
       // Save frame saves at the chosen quality even while a slow device's preview is stepped down
       await p.evaluate(() => {
         const f = window.__flux,
