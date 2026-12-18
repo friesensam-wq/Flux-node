@@ -1,6 +1,6 @@
 // Node graph editor + inspector (DOM/SVG). Node previews are punched holes; the GL canvas behind paints into them.
-import { NODE_TYPES, NODE_LIST, CATS } from './nodes.js';
-import { isSigDef, shown, paramsOf } from './kit.js';
+import { NODE_TYPES, NODE_LIST } from './nodes.js';
+import { isSigDef, shown, paramsOf, FAMILIES, SHELVES, shelfOf, famOf, famColor } from './kit.js';
 import { isMod, defaultsFor, innerOf } from './graph.js';
 import { randomParams } from './looks.js';
 import { shaderStatus, TEMPLATES } from './packs/shader-code.js';
@@ -260,18 +260,19 @@ export class Editor {
   }
   buildNode(n) {
     const def = NODE_TYPES[n.type],
-      cat = CATS[def.cat],
       mod = isMod(n);
     const el = h('div', {
-      class: 'node cat-' + def.cat + (mod ? ' is-mod' : ''),
+      class: 'node cat-' + def.cat + ' fam-' + famOf(def) + (mod ? ' is-mod' : ''),
       'data-id': n.id,
-      style: `--cat:${cat.color};width:${NODE_W}px`,
+      style: `--cat:${famColor(def)};width:${NODE_W}px`,
     });
     const title = h('span', { class: 'n-title', text: n.name || def.label });
     const head = h(
       'header',
       {},
       h('i', { class: 'n-dot' }),
+      // the family it belongs to, as TouchDesigner names them: TOP, CHOP, SOP, POP, MAT, COMP or DAT
+      h('span', { class: 'n-fam', text: famOf(def), title: FAMILIES[famOf(def)].name }),
       title,
       mod ? null : h('button', { class: 'n-btn n-eye', title: 'Show this stage in the output', 'aria-label': 'View in output' }),
       def.type === 'output' ? null : h('button', { class: 'n-btn n-byp', title: 'Bypass this node', 'aria-label': 'Bypass node' }),
@@ -825,7 +826,7 @@ export class Editor {
         })();
     const m = this.menuEl;
     // dragged out of a signal: the signal tools are what can go next, so show them unfolded
-    if (from && isMod(from)) this.openCats.add('chop');
+    if (from && isMod(from)) this.openCats.add('choptool');
     m.className = 'menu add';
     m.replaceChildren();
     const q = h('input', {
@@ -834,7 +835,8 @@ export class Editor {
       'aria-label': 'Search nodes',
       autocomplete: 'off',
     });
-    const list = h('div', { class: 'menu-list' });
+    const list = h('div', { class: 'menu-list' }),
+      tabs = h('div', { class: 'menu-tabs', role: 'toolbar', 'aria-label': 'Families' });
     const fits = d =>
       d.type !== 'output' &&
       (!d.inBlock || (this.blockHost && !opts.pick)) &&
@@ -850,19 +852,18 @@ export class Editor {
       const favs = loadFavs();
       // one row per node: the node button, plus a star to keep it in Favourites
       const row = d => {
-        const cat = CATS[d.cat] || { color: '#888' };
         const b = h(
           'button',
           {
             class: 'menu-item',
-            style: `--cat:${cat.color}`,
+            style: `--cat:${famColor(d)}`,
             onclick: () => {
               this.closeMenu();
               if (opts.pick) opts.pick(d.type);
               else this.addNode(d.type, world, from);
             },
           },
-          h('b', { text: d.label }),
+          h('b', {}, h('span', { class: 'menu-fam', text: famOf(d) }), d.label),
           h('small', { text: d.desc }),
         );
         const on = favs.has(d.type);
@@ -906,13 +907,13 @@ export class Editor {
       // blocks saved on this device
       const mine = opts.pick || (from && isMod(from)) ? [] : library().filter(e => !t || e.name.toLowerCase().includes(t));
       if (mine.length) {
-        list.append(h('div', { class: 'menu-cat', style: '--cat:' + CATS.fx.color }, h('span', { text: 'My blocks' })));
+        list.append(h('div', { class: 'menu-cat', style: '--cat:' + FAMILIES.COMP.color }, h('span', { text: 'COMP · My blocks' })));
         for (const e of mine) {
           const b = h(
             'button',
             {
               class: 'menu-item',
-              style: `--cat:${CATS.fx.color}`,
+              style: `--cat:${FAMILIES.COMP.color}`,
               onclick: () => {
                 this.closeMenu();
                 this.addNode('block', world, from, { name: e.name, block: e.block, params: e.params });
@@ -936,37 +937,61 @@ export class Editor {
           list.append(h('div', { class: 'menu-row' }, b, del));
         }
       }
+      // the family tabs, like TouchDesigner's OP Create dialog: only families that have something that fits here
+      const fam = this.menuFam || 'ALL',
+        inFam = d => fam === 'ALL' || famOf(d) === fam,
+        have = new Set(NODE_LIST.filter(fits).map(famOf));
+      tabs.replaceChildren(
+        ...['ALL', ...Object.keys(FAMILIES).filter(f => have.has(f))].map(f =>
+          h('button', {
+            class: 'menu-tab' + (f === fam ? ' on' : ''),
+            style: f === 'ALL' ? '' : `--cat:${FAMILIES[f].color}`,
+            title: f === 'ALL' ? 'Every family' : FAMILIES[f].name,
+            'aria-pressed': String(f === fam),
+            text: f === 'ALL' ? 'All' : f,
+            onclick: () => {
+              this.menuFam = f;
+              draw();
+            },
+          }),
+        ),
+      );
+      const shelfLabel = sid => `${SHELVES[sid][0]} · ${SHELVES[sid][1]}`;
       if (t) {
-        // searching: every match, grouped by category
-        for (const [cid, cat] of Object.entries(CATS))
+        // searching: every match, grouped by family and shelf
+        for (const sid of Object.keys(SHELVES))
           section(
-            cat.label,
-            cat.color,
-            NODE_LIST.filter(d => d.cat === cid && fits(d) && (d.label + ' ' + d.desc).toLowerCase().includes(t)),
+            shelfLabel(sid),
+            FAMILIES[SHELVES[sid][0]].color,
+            NODE_LIST.filter(d => shelfOf(d) === sid && inFam(d) && fits(d) && (d.label + ' ' + d.desc).toLowerCase().includes(t)),
             true,
           );
       } else {
-        // browsing: favourites and top picks open, the full categories folded so the list stays short
-        section(
-          'Favourites',
-          'var(--sig)',
-          [...favs].map(k => NODE_TYPES[k]).filter(d => d && fits(d)),
-          true,
-        );
-        section(
-          'Top picks',
-          'var(--wire)',
-          TOP_PICKS.map(k => NODE_TYPES[k]).filter(d => d && fits(d) && !favs.has(d.type)),
-          true,
-        );
-        for (const [cid, cat] of Object.entries(CATS))
+        // browsing every family: favourites and top picks open, the shelves folded so the list stays short; one
+        // family picked: all of its shelves open
+        if (fam === 'ALL') {
           section(
-            cat.label,
-            cat.color,
-            NODE_LIST.filter(d => d.cat === cid && fits(d)),
-            this.openCats.has(cid),
-            cid,
+            'Favourites',
+            'var(--sig)',
+            [...favs].map(k => NODE_TYPES[k]).filter(d => d && fits(d)),
+            true,
           );
+          section(
+            'Top picks',
+            'var(--wire)',
+            TOP_PICKS.map(k => NODE_TYPES[k]).filter(d => d && fits(d) && !favs.has(d.type)),
+            true,
+          );
+        }
+        for (const sid of Object.keys(SHELVES))
+          if (fam === 'ALL' || SHELVES[sid][0] === fam)
+            section(
+              shelfLabel(sid),
+              FAMILIES[SHELVES[sid][0]].color,
+              NODE_LIST.filter(d => shelfOf(d) === sid && fits(d)),
+              fam !== 'ALL' || this.openCats.has(sid),
+              fam === 'ALL' ? sid : null,
+            );
       }
       if (!list.children.length) list.append(h('p', { class: 'menu-empty', text: 'No node matches. Try “blur”, “mesh” or “glitch”.' }));
       q.onkeydown = e => {
@@ -976,7 +1001,7 @@ export class Editor {
     };
     q.addEventListener('input', draw);
     draw();
-    m.append(q, list);
+    m.append(q, tabs, list);
     this.placeMenu(cx, cy);
     if (!matchMedia('(pointer:coarse)').matches) q.focus();
   }
@@ -1107,9 +1132,8 @@ export class Editor {
       return;
     }
     const def = NODE_TYPES[n.type],
-      cat = CATS[def.cat],
       mod = isMod(n);
-    box.style.setProperty('--cat', cat.color);
+    box.style.setProperty('--cat', famColor(def));
     const name = h('input', {
       class: 'insp-name',
       value: n.name || '',
@@ -1349,7 +1373,7 @@ export class Editor {
       }
       const card = h(
         'div',
-        { class: 'fx-card' + (a.on ? '' : ' off'), style: `--cat:${CATS[ad.cat]?.color || 'var(--wire)'}` },
+        { class: 'fx-card' + (a.on ? '' : ' off'), style: `--cat:${ad ? famColor(ad) : 'var(--wire)'}` },
         h(
           'div',
           { class: 'fx-top' },

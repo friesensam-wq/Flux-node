@@ -82,6 +82,105 @@ export const CATS = {
   out: { label: 'Output', color: '#FFFFFF' },
 };
 
+// TouchDesigner's operator families. Every node belongs to one, by what it carries: TOPs pictures, CHOPs signals,
+// SOPs 3D shapes, POPs particles, MATs materials, COMPs cameras, lights, renders and Blocks, DATs text, tables and
+// code. A node wears its family's tag and colour, as in TouchDesigner, and the Add menu has a tab for each.
+export const FAMILIES = {
+  TOP: { name: 'Pictures', color: '#a37ff2' },
+  CHOP: { name: 'Signals', color: '#62c974' },
+  SOP: { name: '3D shapes', color: '#5d9df2' },
+  POP: { name: 'Particles', color: '#3ccbc4' },
+  MAT: { name: 'Materials', color: '#e6c556' },
+  COMP: { name: 'Components', color: '#b7bcc4' },
+  DAT: { name: 'Data', color: '#ec7db9' },
+};
+// The shelves inside each family, in menu order: [family, label]
+export const SHELVES = {
+  topsrc: ['TOP', 'Sources'],
+  topgen: ['TOP', 'Generators'],
+  topfilt: ['TOP', 'Filters'],
+  topcomp: ['TOP', 'Composite & switch'],
+  topglitch: ['TOP', 'Glitch & data'],
+  toptrack: ['TOP', 'Tracking'],
+  topsim: ['TOP', 'Simulation & organic'],
+  top3d: ['TOP', '3D looks'],
+  topout: ['TOP', 'Output'],
+  chopsrc: ['CHOP', 'Generators'],
+  chopdev: ['CHOP', 'Devices & inputs'],
+  choptool: ['CHOP', 'Filters & math'],
+  sopshape: ['SOP', 'Shapes'],
+  soptool: ['SOP', 'Shape tools'],
+  sopclone: ['SOP', 'Clone & effect'],
+  sopphys: ['SOP', 'Physics'],
+  popsys: ['POP', 'System'],
+  popemit: ['POP', 'Emitters'],
+  popforce: ['POP', 'Forces'],
+  popshade: ['POP', 'Shading'],
+  poprender: ['POP', 'Render'],
+  mat: ['MAT', 'Materials'],
+  comp3d: ['COMP', 'Camera, light & render'],
+  compblock: ['COMP', 'Blocks'],
+  datdat: ['DAT', 'Data & scripts'],
+};
+const SHELF_BY_TYPE = {
+  composite: 'topcomp',
+  blend2: 'topcomp',
+  crossfade: 'topcomp',
+  maskmix: 'topcomp',
+  matte: 'topcomp',
+  switchpic: 'topcomp',
+  layout: 'topcomp',
+  splitscreen: 'topcomp',
+  strip: 'topcomp',
+  mouse: 'chopdev',
+  hand: 'chopdev',
+  tilt: 'chopdev',
+  shake: 'chopdev',
+  touchsig: 'chopdev',
+  audioin: 'chopdev',
+  audio: 'chopdev',
+  midi: 'chopdev',
+  knob: 'chopdev',
+  g3mat: 'mat',
+  g3cam: 'comp3d',
+  g3light: 'comp3d',
+  g3render: 'comp3d',
+  block: 'compblock',
+  blockin: 'compblock',
+  g3copy: 'sopclone',
+  g3clone: 'sopclone',
+  g3effect: 'sopclone',
+  g3effrand: 'sopclone',
+  g3effsound: 'sopclone',
+  g3efflook: 'sopclone',
+  g3effdelay: 'sopclone',
+  g3cloth: 'sopphys',
+  g3rope: 'sopphys',
+  g3smoke: 'sopphys',
+};
+const SHELF_BY_CAT = {
+  src: 'topsrc',
+  gen: 'topgen',
+  fx: 'topfilt',
+  glitch: 'topglitch',
+  detect: 'toptrack',
+  sim: 'topsim',
+  d3: 'top3d',
+  out: 'topout',
+  mod: 'chopsrc',
+  chop: 'choptool',
+  dat: 'datdat',
+  popsys: 'popsys',
+  popemit: 'popemit',
+  popforce: 'popforce',
+  popshade: 'popshade',
+  poprender: 'poprender',
+};
+export const shelfOf = d =>
+  (d && (d.shelf || SHELF_BY_TYPE[d.type] || (d.cat === 'geo' ? (d.inputs ? 'soptool' : 'sopshape') : SHELF_BY_CAT[d.cat]))) || 'topfilt';
+export const famOf = d => SHELVES[shelfOf(d)][0];
+export const famColor = d => FAMILIES[famOf(d)].color;
+
 // Both kinds of signal node: sources ('mod') and the tools that reshape a signal ('chop', like TouchDesigner's CHOPs).
 export const SIG_CATS = new Set(['mod', 'chop']);
 export const isSigDef = def => SIG_CATS.has(def?.cat);

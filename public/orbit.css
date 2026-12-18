@@ -89,6 +89,12 @@ svg{stroke-width:2;stroke-linecap:square;stroke-linejoin:miter}
 .node>header{height:30px;gap:6px;padding:0 3px 0 7px;background:var(--cat);color:var(--ink);border:var(--bold);border-left:2px solid var(--ink);border-bottom:0;border-radius:0}
 .n-dot{width:8px;height:8px;border-radius:0;background:var(--ink)}
 .n-title{font:700 11px/1 var(--mono);letter-spacing:.05em;text-transform:uppercase;color:var(--ink)}
+.n-fam{font:800 8px/1 var(--mono);letter-spacing:.06em;padding:2px 3px;background:var(--paper);color:var(--ink);border:1.5px solid var(--ink);flex:none}
+.menu-tabs{display:flex;flex-wrap:wrap;gap:4px;margin:0 10px 8px}
+.menu-tab{font:800 10px/1 var(--mono);letter-spacing:.04em;padding:5px 6px;border:2px solid var(--ink);background:#fff;color:var(--ink);border-radius:0;cursor:pointer;box-shadow:2px 2px 0 var(--ink)}
+.menu-tab[style]{background:linear-gradient(var(--cat),var(--cat)) left/4px 100% no-repeat,#fff;padding-left:9px}
+.menu-tab.on{background:var(--ink);color:var(--paper);box-shadow:none;transform:translate(2px,2px)}
+.menu-fam{display:inline-block;font:800 8.5px/1 var(--mono);letter-spacing:.05em;padding:2px 3px;margin-right:6px;border:1.5px solid currentColor;vertical-align:1px}
 .n-btn{width:24px;height:24px;border-radius:0;color:rgba(11,11,11,.62)}
 .n-btn:hover{background:var(--ink);color:var(--acid)}
 .n-btn[aria-pressed=true]{background:var(--ink);color:var(--acid)}
