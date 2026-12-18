@@ -938,9 +938,9 @@ const PRE = {
     { n: 'Lit relief', p: { light: 1, bump: 2.5 } },
   ],
   particles3d: [
-    { n: 'Dust', p: { style: 0, density: 7 } },
-    { n: 'Hyperspace', p: { style: 3, speed: 2.2, size: 0.3 } },
-    { n: 'Form the picture', p: { gate: 1, paint: 0, ghost: 0, density: 11, size: 0.3 } },
+    { n: 'Dust', p: { mode: 1, style: 0, density: 7 } },
+    { n: 'Hyperspace', p: { mode: 1, style: 3, speed: 2.2, size: 0.3 } },
+    { n: 'Form the picture', p: { mode: 0, gate: 1, paint: 0, ghost: 0, size: 0.3 } },
     { n: 'Confetti', p: { style: 2, paint: 1, turb: 1.6 } },
   ],
   bumplight: [
