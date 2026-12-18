@@ -646,7 +646,32 @@ export class Runner {
         if (!st.tmps[name]) st.tmps[name] = eng.rt(W, H);
         return st.tmps[name];
       },
+      // another node's latest picture, for a node that reaches it without a wire (Select); see refs
+      pic: id => this.res.get(id) || null,
+      graph: this.g,
     };
+  }
+  // A setting's current value as a share of its slider (0 to 1), for the Parameter signal: after formulas,
+  // Block controls and signals, before the scaling a pixel slider gets for the frame's size.
+  paramLevel(node, key) {
+    const def = NODE_TYPES[node.type],
+      p = def && paramsOf(def, node).find(q => q.k === key);
+    if (!p) return null;
+    const v = (isMod(node) ? node.params : this.effective(node, def, PX_REF))[key] ?? node.params[key] ?? p.v;
+    if (p.t === 'range') return p.max > p.min ? (v - p.min) / (p.max - p.min) : 0;
+    if (p.t === 'bool') return v ? 1 : 0;
+    if (p.t === 'select') return (v | 0) / Math.max(1, p.opts.length - 1);
+    if (p.t === 'color') {
+      const c = hexRGB(v || '#000000');
+      return 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
+    }
+    return null;
+  }
+  // milliseconds the picture nodes took last frame, all together
+  cookTotal() {
+    let s = 0;
+    for (const v of this.cook.values()) s += v;
+    return s;
   }
   // Add-on effects attached to one node. Each runs on that node's result only, so nothing upstream or
   // in other branches changes. "Just this node's part" isolates what the node changed compared with its
@@ -812,7 +837,18 @@ export class Runner {
       let v =
         n.bypass && def.inputs
           ? (sins[0] ?? 0)
-          : def.evalMod(this.effective(n, def), { t, dt: sdt, node: n, state: st, app: this.app, ins: sins, streams: sstr });
+          : def.evalMod(this.effective(n, def), {
+              t,
+              dt: sdt,
+              rdt: dt,
+              node: n,
+              state: st,
+              app: this.app,
+              ins: sins,
+              streams: sstr,
+              graph: g,
+              runner: this,
+            });
       v = clamp(Number.isFinite(v) ? v : 0, 0, 1);
       this.vals.set(n.id, v);
       this.streams.set(n.id, n.bypass && def.inputs ? sstr[0] : st.stream);
@@ -855,10 +891,14 @@ export class Runner {
       mark.add(id);
       const n = nodes.get(id);
       if (!n || isMod(n)) return;
-      if (!(n.bypass && n.type !== 'output'))
+      if (!(n.bypass && n.type !== 'output')) {
         for (const s of inp(n))
           if (s != null) visit(s);
           else; // bypassed nodes still alias input 0
+        // a node that reads other nodes' pictures without a wire (Select) has them worked out first
+        const rd = NODE_TYPES[n.type];
+        if (rd?.refs) for (const r of rd.refs(n, g)) if (r !== id) visit(r);
+      }
       if (n.bypass && n.type !== 'output') {
         const s = n.inputs[0];
         if (s != null) visit(s);
@@ -907,7 +947,8 @@ export class Runner {
         continue;
       }
       // ...and the node can draw at its own size and pixel format
-      const [w, h] = nodeSize(com, W, H),
+      // (a node that is itself about size, such as Resolution, says what it wants unless the Common page does)
+      const [w, h] = def.outSize && !(com?.res | 0) ? def.outSize(n.params, W, H, ins) : nodeSize(com, W, H),
         fmt = com?.fmt | 0;
       let rt = this.rts.get(id);
       if (!rt || rt.w !== w || rt.h !== h || (rt.fmt | 0) !== fmt) {

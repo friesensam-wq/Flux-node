@@ -151,7 +151,9 @@ const editor = new Editor({
       );
     },
     actionLabel: (n, a) =>
-      a.id === 'camera'
+      NODE_TYPES[n.type]?.actionLabel?.(n, a) ||
+      (a.id === 'screen' ? (inputs.screenOn ? 'Stop sharing' : a.label) : null) ||
+      (a.id === 'camera'
         ? inputs.cameraOn
           ? 'Stop camera'
           : 'Start camera'
@@ -181,7 +183,7 @@ const editor = new Editor({
                     ? inputs.media.get(n.id)
                       ? 'Replace file: ' + inputs.media.get(n.id).name.slice(0, 22)
                       : a.label
-                    : a.label,
+                    : a.label),
   },
 });
 inputs.onChange = () => editor.renderInspector();
@@ -454,6 +456,22 @@ async function handleAction(n, id) {
         await inputs.startCamera(n.params.facing > 0.5 ? 'environment' : 'user');
         toast('Camera is on. Frames are processed here and never uploaded.');
       }
+    } else if (id === 'screen') {
+      if (inputs.screenOn) inputs.stopScreen();
+      else
+        try {
+          await inputs.startScreen();
+          toast('Sharing. The picture stays on this device; stop from here or from the browser’s bar.');
+        } catch (e) {
+          // closing the browser's picker is a choice, not an error
+          if (/NotAllowed|AbortError/i.test(e.name)) return toast('Screen sharing was cancelled.');
+          throw e;
+        }
+    } else if (NODE_TYPES[n.type]?.onAction) {
+      // a node that handles its own buttons (Button)
+      const msg = NODE_TYPES[n.type].onAction(n, id);
+      if (msg) toast(msg);
+      if (editor.sel === n.id) editor.renderInspector();
     } else if (id === 'mic') {
       await inputs.startMic();
       n.params.src = NODE_TYPES[n.type].micSrc ?? 1;

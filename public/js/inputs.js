@@ -153,6 +153,36 @@ export class Inputs {
     this.onChange();
   }
 
+  // A window, a tab or the whole screen, for Screen capture. The browser asks which one every time.
+  async startScreen() {
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      const e = new Error('This browser can’t share a screen. Use Chrome, Edge, Firefox or Safari on a computer.');
+      e.name = 'NotSupported';
+      throw e;
+    }
+    this.stopScreen();
+    const stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 30 } }, audio: false });
+    if (!this.screen) {
+      this.screen = document.createElement('video');
+      this.screen.muted = true;
+      this.screen.playsInline = true;
+    }
+    this.screen.srcObject = stream;
+    // the browser's own "Stop sharing" bar ends the track
+    stream.getVideoTracks()[0]?.addEventListener('ended', () => this.stopScreen());
+    await this.screen.play();
+    this.screenOn = true;
+    this.onChange();
+  }
+  stopScreen() {
+    const s = this.screen?.srcObject;
+    if (s) s.getTracks().forEach(t => t.stop());
+    if (this.screen) this.screen.srcObject = null;
+    const was = this.screenOn;
+    this.screenOn = false;
+    if (was) this.onChange();
+  }
+
   // One sound context for the microphone and the video's sound. A phone only lets it run once a tap has started or
   // resumed it, so it is made at the start of a tap's handler, before anything is awaited (by the time the
   // microphone permission prompt has been answered, the tap no longer counts), and every later tap resumes it in

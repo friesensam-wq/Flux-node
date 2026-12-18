@@ -2,7 +2,7 @@
 import { R, S, C, B, T, G } from './kit.js';
 import { drawDemo, demoClip, SCENES } from './demo.js';
 
-const FIT = `
+export const FIT = `
 uniform vec2 uMediaSize; uniform float uHasBg;
 void main(){
   float M=uMediaSize.x/uMediaSize.y; float A=uAspect; vec2 s;
@@ -11,7 +11,7 @@ void main(){
   vec2 uv=q*s+.5; if(p_flip>.5)uv.x=1.-uv.x;
   bool outside=(uv.x<0.||uv.y<0.||uv.x>1.||uv.y>1.); vec3 c=outside?vec3(0.):texture(uIn0,uv).rgb; c=(c-.5)*p_contrast+.5; c=max(c*p_gain,0.); if(outside&&uHasBg>.5) c=texture(uIn1,vUv).rgb; fragColor=vec4(c,1.);
 }`;
-const fitParams = (fit = 0) => [
+export const fitParams = (fit = 0) => [
   S('fit', 'Fit', ['Fill frame', 'Show all'], fit),
   R('zoom', 'Zoom', 0.3, 4, 1),
   R('rotate', 'Rotate', -180, 180, 0, 1, '°'),
@@ -22,7 +22,7 @@ const fitParams = (fit = 0) => [
   R('contrast', 'Contrast', 0.4, 3, 1),
 ];
 
-function uploadFit(c, source, w, h, still) {
+export function uploadFit(c, source, w, h, still) {
   const s = c.state;
   // a picture or video bigger than the frame gets smaller copies too, so it shrinks smoothly
   const mips = w > c.out.w * 1.25 || h > c.out.h * 1.25;
@@ -34,7 +34,7 @@ function uploadFit(c, source, w, h, still) {
   c.run('main', c.out, { uMediaSize: [w, h], uHasBg: c.ins[0] ? 1 : 0 }, { uIn0: s.tex, uIn1: c.ins[0]?.tex });
 }
 
-function demoCanvas(c, scene, t) {
+export function demoCanvas(c, scene, t) {
   // drawn at the frame's own size (up to 2560 on the long side), so the demo scenes are as sharp as the frame
   const s = c.state,
     k = Math.min(1, 2560 / Math.max(c.out.w, c.out.h)),

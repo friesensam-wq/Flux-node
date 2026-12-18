@@ -8,6 +8,14 @@ link that opens live for anyone. Everything runs on the device with WebGL 2; not
 
 ## What it can do
 
+- **TouchDesigner's way of working** (see [TOUCHDESIGNER.md](TOUCHDESIGNER.md)). Every node belongs to a family, TOP,
+  CHOP, SOP, POP, MAT, COMP or DAT, shown as a tag in TouchDesigner's colours and as tabs in the Add menu. Settings in
+  groups show as pages. Every picture node has a Common page: Resolution (half, quarter, eighth, double or a typed
+  size), Pixel format (8-bit, 16-bit or 32-bit float), Smoothness (smooth, hard pixels, mipmapped), Lock, and the
+  node's real size and cook time. Any slider takes a formula (`sin(t)`, `beat`, a signal by its name) with the ƒ
+  button. Operators added from TouchDesigner's lists: Resolution, Fit, Math, Projection, Select, Cache select, Time
+  machine, Trail graph and Screen capture; Keyboard, Gamepad, Parameter, Button and Performance signals; a Table;
+  and Platonic solid, Superquad, Revolve, Mirror, Carve, Sprinkle, Trace, Text 3D, Trail and Signal line in 3D.
 - **Shader code node.** Type GLSL and it compiles live. Each `uniform float/vec3/bool` you declare becomes a slider,
   colour or switch on the node that signals can drive, with range, start value and label set in a comment
   (`uniform float amount; // 0, 2, 1 "Amount"`). Errors show on their line, and the last version that compiled keeps
@@ -146,7 +154,7 @@ empty, deploy command `npx wrangler deploy`, root directory `/`.
 ## Tests
 
 ```
-npm test             # or: node tests/run.js [nodes|hd|clone|cloth|smoke|mosh|pops|looks|signals|loops|shader|blocks|midi|share|record|touch|files]
+npm test             # or: node tests/run.js [nodes|hd|clone|cloth|smoke|mosh|pops|looks|signals|loops|shader|blocks|midi|share|record|touch|files|td|tdops]
 ```
 
 Runs the site in headless Chromium (needs Playwright) and checks that:
@@ -165,6 +173,12 @@ Runs the site in headless Chromium (needs Playwright) and checks that:
 - particles fall under gravity, collide, die in a kill area, join with Multi spawn, flow as FLIP fluid, and shading
   doesn't pile up from frame to frame;
 - signal chains, feedback loops and formulas work;
+- every node has a TouchDesigner family; the Common page sets a node's size, pixel format, smoothness and Lock, and
+  slider formulas follow time, the beat and signals by name, and survive saving and share links;
+- the TouchDesigner operators do what they say: Resolution sizes, Fit lines up, Math adds, Select reads a node by
+  name, Time machine and Cache select reach back in time, Keyboard, Button, Gamepad, Parameter and Table give the
+  right values, the platonic solids have their faces, and Mirror, Sprinkle, Trace, Text 3D, Carve and Trail build
+  what they should;
 - Shader code compiles, reports errors on the right line and turns uniforms into controls;
 - Blocks pack without changing the picture, publish controls, save, nest and unpack;
 - MIDI in reads controllers and learns;
@@ -198,6 +212,10 @@ The website lives in `public/`; paths below are inside it.
 | `js/demo.js`, `media/leaves.mp4` | The demo scenes in Footage: four drawn ones (Glowing tree, Thunderstorm, Dancer, Marble bust) and one filmed, Leaves (video), a 7-second muted loop fetched only when chosen |
 | `js/chops.js` | Signal tools that wire into each other like TouchDesigner's CHOPs: Audio in, Audio spectrum, Analyze, Trigger, Lag, Math, Logic, Speed, Count, Hold, Delay. Signals are worked out every frame in wiring order (`Runner.frame` in `graph.js`) |
 | `js/packs/chops-more.js` | More signal tools: Constant, Clock, Pulse, Beat, Timer, Keyframes, Null, Slope, Limit, Ease, Spring, Filter, Curve lookup, Dynamics, Merge, Switch, Cross fade, Formula (a small safe parser, no eval) and Record and loop |
+| `js/packs/td-more.js` | The TouchDesigner operators Spectra lacked: Resolution, Fit, Math, Projection, Select, Cache select, Time machine, Trail graph, Screen capture; Keyboard, Gamepad, Parameter, Button, Performance; Table |
+| `js/packs/sops-more.js` | More SOPs: Platonic solid, Superquad, Revolve, Mirror, Carve, Sprinkle, Trace, Text 3D, Trail, Signal line |
+| `js/geo/contours.js` | Marching squares: a picture's outlines as lines, and solid shapes with depth (Trace, Text 3D) |
+| `js/expr.js` | The formula parser behind slider formulas and the Formula signal |
 | `js/packs/touch-ops.js` | Picture operators from TouchDesigner's TOP list: Blend two pictures, Channel mix, Reorder, Crop, Cross fade, Emboss, Flip, Level, Limit, Luma blur, Mirror, Monochrome, Normal map, Remap, Lookup, Threshold, RGB/HSV, Corner pin, Smooth edges, Matte, Switch, Layout, Cache, Slope and Optical flow |
 | `js/packs/shader-code.js` | The Shader code node: live GLSL, uniforms as controls, per-line errors, Shadertoy compatibility, templates |
 | `js/packs/blocks.js` | Blocks: the Block and Block input nodes, packing and unpacking chains, published controls, My blocks |

@@ -3647,6 +3647,272 @@ async function page(b, url, opts = {}) {
       ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
       await p.ctx.close();
     }
+
+    if (!only || only === 'tdops') {
+      console.log('The operators TouchDesigner had and Spectra lacked');
+      const p = await page(b, url, { viewport: { width: 1280, height: 900 } });
+      const r = await p.evaluate(async () => {
+        const f = window.__flux,
+          g = f.graph,
+          eng = f.runner.eng,
+          res = {};
+        const { NODE_TYPES } = await import('./js/nodes.js');
+        const clear = () => {
+          for (const id of [...g.nodes.keys()]) g.remove(id);
+          f.runner.errors.clear();
+        };
+        const run = (k = 1) => {
+          for (let i = 0; i < k; i++) {
+            g.previewCap = null;
+            f.runner.frame(1 / 30, new Set());
+          }
+        };
+        const hold = {};
+        // the colour of a node's picture at (x, y), 0..1 from the bottom left
+        const px = (n, x, y) => {
+          const rt = f.runner.res.get(n.id),
+            b = eng.readSmall(rt, 32, 32, hold),
+            i = (Math.min(31, Math.floor(y * 32)) * 32 + Math.min(31, Math.floor(x * 32))) * 4;
+          return [b[i], b[i + 1], b[i + 2]];
+        };
+        const chain = (...specs) => {
+          let prev = null;
+          const ns = specs.map(([type, params = {}, name]) => {
+            const n = g.add(type, { params, name });
+            if (prev && NODE_TYPES[type].inputs) g.connect(prev.id, n.id, 0);
+            prev = n;
+            return n;
+          });
+          g.connect(prev.id, g.add('output').id, 0);
+          g.viewId = prev.id;
+          return ns;
+        };
+        const flat = c => ['glsl', { code: `void main(){ fragColor=vec4(${c},1.); }` }];
+        g.cfg.height = 360;
+        g.cfg.aspect = '16:9';
+        const { W, H } = g.size();
+        // Resolution: half, a typed size, the input's own size; the Common page still wins
+        clear();
+        let [, rz] = chain(flat('vec3(.5)'), ['restop', { res: 0 }]);
+        run();
+        const sz = n => [f.runner.rts.get(n.id)?.w, f.runner.rts.get(n.id)?.h];
+        res.half = sz(rz) + '' === [W / 2, H / 2] + '';
+        rz.params.res = 4;
+        rz.params.w = 300;
+        rz.params.h = 200;
+        run();
+        res.custom = sz(rz) + '' === '300,200';
+        rz.com = { res: 2 };
+        run();
+        res.commonWins = sz(rz) + '' === [W / 4, H / 4] + '';
+        // Fit: a tall picture fitted inside a wide frame has the background beside it
+        clear();
+        let [, , ft] = chain(
+          ['glsl', { code: 'void main(){ fragColor=vec4(1.,0.,0.,1.); }' }],
+          ['restop', { res: 4, w: 100, h: 300 }],
+          ['fit', { bg: '#0000ff' }],
+        );
+        run();
+        res.fit = { side: px(ft, 0.05, 0.5), mid: px(ft, 0.5, 0.5) };
+        // Math: a grey of 0.25 plus 0.5
+        clear();
+        let [, mt] = chain(flat('vec3(.25)'), ['mathtop', { comb: 9, num: 0.5 }]);
+        run();
+        res.math = px(mt, 0.5, 0.5)[0];
+        // Select: shows a node by its name without a wire
+        clear();
+        g.add('glsl', { name: 'Greenie', params: { code: 'void main(){ fragColor=vec4(0.,1.,0.,1.); }' } });
+        let [sel] = chain(['selecttop', { from: 'greenie' }]);
+        run(2);
+        res.select = px(sel, 0.5, 0.5);
+        sel.params.from = 'nobody';
+        run();
+        res.selectNone = px(sel, 0.5, 0.5)[1] < 60;
+        // Time machine: the top of the frame is now, the bottom is the oldest kept frame
+        clear();
+        f.runner.t = 0;
+        let [, tm] = chain(
+          ['glsl', { code: 'void main(){ fragColor=vec4(vec3(clamp(uTime,0.,1.)),1.); }' }],
+          ['timemachine', { frames: 8, map: 1 }],
+        );
+        run(20);
+        const top = px(tm, 0.5, 0.97)[0],
+          bot = px(tm, 0.5, 0.03)[0];
+        res.timemachine = { top, bot };
+        // Cache select: stopped, it keeps showing the frame it had
+        clear();
+        f.runner.t = 0;
+        let [, cs] = chain(
+          ['glsl', { code: 'void main(){ fragColor=vec4(vec3(fract(uTime*.5)),1.); }' }],
+          ['cacheselect', { frames: 4, back: 0 }],
+        );
+        run(5);
+        const live = px(cs, 0.5, 0.5)[0];
+        cs.params.freeze = true;
+        run(10);
+        res.cache = { live, frozen: px(cs, 0.5, 0.5)[0], hist: !!f.runner.states.get(cs.id)?.hist?.arr };
+        // Keyboard: held, then toggled
+        clear();
+        const kb = g.add('keyboard', { params: { key: 'k', mode: 0 } });
+        run();
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k' }));
+        run();
+        const held = f.runner.vals.get(kb.id);
+        window.dispatchEvent(new KeyboardEvent('keyup', { key: 'k' }));
+        run();
+        const up = f.runner.vals.get(kb.id);
+        kb.params.mode = 1;
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k' }));
+        window.dispatchEvent(new KeyboardEvent('keyup', { key: 'k' }));
+        run();
+        res.keyboard = { held, up, toggled: f.runner.vals.get(kb.id) };
+        // Button: a press counts in steps
+        const bt = g.add('button', { params: { mode: 2, steps: 4 } });
+        run();
+        NODE_TYPES.button.onAction(bt, 'press');
+        NODE_TYPES.button.onAction(bt, 'press');
+        run();
+        res.button = f.runner.vals.get(bt.id);
+        // Parameter: another node's slider, as a share of its range
+        const lf = g.add('lfo', { name: 'Wob' }),
+          pp = NODE_TYPES.lfo.params.find(q => q.t === 'range');
+        lf.params[pp.k] = pp.min + (pp.max - pp.min) * 0.75;
+        const pc = g.add('paramchop', { params: { node: 'wob', setting: pp.l } });
+        run();
+        res.param = f.runner.vals.get(pc.id);
+        // Table: the row picked with the slider, numbers and words
+        const tb = g.add('table', { params: { rows: '0.2, red\n0.8, blue\n0.5, green', pick: 3, row: 0.5, col: 1 } });
+        run();
+        const num = f.runner.vals.get(tb.id);
+        tb.params.col = 2;
+        run();
+        res.table = { num, word: f.runner.vals.get(tb.id) };
+        // Performance gives a reading
+        const pf = g.add('perf');
+        run(3);
+        res.perf = f.runner.vals.get(pf.id);
+        // Gamepad: the left stick pushed right
+        const realPads = navigator.getGamepads;
+        navigator.getGamepads = () => [{ axes: [1, 0, 0, 0], buttons: [{ value: 1, pressed: true }] }];
+        const gp = g.add('gamepad', { params: { ctl: 0, dead: 0 } });
+        run();
+        res.gamepad = f.runner.vals.get(gp.id);
+        navigator.getGamepads = realPads;
+        // 3D: the solids have the right faces, and the tools do what they say
+        const geo = n => f.runner.res.get(n.id)?.geo;
+        const tris = n => geo(n)?.items.reduce((s, it) => s + (it.mesh ? it.mesh.idx.length / 3 : 0), 0);
+        clear();
+        res.solids = [0, 1, 2, 3, 4].map(kind => {
+          clear();
+          const [s] = chain(['g3platonic', { kind }]);
+          run();
+          return tris(s);
+        });
+        clear();
+        let [geod] = chain(['g3platonic', { kind: 4, sub: 1, puff: true }]);
+        run();
+        res.geodesic = tris(geod);
+        clear();
+        let [, mir] = chain(['g3sphere', { r: 0.5 }], ['g3mirror', { axis: 0, off: 1 }]);
+        run();
+        res.mirror = geo(mir).items.map(it => +it.mesh.bounds.c[0].toFixed(2));
+        clear();
+        let [spr] = chain(['g3sprinkle', { count: 100, dot: 0 }]);
+        run();
+        const dots = geo(spr).items.find(it => it.inst);
+        const dist = [];
+        for (let i = 0; i < dots.inst.length; i += 16) dist.push(Math.hypot(dots.inst[i + 12], dots.inst[i + 13], dots.inst[i + 14]));
+        res.sprinkle = { n: dots.inst.length / 16, near: dist.every(d => Math.abs(d - 1) < 0.02) };
+        clear();
+        let [, tl] = chain(
+          ['glsl', { code: 'void main(){ vec2 p=(vUv-.5)*vec2(uAspect,1.); fragColor=vec4(vec3(step(length(p),.3)),1.); }' }],
+          ['g3trace', {}],
+        );
+        run(3);
+        const lines = geo(tl).items;
+        tl.params.make = 1;
+        run(3);
+        res.trace = { lines: lines.length, closed: lines[0]?.curve?.closed, solid: tris(tl) };
+        clear();
+        let [tx] = chain(['g3text', { text: 'HI' }]);
+        run();
+        const tb3 = geo(tx).items[0].mesh.bounds;
+        res.text = { tris: tris(tx), wide: tb3.hi[0] - tb3.lo[0] > tb3.hi[1] - tb3.lo[1], deep: tb3.hi[2] - tb3.lo[2] > 0.1 };
+        clear();
+        let [, cv] = chain(['g3line', {}], ['g3carve', { from: 0, to: 0.5, anim: 0 }]);
+        run();
+        const full = f.runner.res.get(g.nodes.values().next().value.id)?.geo?.items[0]?.curve?.pts,
+          cut = geo(cv)?.items[0]?.curve?.pts;
+        const span = q => (q ? Math.hypot(q[q.length - 3] - q[0], q[q.length - 2] - q[1], q[q.length - 1] - q[2]) : 0);
+        res.carve = full && cut ? +(span(cut) / span(full)).toFixed(2) : null;
+        clear();
+        let [, , , trl] = chain(['g3box', {}], ['g3xform', { tx: 1.5 }], ['g3xform', { sy: 180 }], ['g3trail', { count: 6, gap: 0.03 }]);
+        run(12);
+        res.trail = geo(trl).items.length;
+        clear();
+        let [rv] = chain(['g3revolve', {}]);
+        run();
+        res.revolve = tris(rv) > 100;
+        clear();
+        let [sc] = chain(['screencap', {}]);
+        run();
+        // the card's lettering is thin: look for its brightest pixel at a decent size
+        const hb = {},
+          big = eng.readSmall(f.runner.res.get(sc.id), 320, 180, hb);
+        let hi = 0;
+        for (let i = 0; i < big.length; i += 4) hi = Math.max(hi, big[i]);
+        eng.freeHold(hb);
+        res.screen = { lit: hi > 150, label: NODE_TYPES.screencap.actions[0].label };
+        res.errors = [...f.runner.errors].map(id => g.nodes.get(id)?.type);
+        eng.freeHold(hold);
+        return res;
+      });
+      ok(r.half && r.custom && r.commonWins, 'Resolution: half size, a typed size, and the Common page still wins');
+      ok(
+        r.fit.side[2] > 200 && r.fit.side[0] < 40 && r.fit.mid[0] > 200,
+        'Fit: a tall picture sits in the middle with the background beside it',
+      );
+      ok(Math.abs(r.math - 191) < 6, `Math: 0.25 plus 0.5 makes 0.75 (${r.math})`);
+      ok(
+        r.select[1] > 200 && r.select[0] < 40 && r.selectNone,
+        'Select: shows a node by name without a wire, and nothing for a name that matches nothing',
+      );
+      ok(
+        r.timemachine.top - r.timemachine.bot > 40,
+        `Time machine: the top is now, the bottom is further back (${r.timemachine.top} vs ${r.timemachine.bot})`,
+      );
+      ok(
+        r.cache.hist && Math.abs(r.cache.frozen - r.cache.live) < 3,
+        `Cache select: kept frames in a stack, and stopping keeps the frame (${r.cache.live}, ${r.cache.frozen})`,
+      );
+      ok(
+        r.keyboard.held === 1 && r.keyboard.up === 0 && r.keyboard.toggled === 1,
+        'Keyboard: 1 while held, 0 on letting go, on with a press in toggle mode',
+      );
+      ok(Math.abs(r.button - 0.5) < 1e-6, `Button: two presses of four make 0.5 (${r.button})`);
+      ok(Math.abs(r.param - 0.75) < 0.01, `Parameter: reads another node’s slider at 3/4 (${r.param})`);
+      ok(
+        Math.abs(r.table.num - 0.8) < 1e-6 && Math.abs(r.table.word - 0) < 1e-6,
+        `Table: the middle row, as a number and a word (${r.table.num}, ${r.table.word})`,
+      );
+      ok(r.perf > 0 && r.perf <= 1, `Performance gives a reading (${r.perf})`);
+      ok(Math.abs(r.gamepad - 1) < 1e-6, `Gamepad: the left stick pushed right reads 1 (${r.gamepad})`);
+      ok(r.solids + '' === '4,12,8,36,20' && r.geodesic === 80, `Platonic solids have their faces (${r.solids}; geodesic ${r.geodesic})`);
+      ok(r.mirror + '' === '0,2', `Mirror: a ball at 0 mirrored across 1 lands at 2 (${r.mirror})`);
+      ok(r.sprinkle.n === 100 && r.sprinkle.near, 'Sprinkle: 100 dots, all on the surface of the ball');
+      ok(
+        r.trace.lines === 1 && r.trace.closed && r.trace.solid > 50,
+        `Trace: a disc gives one closed outline, or a solid (${JSON.stringify(r.trace)})`,
+      );
+      ok(r.text.tris > 100 && r.text.wide && r.text.deep, 'Text 3D: solid letters, wider than tall, with depth');
+      ok(r.carve !== null && Math.abs(r.carve - 0.5) < 0.03, `Carve: the first half of a line is half its length (${r.carve})`);
+      ok(r.trail > 3, `Trail: a moving box leaves copies (${r.trail} objects)`);
+      ok(r.revolve, 'Revolve: turns its vase into a solid');
+      ok(r.screen.lit && /Share/.test(r.screen.label), 'Screen capture: says how to start until something is shared');
+      ok(r.errors.length === 0, 'no node failed' + (r.errors.length ? ': ' + r.errors.join(',') : ''));
+      ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
+      await p.ctx.close();
+    }
   } finally {
     await b.close();
     srv.close();

@@ -159,7 +159,9 @@ export class Engine {
       const l = this.loc(p, k);
       if (l === null) continue;
       gl.activeTexture(gl.TEXTURE0 + unit);
-      gl.bindTexture(gl.TEXTURE_2D, s[k] || this.black);
+      // a stack of pictures (see layers) goes to a sampler2DArray; everything else is a plain picture
+      if (s[k]?.arr) gl.bindTexture(gl.TEXTURE_2D_ARRAY, s[k].arr);
+      else gl.bindTexture(gl.TEXTURE_2D, s[k] || this.black);
       gl.uniform1i(l, unit++);
     }
   }
@@ -228,6 +230,34 @@ export class Engine {
     gl.clearColor(0, 0, 0, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
     return { tex, fbo, rb, w, h, depth, eightBit, f32: use32 };
+  }
+  // A stack of n 8-bit pictures in one texture, for nodes that keep a history of frames (Time machine, Cache
+  // select). Each layer has its own framebuffer, so copy(src, L.layer[i]) records into it, and a shader reads
+  // the whole stack as `uniform mediump sampler2DArray` when it is passed as a sampler.
+  layers(w, h, n) {
+    const gl = this.gl,
+      arr = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, arr);
+    gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RGBA8, w, h, n);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    const layer = [];
+    for (let i = 0; i < n; i++) {
+      const fbo = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, arr, 0, i);
+      gl.clearColor(0, 0, 0, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      layer.push({ fbo, w, h });
+    }
+    return { arr, layer, w, h, n };
+  }
+  freeLayers(L) {
+    if (!L) return;
+    for (const l of L.layer) this.gl.deleteFramebuffer(l.fbo);
+    this.gl.deleteTexture(L.arr);
   }
   // How other nodes see this picture when it is scaled (TouchDesigner's Input Smoothness): 0 smooth,
   // 1 hard pixels, 2 smooth with mipmaps, so a big picture shrunk a long way stays clean.

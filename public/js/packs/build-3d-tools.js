@@ -53,7 +53,7 @@ export const itemsKey = items =>
     )
     .join(';');
 // Remake only when what comes in, or a setting, has changed (or the clock, for a tool that moves by itself).
-function cachedScene(c, scene, keys, moving, make) {
+export function cachedScene(c, scene, keys, moving, make) {
   const s = c.state,
     k = itemsKey(scene.items) + '|' + keys.map(q => c.P[q]).join('|') + (moving ? '|' + c.t : '');
   if (s.key !== k || !s.made) {
@@ -173,19 +173,19 @@ function deformer(type, label, desc, params, keys, moving, fn) {
     },
   });
 }
-function copyPlaces(it) {
+export function copyPlaces(it) {
   const n = it.inst.length / 16,
     out = new Float32Array(n * 3);
   for (let k = 0; k < n; k++) out.set(apply(it.xf, [it.inst[k * 16 + 12], it.inst[k * 16 + 13], it.inst[k * 16 + 14]]), k * 3);
   return out;
 }
-function bakeCurve(it) {
+export function bakeCurve(it) {
   const src = it.curve.pts,
     out = new Float32Array(src.length);
   for (let i = 0; i < src.length; i += 3) out.set(apply(it.xf, [src[i], src[i + 1], src[i + 2]]), i);
   return out;
 }
-function worldNormals(it) {
+export function worldNormals(it) {
   const src = it.mesh.nrm,
     out = new Float32Array(src.length);
   for (let i = 0; i < src.length; i += 3) {

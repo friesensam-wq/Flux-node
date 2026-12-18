@@ -120,7 +120,7 @@ export const SHELVES = {
   mat: ['MAT', 'Materials'],
   comp3d: ['COMP', 'Camera & light'],
   compblock: ['COMP', 'Blocks'],
-  datdat: ['DAT', 'Data & scripts'],
+  datdat: ['DAT', 'Data'],
 };
 const SHELF_BY_TYPE = {
   composite: 'topcomp',
