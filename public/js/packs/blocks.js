@@ -7,7 +7,7 @@ import { S, paramsOf, isSigDef } from '../kit.js';
 import { NODE_TYPES } from '../nodes.js';
 // (nodes.js imports this file, and this file imports nodes.js and graph.js: the imports are only used inside
 // functions, so the cycle is harmless as long as nothing imports this file before nodes.js.)
-import { Runner, innerOf, isMod, blockJSON, SAVE_VERSION } from '../graph.js';
+import { Runner, innerOf, isMod, blockJSON, SAVE_VERSION, PX_REF } from '../graph.js';
 
 // ---------- published controls ----------
 export const pubKey = (id, k) => `x${id}_${k}`;
@@ -64,9 +64,12 @@ function renderBlock(c) {
   inner.size = () => ({ W: c.W, H: c.H });
   // published controls (with any signals driving them from outside) override the settings inside
   const ov = new Map();
+  // (a control counted in pixels reaches this node already scaled to the frame, and is scaled again by the
+  // runner inside, so it goes in as set)
+  const pxK = c.H / PX_REF;
   for (const p of exposedParams(n)) {
     const o = ov.get(p.from.id) || {};
-    o[p.from.k] = c.P[p.k];
+    o[p.from.k] = p.unit === 'px' && p.t === 'range' ? c.P[p.k] / pxK : c.P[p.k];
     ov.set(p.from.id, o);
   }
   R.overrides = ov;

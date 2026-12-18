@@ -973,20 +973,22 @@ void main(){
     const sets = [' .:-=+*#%@', '01', ' ░▒▓█', '0123456789ABCDEF', ' ·•●'];
     const custom = (c.P.custom || '').replace(/\s+$/, ' ') || ' .#';
     const chars = [...((c.P.set | 0) === 5 ? custom : sets[c.P.set | 0])].slice(0, 40);
-    const key = (c.P.set | 0) + ':' + ((c.P.set | 0) === 5 ? custom : '');
+    // the letters are drawn as big as one cell is on screen (from 16 to 128 pixels), so they are crisp
+    // at any quality: neither stretched up on a sharp frame nor squeezed down on a small one
+    const cs = Math.max(16, Math.min(128, Math.round(c.P.cell / 8) * 8)),
+      key = (c.P.set | 0) + ':' + ((c.P.set | 0) === 5 ? custom : '') + ':' + cs;
     if (c.state.atlasKey !== key) {
-      const cv = document.createElement('canvas'),
-        cs = 32;
+      const cv = document.createElement('canvas');
       cv.width = cs * chars.length;
       cv.height = cs;
       const g = cv.getContext('2d');
       g.fillStyle = '#000';
       g.fillRect(0, 0, cv.width, cv.height);
       g.fillStyle = '#fff';
-      g.font = `bold ${cs - 6}px ui-monospace,Menlo,Consolas,monospace`;
+      g.font = `bold ${Math.round(cs * 0.82)}px ui-monospace,Menlo,Consolas,monospace`;
       g.textAlign = 'center';
       g.textBaseline = 'middle';
-      chars.forEach((ch, i) => g.fillText(ch, i * cs + cs / 2, cs / 2 + 2));
+      chars.forEach((ch, i) => g.fillText(ch, i * cs + cs / 2, cs / 2 + cs / 16));
       c.state.atlas = c.eng.upload(c.state.atlas, cv);
       c.state.atlasKey = key;
       c.state.atlasN = chars.length;

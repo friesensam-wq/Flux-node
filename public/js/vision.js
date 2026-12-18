@@ -606,7 +606,8 @@ const VISION = {
     for (const id in s.trails) if (!live.some(a => a.id == id)) delete s.trails[id];
 
     // ---- draw lines, labels and readouts
-    const OH = Math.min(c.out.h, 1080),
+    // drawn at the frame's own size, so the lines and labels are as sharp as the frame at 1440p and 4K too
+    const OH = c.out.h,
       OW = Math.round(OH * asp);
     if (!s.cv) s.cv = document.createElement('canvas');
     if (s.cv.width !== OW || s.cv.height !== OH) ((s.cv.width = OW), (s.cv.height = OH));
@@ -804,7 +805,7 @@ const VISION = {
         return hash(a.id * 2.7) < P.share;
       });
     if (fillMode >= 2) {
-      const FW = 512,
+      const FW = Math.min(1024, OW),
         FH = Math.max(64, Math.round(FW / asp));
       if (!s.fcv) s.fcv = document.createElement('canvas');
       if (s.fcv.width !== FW || s.fcv.height !== FH) ((s.fcv.width = FW), (s.fcv.height = FH));

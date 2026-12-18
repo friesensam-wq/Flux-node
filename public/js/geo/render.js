@@ -461,6 +461,13 @@ export function drawScene(c, scene, o) {
   if (!pm) return false;
   const matOf = it => it.mat || DEFAULT_MAT;
   const modeOf = m => (m.kind === 5 ? 1 : m.kind === 6 ? 2 : 0);
+  // A live picture on an object (a Material's picture port) is nearly always shown smaller than it is
+  // made: give it its smaller copies for this frame, so it shrinks smoothly instead of sparkling.
+  for (const t of new Set(solids.map(it => it.mat?.live && it.mat.tex).filter(Boolean))) {
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  }
 
   // draw every item with program p (main or shadow)
   const isGlass = it => matOf(it).kind === 1;

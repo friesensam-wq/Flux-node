@@ -220,14 +220,14 @@ function background(c, P, depth = false) {
   const gl = c.eng.gl;
   if ((P.bg | 0) === 2) {
     const k = hexRGB(P.bgc);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, c.out.fbo);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, c.eng.fboOf(c.out));
     gl.viewport(0, 0, c.out.w, c.out.h);
     gl.disable(gl.SCISSOR_TEST);
     gl.clearColor(k[0], k[1], k[2], 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
   } else clearTo(c, c.out, (P.bg | 0) === 1 ? c.ins[1] : null, P.dim);
   if (depth) {
-    gl.bindFramebuffer(gl.FRAMEBUFFER, c.out.fbo);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, c.eng.fboOf(c.out));
     gl.depthMask(true);
     gl.clearDepth(1);
     gl.clear(gl.DEPTH_BUFFER_BIT);
@@ -241,8 +241,11 @@ const renderDef = d =>
     ...d,
     step(c) {
       const s = inStream(c, 0);
+      // shapes and lines are drawn through four samples a pixel, so their edges are smooth, not stepped
+      const ms = !!d.aa && c.eng.aa(c.out, !!d.depth);
       background(c, c.P, !!d.depth);
       d.draw(c, s, c.P);
+      if (ms) c.eng.aaDone(c.out);
       return s;
     },
   });
@@ -325,6 +328,7 @@ function histTex(c, rows, K) {
 }
 const trails = renderDef({
   type: 'poptrails',
+  aa: true,
   label: 'Trails',
   cat: RN,
   desc: 'Every particle draws a fading line behind it, from its last few positions: light painting, comet tails, fireworks streaks.',
@@ -357,7 +361,7 @@ const trails = renderDef({
     if (!p) return c.fail?.();
     const v = viewFrom(c, P);
     gl.useProgram(p.prog);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, c.out.fbo);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, c.eng.fboOf(c.out));
     gl.viewport(0, 0, c.out.w, c.out.h);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE);
@@ -440,6 +444,7 @@ const LINK_FRAG = `#version 300 es
 precision highp float; in vec4 vCol; uniform float uBright; out vec4 o; void main(){ o=vec4(vCol.rgb*vCol.a*uBright,vCol.a); }`;
 const connect = renderDef({
   type: 'popconnect',
+  aa: true,
   label: 'Connect',
   cat: RN,
   desc: 'Draws lines between particles that come close to each other: a web, a constellation, a plexus that forms and breaks as they move. With a big crowd of particles (a whole picture made of particles) the web is drawn between a few thousand of them, over all the dots.',
@@ -479,7 +484,7 @@ const connect = renderDef({
     eng.setUniforms(gp, { uR: R, uTiles: tiles, uKeep: keep }, { sP: s.P, sV: s.V, sC: s.C });
     gl.drawArrays(gl.POINTS, 0, s.n);
     gl.useProgram(p.prog);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, c.out.fbo);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, c.eng.fboOf(c.out));
     gl.viewport(0, 0, c.out.w, c.out.h);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE);
@@ -556,6 +561,7 @@ void main(){ vec3 n=normalize(vN+1e-6); vec3 L=normalize(vec3(.5,.8,.6)); vec3 E
 const SHAPE_VERTS = [36, 288, 24, 24];
 const meshRender = renderDef({
   type: 'popmeshr',
+  aa: true,
   label: 'Mesh render',
   cat: RN,
   depth: true,
@@ -579,7 +585,7 @@ const meshRender = renderDef({
     const v = viewFrom(c, P),
       sh = P.shape | 0;
     gl.useProgram(p.prog);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, c.out.fbo);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, c.eng.fboOf(c.out));
     gl.viewport(0, 0, c.out.w, c.out.h);
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LESS);

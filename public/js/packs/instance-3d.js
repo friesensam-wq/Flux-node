@@ -271,7 +271,7 @@ INST3D_NODES.push({
     R('gthr', 'Glow starts at', 0.3, 3, 1),
     R('vig', 'Vignette', 0, 1, 0.35),
     R('grain', 'Film grain', 0, 1, 0.12),
-    B('sharp', 'Extra-smooth edges (slower)'),
+    B('sharp', 'Extra-smooth edges (slower)', true),
     G('My 3D scan'),
     S('up', 'Which way is up', ['Y is up', 'Z is up', 'Upside down'], 0),
     R('snap', 'Snap to a block grid', 0, 1, 0),

@@ -334,6 +334,7 @@ add({
       pt: P.pt,
       lw: P.lw,
       tex: P.pic && c.ins[1] ? c.ins[1].tex : null,
+      live: !!(P.pic && c.ins[1]),
     };
     show(c, { ...g, items: g.items.map(it => ({ ...it, mat })) }, true);
   },

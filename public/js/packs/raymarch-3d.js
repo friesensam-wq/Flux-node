@@ -722,14 +722,17 @@ add({
     const nx = Math.round(P.detail),
       ny = Math.max(2, Math.round(nx / c.aspect));
     const bg = hx(P.bg);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, out.fbo);
-    gl.viewport(0, 0, out.w, out.h);
+    // the boxes are drawn through four samples a pixel, so their edges are smooth, not stepped
+    const ms = e.aa(out, true);
     gl.disable(gl.SCISSOR_TEST);
     gl.clearColor(bg[0], bg[1], bg[2], 1);
     gl.clearDepth(1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     const pm = e.program('3d:city', { vert: CITY_VERT, frag: CITY_FRAG });
-    if (!pm || !c.ins[0]) return;
+    if (!pm || !c.ins[0]) {
+      if (ms) e.aaDone(out);
+      return;
+    }
     gl.useProgram(pm.prog);
     e.setUniforms(
       pm,
@@ -767,6 +770,7 @@ add({
     gl.disable(gl.CULL_FACE);
     gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, nx * ny);
     gl.disable(gl.DEPTH_TEST);
+    if (ms) e.aaDone(out);
   },
 });
 

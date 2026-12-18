@@ -577,7 +577,7 @@ export function drawPoints(c, s, target, opt) {
     p = eng.program('pop:points', { vert: POINT_VERT, frag: POINT_FRAG });
   if (!p) return c.fail?.();
   gl.useProgram(p.prog);
-  gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, eng.fboOf(target));
   gl.viewport(0, 0, target.w, target.h);
   gl.disable(gl.DEPTH_TEST);
   gl.disable(gl.SCISSOR_TEST);

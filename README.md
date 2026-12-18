@@ -24,6 +24,14 @@ link that opens live for anyone. Everything runs on the device with WebGL 2; not
   Android; iPhone and iPad browsers have no Web MIDI.
 - **Recording.** Records MP4 (H.264) where the browser can (Safari, Chrome, Edge), falling back to WebM. On a phone,
   finished videos and saved frames open the share sheet, so Save Video puts them straight into Photos.
+- **High definition.** New projects start at Full HD, 1080p, and Quality goes up to 4K. The quality is the frame's
+  short side, as video sizes are named, so 9:16 at 1080p is 1080×1920, a real HD phone video. The long side stops at
+  3840 and keeps the frame's shape. Settings counted in pixels (a blur, a block or glyph size) grow with the frame, so
+  a sharper frame shows the same picture, finer. If a device can't keep up, the preview steps down on its own. Nothing
+  restarts when it does: a new frame size keeps every simulation, cloth, smoke and trail going. Recordings and Save
+  frame still use the chosen quality. Photos and videos bigger than the frame shrink smoothly (mipmaps), as do pictures
+  on 3D objects. The demo scenes, tracking overlays and ASCII letters are drawn at the frame's own size. 3D shapes and
+  particle shapes and lines are anti-aliased.
 - **Datamosh** (`js/packs/mosh-and-tape.js`). Does what a video does when it loses its keyframes. It finds each
   square block's motion the way an encoder does, by searching the frame before for where the block came from. Then it
   keeps its own last picture and moves it block by block by that motion, adding only what changed. The old picture
@@ -135,7 +143,7 @@ empty, deploy command `npx wrangler deploy`, root directory `/`.
 ## Tests
 
 ```
-npm test             # or: node tests/run.js [nodes|clone|cloth|smoke|mosh|pops|looks|signals|loops|shader|blocks|midi|share|record|touch|files]
+npm test             # or: node tests/run.js [nodes|hd|clone|cloth|smoke|mosh|pops|looks|signals|loops|shader|blocks|midi|share|record|touch|files]
 ```
 
 Runs the site in headless Chromium (needs Playwright) and checks that:
@@ -159,6 +167,9 @@ Runs the site in headless Chromium (needs Playwright) and checks that:
 - MIDI in reads controllers and learns;
 - share links come back exactly and never overwrite your own project;
 - recordings come out as real MP4 files and go to the share sheet on a phone;
+- a new project is 1080p, the quality is the frame's short side (an upright 1080p frame is 1080×1920), pixel settings keep
+  their look at every quality, a new frame size keeps every node's state, Save frame uses the chosen quality while
+  the preview is stepped down, and big photos shrink smoothly;
 - nodes can be selected and dragged on a phone-sized touch screen;
 - loaded files survive a reload.
 

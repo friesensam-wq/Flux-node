@@ -649,7 +649,7 @@ function picFlag(st, pic) {
   }
   return {
     ...emptyScene(),
-    items: [{ mesh: st.picMesh, xf: I4(), mat: { kind: 0, col: [1, 1, 1], rough: 0.8, metal: 0, emit: 0, tex: pic.tex } }],
+    items: [{ mesh: st.picMesh, xf: I4(), mat: { kind: 0, col: [1, 1, 1], rough: 0.8, metal: 0, emit: 0, tex: pic.tex, live: true } }],
   };
 }
 const PINS = [

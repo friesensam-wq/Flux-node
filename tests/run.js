@@ -8,7 +8,7 @@
 //  7. Blocks pack, run, publish controls, save, load and unpack,
 //  8. MIDI in reads controllers and learns, share links open safely, recordings come out as files.
 // Usage:  node tests/run.js            (needs Playwright with Chromium; no other setup)
-//         node tests/run.js nodes      (just one part: nodes, clone, cloth, smoke, mosh, pops, looks, signals, loops, shader,
+//         node tests/run.js nodes      (just one part: nodes, hd, clone, cloth, smoke, mosh, pops, looks, signals, loops, shader,
 //                                       blocks, midi, share, record, touch or files)
 const http = require('http'),
   fs = require('fs'),
@@ -2354,6 +2354,155 @@ async function page(b, url, opts = {}) {
       ok(errs.length === 0, 'no console errors' + (errs.length ? ': ' + errs.slice(0, 3).join(' | ') : ''));
       await p.ctx.close();
       await q.ctx.close();
+    }
+    if (!only || only === 'hd') {
+      console.log('High definition');
+      const p = await page(b, url, { viewport: { width: 1280, height: 800 } });
+      const r = await p.evaluate(async () => {
+        const f = window.__flux,
+          g = f.graph,
+          gl = f.runner.eng.gl,
+          res = {};
+        const { Graph } = await import('./js/graph.js');
+        const { NODE_TYPES } = await import('./js/nodes.js');
+        res.fresh = new Graph().cfg.height;
+        // the quality is the short side, as video sizes are named, and the shape is kept at 4K
+        // (the slow test browser makes the app step its preview down: take that off while measuring)
+        const sz = (aspect, height) => {
+          g.previewCap = null;
+          g.cfg.aspect = aspect;
+          g.cfg.height = height;
+          const { W, H } = g.size();
+          return W + 'x' + H;
+        };
+        res.sizes = {
+          wide720: sz('16:9', 720),
+          tall1080: sz('9:16', 1080),
+          square: sz('1:1', 1080),
+          cinema4k: sz('21:9', 2160),
+          tall4k: sz('9:16', 2160),
+        };
+        g.cfg.aspect = '16:9';
+        for (const id of [...g.nodes.keys()]) g.remove(id);
+        const run = (k = 1, vis = new Set()) => {
+          for (let i = 0; i < k; i++) {
+            g.previewCap = null;
+            f.runner.frame(1 / 30, vis);
+          }
+        };
+        const small = n => f.runner.eng.readSmall(f.runner.res.get(n.id), 64, 36, {});
+        // a setting counted in pixels keeps its look at any quality: Pixelate at 360p and at 720p match
+        const src = g.add('glsl', {
+            params: { code: 'void main(){ fragColor=vec4(vec3(vnoise(vUv*vec2(48.,27.)),vnoise(vUv*vec2(30.,17.)+5.),.4),1.); }' },
+          }),
+          px = g.add('pixelate');
+        g.connect(src.id, px.id, 0);
+        g.viewId = px.id;
+        g.cfg.height = 360;
+        run();
+        const a = small(px),
+          sizeAt360 = f.runner.effective(px, NODE_TYPES.pixelate).size;
+        g.cfg.height = 720;
+        run();
+        const b2 = small(px),
+          sizeAt720 = f.runner.effective(px, NODE_TYPES.pixelate).size;
+        let d = 0;
+        for (let i = 0; i < a.length; i++) d += Math.abs(a[i] - b2[i]);
+        res.px = { sizeAt360, sizeAt720, setting: px.params.size, diff: +(d / a.length / 255).toFixed(4) };
+        // a new frame size keeps every node's state: a cloth goes on falling, a datamosh keeps its picture
+        for (const id of [...g.nodes.keys()]) g.remove(id);
+        g.cfg.height = 360;
+        const cl = g.add('g3cloth'),
+          s2 = g.add('glsl', { params: { code: 'void main(){ fragColor=vec4(vUv,.5,1.); }' } }),
+          dm = g.add('datamosh');
+        g.connect(s2.id, dm.id, 0);
+        g.viewId = dm.id;
+        run(20, new Set([cl.id]));
+        const st0 = f.runner.states.get(cl.id),
+          bodies0 = st0?.bodies,
+          dst0 = f.runner.states.get(dm.id);
+        g.cfg.height = 540;
+        run(1, new Set([cl.id]));
+        const st1 = f.runner.states.get(cl.id),
+          dst1 = f.runner.states.get(dm.id);
+        res.keep = {
+          cloth: !!bodies0 && st0 === st1 && st1.bodies === bodies0,
+          mosh: dst0 === dst1 && dst1.tmps?.pin?.w === 960 && dst1.tmps?.pout?.h === 540,
+          out: f.runner.res.get(dm.id)?.w,
+          err: gl.getError(),
+        };
+        // a picture bigger than the frame gets its smaller copies, so it shrinks smoothly; a small one does not
+        const pic = async (w, h) => {
+          const cv = document.createElement('canvas');
+          cv.width = w;
+          cv.height = h;
+          const x = cv.getContext('2d');
+          for (let i = 0; i < 40; i++) {
+            x.fillStyle = i % 2 ? '#fff' : '#123';
+            x.fillRect(i * (w / 40), 0, w / 80, h);
+          }
+          const img = new Image();
+          img.src = cv.toDataURL();
+          await img.decode();
+          return img;
+        };
+        for (const id of [...g.nodes.keys()]) g.remove(id);
+        const minOf = async (w, h) => {
+          const m = g.add('media', { params: { src: 1 } });
+          f.inputs.media.set(m.id, { el: await pic(w, h), kind: 'image', name: 'test.png' });
+          g.viewId = m.id;
+          run();
+          gl.bindTexture(gl.TEXTURE_2D, f.runner.states.get(m.id).tex);
+          const v = gl.getTexParameter(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER);
+          f.inputs.media.delete(m.id);
+          g.remove(m.id);
+          return v === gl.LINEAR_MIPMAP_LINEAR ? 'mips' : v === gl.LINEAR ? 'plain' : v;
+        };
+        res.mips = { big: await minOf(3000, 2000), small: await minOf(320, 180) };
+        res.err = gl.getError();
+        return res;
+      });
+      ok(r.fresh === 1080, `a new project starts at 1080p (${r.fresh})`);
+      const z = r.sizes;
+      ok(
+        z.wide720 === '1280x720' &&
+          z.tall1080 === '1080x1920' &&
+          z.square === '1080x1080' &&
+          z.cinema4k === '3840x1646' &&
+          z.tall4k === '2160x3840',
+        `the quality is the frame's short side, so an upright phone frame is real HD, and 4K keeps the frame's shape (${JSON.stringify(z)})`,
+      );
+      ok(
+        r.px.sizeAt360 === r.px.setting / 2 && r.px.sizeAt720 === r.px.setting && r.px.diff < 0.03,
+        `settings counted in pixels keep their look at every quality: the same Pixelate at 360p and 720p match (${JSON.stringify(r.px)})`,
+      );
+      ok(
+        r.keep.cloth && r.keep.mosh && r.keep.out === 960 && r.keep.err === 0,
+        `a new frame size keeps every node going: the cloth is not started again, the datamosh keeps its pictures, scaled (${JSON.stringify(r.keep)})`,
+      );
+      ok(r.mips.big === 'mips' && r.mips.small === 'plain', `a photo bigger than the frame shrinks smoothly (${JSON.stringify(r.mips)})`);
+      // Save frame saves at the chosen quality even while a slow device's preview is stepped down
+      await p.evaluate(() => {
+        const f = window.__flux,
+          g = f.graph;
+        for (const id of [...g.nodes.keys()]) g.remove(id);
+        g.cfg.aspect = '16:9';
+        g.cfg.height = 720;
+        const s = g.add('glsl', { params: { code: 'void main(){ fragColor=vec4(vUv,.5,1.); }' } });
+        g.viewId = s.id;
+        g.previewCap = 360;
+        f.runner.frame(1 / 30, new Set());
+      });
+      const [dl] = await Promise.all([p.waitForEvent('download', { timeout: 15000 }), p.click('#save')]);
+      const png = fs.readFileSync(await dl.path());
+      const saved = { w: png.readUInt32BE(16), h: png.readUInt32BE(20), capAfter: await p.evaluate(() => window.__flux.graph.previewCap) };
+      ok(
+        saved.w === 1280 && saved.h === 720 && saved.capAfter === 360,
+        `Save frame saves at the chosen quality while the preview is stepped down, then steps it back down (${JSON.stringify(saved)})`,
+      );
+      ok(r.err === 0, 'no GL errors');
+      ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
+      await p.ctx.close();
     }
     if (!only || only === 'record') {
       console.log('Recording');

@@ -566,7 +566,8 @@ void main(){ vec3 c=T0(vUv)*p_dim; vec4 ov=texture(uOv,vUv); c+=glw(vUv)*p_glow;
         for (const key in tb) s.bb[key] += (tb[key] - s.bb[key]) * k;
       }
     }
-    const OH = Math.min(c.out.h, 1080),
+    // drawn at the frame's own size, so the lines and labels are as sharp as the frame at 1440p and 4K too
+    const OH = c.out.h,
       OW = Math.round(OH * asp);
     if (!s.cv) s.cv = document.createElement('canvas');
     if (s.cv.width !== OW || s.cv.height !== OH) ((s.cv.width = OW), (s.cv.height = OH));

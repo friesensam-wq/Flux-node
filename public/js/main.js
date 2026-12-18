@@ -881,7 +881,15 @@ document.addEventListener('fullscreenchange', () => {
   }
 });
 $('#save').addEventListener('click', () => {
+  // A preview stepped down to keep a slow device smooth goes back up to the chosen quality for the one
+  // frame saved (nothing restarts: a size change keeps every node's state), then down again.
+  const cap = graph.previewCap;
+  if (cap) {
+    graph.previewCap = null;
+    runner.frame(0, new Set());
+  }
   const rt = runner.res.get(graph.viewId != null ? graph.viewId : graph.output()?.id);
+  if (cap) graph.previewCap = cap;
   if (!rt) return;
   const img = eng.snapshot(rt),
     cv = document.createElement('canvas');
@@ -965,7 +973,7 @@ $('#record').addEventListener('click', () => {
   cv.height = Hh;
   const g2 = cv.getContext('2d');
   const stream = cv.captureStream(30),
-    mr = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: Math.round(Math.min(45e6, Math.max(8e6, W * Hh * 30 * 0.12))) }),
+    mr = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: Math.round(Math.min(60e6, Math.max(10e6, W * Hh * 30 * 0.2))) }),
     chunks = [];
   mr.ondataavailable = e => e.data.size && chunks.push(e.data);
   mr.onstop = () => {

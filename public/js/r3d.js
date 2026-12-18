@@ -85,6 +85,14 @@ export function setMat(e, pm, name, m) {
 // remembers how far away each pixel is, for contact shadows, fog and depth blur.
 export function sceneTargets(e, s, w, h) {
   const gl = e.gl;
+  // Extra-smooth edges draws the scene half as big again and shrinks it. A 4K frame drawn that way would
+  // be bigger than many phones' graphics chips can hold (and draw nothing), so stop at what this one can.
+  e.maxRB ||= Math.min(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE), gl.getParameter(gl.MAX_TEXTURE_SIZE)) || 4096;
+  const big = Math.max(w, h);
+  if (big > e.maxRB) {
+    w = Math.floor((w * e.maxRB) / big);
+    h = Math.floor((h * e.maxRB) / big);
+  }
   if (s.tg && s.tg.w === w && s.tg.h === h) return s.tg;
   freeColour(e, s);
   const fl = e.floatOK;

@@ -24,17 +24,22 @@ const fitParams = (fit = 0) => [
 
 function uploadFit(c, source, w, h, still) {
   const s = c.state;
-  if (!still || s.upKey !== still) {
-    s.tex = c.eng.upload(s.tex, source);
+  // a picture or video bigger than the frame gets smaller copies too, so it shrinks smoothly
+  const mips = w > c.out.w * 1.25 || h > c.out.h * 1.25;
+  if (!still || s.upKey !== still || s.upMips !== mips) {
+    s.tex = c.eng.upload(s.tex, source, null, mips);
     s.upKey = still;
+    s.upMips = mips;
   }
   c.run('main', c.out, { uMediaSize: [w, h], uHasBg: c.ins[0] ? 1 : 0 }, { uIn0: s.tex, uIn1: c.ins[0]?.tex });
 }
 
 function demoCanvas(c, scene, t) {
+  // drawn at the frame's own size (up to 2560 on the long side), so the demo scenes are as sharp as the frame
   const s = c.state,
-    w = Math.min(960, c.out.w),
-    h = Math.round((w * c.out.h) / c.out.w);
+    k = Math.min(1, 2560 / Math.max(c.out.w, c.out.h)),
+    w = Math.round(c.out.w * k),
+    h = Math.round(c.out.h * k);
   if (!s.cv) s.cv = document.createElement('canvas');
   if (s.cv.width !== w || s.cv.height !== h) {
     s.cv.width = w;

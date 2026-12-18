@@ -191,7 +191,12 @@ export class Engine {
     }
     gl.clearColor(0, 0, 0, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
-    return { tex, fbo, rb, w, h, depth };
+    return { tex, fbo, rb, w, h, depth, eightBit };
+  }
+
+  // the framebuffer to draw rt through: its multisampled copy while that is collecting samples (see aa)
+  fboOf(rt) {
+    return rt.msActive ? rt.ms.fbo : rt.fbo;
   }
 
   free(r) {
@@ -290,7 +295,9 @@ export class Engine {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   }
   // Upload a canvas/image/video into a (reused) texture. Row 0 of the source ends up at the TOP of the picture.
-  upload(tex, source, filter) {
+  // mips: also make the smaller copies a picture needs to be shown smaller than it is without sparkle
+  // (a 12-megapixel photo drawn into a 1080p frame reads only one texel in every few otherwise).
+  upload(tex, source, filter, mips = false) {
     const gl = this.gl;
     tex = tex || gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -298,6 +305,10 @@ export class Engine {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, source);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
     this._tp(tex, filter || gl.LINEAR);
+    if (mips) {
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    }
     return tex;
   }
   uploadBytes(tex, w, h, data, filter) {

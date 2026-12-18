@@ -46,6 +46,8 @@ void main(){ vec3 b=texture(uIn0,vUv).rgb; vec3 g=texture(uIn1,vUv).rgb; float l
   else if(uMode<5.5) r=mix(2.*b*g,1.-2.*(1.-b)*(1.-g),step(.5,b)); else if(uMode<6.5) r=abs(b-g); else r=b*(.1+1.4*l);
   fragColor=vec4(mix(b,r,uAmt),1.); }`;
 
+// settings counted in pixels were tuned on a frame this many pixels high (see Runner.effective)
+export const PX_REF = 720;
 export const ASPECTS = { '16:9': 16 / 9, '9:16': 9 / 16, '1:1': 1, '4:3': 4 / 3, '21:9': 21 / 9 };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
@@ -163,11 +165,10 @@ export class Graph {
     this.nodes = new Map();
     this.nextId = 1;
     this.viewId = null;
-    // 720p, not 540p. A phone's output window is about 1180 pixels across, so a 960-wide render was
-    // being stretched to fill it however sharp the screen was; 1280 covers it. If a device cannot
-    // keep up, the governor in main.js lowers the preview on its own and says so, and the quality
-    // picker still goes from 360p to 4K. Saved projects keep whatever they were saved with.
-    this.cfg = { aspect: '16:9', height: 720 };
+    // Full HD, 1080p. If a device cannot keep up, the governor in main.js lowers the preview on its own
+    // and says so (recordings and saved frames still use the chosen quality), and the quality picker
+    // still goes from 360p to 4K. Saved projects keep whatever they were saved with.
+    this.cfg = { aspect: '16:9', height: 1080 };
   }
 
   add(type, { x = 0, y = 0, params = {}, name, id, block } = {}) {
@@ -290,9 +291,20 @@ export class Graph {
   get aspect() {
     return ASPECTS[this.cfg.aspect] || 16 / 9;
   }
+  // The quality is the frame's short side, as video sizes are named: 1080p is 1920x1080 wide and
+  // 1080x1920 on a phone held upright. (It used to be the height whatever the shape, so a 9:16
+  // "1080p" frame was only 608 pixels wide.) The long side stops at 3840, 4K, keeping the shape.
   size() {
-    const H = Math.round(Math.min(this.cfg.height, this.previewCap || 1e9) / 2) * 2;
-    return { W: Math.min(3840, Math.round((H * this.aspect) / 2) * 2), H };
+    const q = Math.min(this.cfg.height, this.previewCap || 1e9),
+      a = this.aspect;
+    let W = a >= 1 ? q * a : q,
+      H = a >= 1 ? q : q / a;
+    const big = Math.max(W, H);
+    if (big > 3840) {
+      W *= 3840 / big;
+      H *= 3840 / big;
+    }
+    return { W: Math.round(W / 2) * 2, H: Math.round(H / 2) * 2 };
   }
 
   toJSON() {
@@ -451,6 +463,27 @@ export class Runner {
     this.res.clear();
     this.loops.clear();
   }
+  // A new frame size (a quality change, the frame shape, or the preview stepping down on a slow device)
+  // keeps every node's state, so simulations, particles, cloth, smoke and trails carry on instead of
+  // starting again. Scratch pictures and outputs the size of the old frame are made again at the new
+  // size with their picture scaled across; a node's own pictures of other sizes are its own business
+  // (every node that keeps one checks its size each frame).
+  resizeAll(W, H) {
+    const e = this.eng,
+      [oW, oH] = this.sizeKey.split('x').map(Number);
+    const grow = rt => {
+      if (!rt || rt.w !== oW || rt.h !== oH) return rt;
+      const n = e.rt(W, H, { depth: rt.depth, eightBit: rt.eightBit });
+      e.copy(rt, n);
+      e.free(rt);
+      return n;
+    };
+    for (const st of this.states.values()) for (const k in st.tmps || {}) st.tmps[k] = grow(st.tmps[k]);
+    for (const [id, rt] of this.rts) this.rts.set(id, grow(rt));
+    this.res.clear();
+    e.free(this.demoRT);
+    this.demoRT = null;
+  }
   drop(id) {
     const st = this.states.get(id);
     const n = this.g.nodes.get(id);
@@ -585,6 +618,11 @@ export class Runner {
       const push = m.mode === 'add' ? mv : mv - 0.5;
       P[m.p] = clamp(P[m.p] + push * m.amt * (p.max - p.min), p.min, p.max);
     }
+    // Settings counted in pixels (a blur radius, a block or glyph size, a line spacing) were tuned on a
+    // 720-pixel-high frame. Scale them with the frame so a sharper frame shows the same picture, finer,
+    // instead of every blur and block shrinking as the quality goes up.
+    const k = this.pxK || 1;
+    if (k !== 1) for (const p of ps) if (p.unit === 'px' && p.t === 'range') P[p.k] *= k;
     return P;
   }
   paramUniforms(def, P) {
@@ -603,11 +641,13 @@ export class Runner {
       { W, H } = g.size();
     const key = W + 'x' + H;
     if (key !== this.sizeKey) {
-      this.freeAll();
+      if (this.sizeKey) this.resizeAll(W, H);
+      else this.freeAll();
       this.sizeKey = key;
       eng.W = W;
       eng.H = H;
     }
+    this.pxK = H / PX_REF;
     if (!this.paused) this.t += dt;
     const t = this.t,
       nodes = g.nodes,
@@ -709,7 +749,8 @@ export class Runner {
         def = NODE_TYPES[n.type];
       const ins = inp(n).map(s => (s != null ? this.res.get(s) || null : null));
       if (!ins[0] && def.inputs >= 1 && !def.optionalInput && !['out', 'src'].includes(def.cat) && !isSigDef(def) && !n.bypass) {
-        if (!this.demoRT || this.demoRT.w !== W) {
+        if (!this.demoRT || this.demoRT.w !== W || this.demoRT.h !== H) {
+          eng.free(this.demoRT);
           this.demoRT = eng.rt(W, H);
           this.demoT = -1;
         }
