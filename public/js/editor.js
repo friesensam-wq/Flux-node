@@ -1,7 +1,8 @@
 // Node graph editor + inspector (DOM/SVG). Node previews are punched holes; the GL canvas behind paints into them.
 import { NODE_TYPES, NODE_LIST } from './nodes.js';
-import { isSigDef, shown, paramsOf, FAMILIES, SHELVES, shelfOf, famOf, famColor } from './kit.js';
-import { isMod, defaultsFor, innerOf } from './graph.js';
+import { isSigDef, shown, paramsOf, FAMILIES, SHELVES, shelfOf, famOf, famColor, hasCommon } from './kit.js';
+import { isMod, defaultsFor, innerOf, COM_DEFAULTS, cleanCom, RES_OPTS, FMT_OPTS, FILT_OPTS, exprName } from './graph.js';
+import { compileExpr } from './expr.js';
 import { randomParams } from './looks.js';
 import { shaderStatus, TEMPLATES } from './packs/shader-code.js';
 import { popStatus } from './pops/core.js';
@@ -136,6 +137,7 @@ const ICON = {
 export class Editor {
   constructor({ pane, world, nodesEl, svg, inspector, menu, graph, cb }) {
     Object.assign(this, { pane, world, nodesEl, svg, inspector, menuEl: menu, graph, cb });
+    this.pageOf = {}; // the settings page last open for each node type
     this.openCats = new Set();
     this.view = { x: 60, y: 120, k: 1 };
     this.sel = null;
@@ -945,6 +947,7 @@ export class Editor {
         ...['ALL', ...Object.keys(FAMILIES).filter(f => have.has(f))].map(f =>
           h('button', {
             class: 'menu-tab' + (f === fam ? ' on' : ''),
+            'data-fam': f,
             style: f === 'ALL' ? '' : `--cat:${FAMILIES[f].color}`,
             title: f === 'ALL' ? 'Every family' : FAMILIES[f].name,
             'aria-pressed': String(f === fam),
@@ -1261,22 +1264,152 @@ export class Editor {
     if (def.dynParams) {
       dynBox = h('div', { class: 'dyn-form' });
       this.fillDyn(dynBox, n, def, mod);
-      if (!def.dynAfter) form.append(dynBox);
     }
+    // TouchDesigner's parameter pages: each group of settings (the G headings in a node's list) is a page
+    // with its own tab, and picture nodes add a Common page. Before this the headings were never drawn,
+    // so a node with forty settings showed them as one long list.
+    const first = def.label.length <= 12 ? def.label : 'Main',
+      pages = [];
+    let cur = null;
     for (const p of def.params) {
+      if (p.t === 'group') {
+        cur = { name: p.l, rows: [] };
+        pages.push(cur);
+        continue;
+      }
+      if (!cur) pages.push((cur = { name: first, rows: [] }));
       const row = p.t === 'code' ? this.codeRow(n, def, p, dynBox) : this.paramRow(n, def, p, mod);
       if (p.when) ruled.push([p, row]);
-      form.append(row);
-      if (dynBox && def.dynAfter && def.dynAfter === p.k) form.append(dynBox);
+      cur.rows.push(row);
+      if (dynBox && def.dynAfter === p.k) cur.rows.push(dynBox);
     }
+    const live = pages.filter(pg => pg.rows.length);
+    if (dynBox && !def.dynAfter) (live[0] || (live[0] = { name: first, rows: [] })).rows.unshift(dynBox);
+    if (hasCommon(def)) live.push({ name: 'Common', rows: [this.commonPage(n, def)] });
     const vis = () => {
       for (const [p, row] of ruled) row.hidden = !shown(p, n.params);
     };
+    if (live.length < 2) for (const pg of live) form.append(...pg.rows);
+    else {
+      const names = live.map(pg => pg.name),
+        want = this.pageOf[def.type],
+        on = names.includes(want) ? want : names[0];
+      const tabs = h('div', { class: 'insp-pages', role: 'tablist', 'aria-label': 'Setting pages' });
+      for (const pg of live) {
+        const body = h('div', { class: 'insp-page', role: 'tabpanel', 'data-page': pg.name }, ...pg.rows);
+        body.hidden = pg.name !== on;
+        const tab = h('button', {
+          class: 'insp-page-tab' + (pg.name === on ? ' on' : ''),
+          role: 'tab',
+          'aria-selected': String(pg.name === on),
+          'data-page': pg.name,
+          text: pg.name,
+          onclick: () => {
+            this.pageOf[def.type] = pg.name;
+            for (const b of tabs.children) {
+              const me = b.dataset.page === pg.name;
+              b.classList.toggle('on', me);
+              b.setAttribute('aria-selected', String(me));
+            }
+            for (const d of form.querySelectorAll(':scope > .insp-page')) d.hidden = d.dataset.page !== pg.name;
+          },
+        });
+        tabs.append(tab);
+        form.append(body);
+      }
+      form.prepend(tabs);
+    }
     vis();
     form.addEventListener('change', vis);
     form.addEventListener('input', vis);
     box.append(form);
     if (!mod && def.type !== 'output') box.append(this.addonSection(n));
+  }
+  // TouchDesigner's Common page: the size the node draws at, its pixel format, how it looks scaled, Lock,
+  // and what it costs. Kept in n.com, apart from the node's own settings.
+  commonPage(n, def) {
+    const c = { ...COM_DEFAULTS, ...(n.com || {}) },
+      wrap = h('div', { class: 'insp-common' });
+    const save = label => {
+      n.com = cleanCom(c);
+      if (!n.com) delete n.com;
+      this.refreshNode(n);
+      this.cb.live?.();
+      this.cb.commit(label);
+      fill();
+    };
+    const pick = (k, label, opts) => {
+      const id = `com-${n.id}-${k}`,
+        sel = h(
+          'select',
+          {
+            id,
+            onchange: () => {
+              c[k] = +sel.value;
+              save(label);
+            },
+          },
+          opts.map((o, i) => h('option', { value: i, text: o })),
+        );
+      sel.value = c[k];
+      return h('div', { class: 'row inline' }, h('label', { for: id, text: label }), h('span', { class: 'row-ctl' }, sel));
+    };
+    const num = (k, label) => {
+      const id = `com-${n.id}-${k}`,
+        inp = h('input', {
+          id,
+          type: 'number',
+          min: 8,
+          max: 4096,
+          step: 1,
+          value: c[k],
+          class: 'com-num',
+          onchange: () => {
+            const v = Math.round(+inp.value);
+            c[k] = Number.isFinite(v) ? Math.max(8, Math.min(4096, v)) : COM_DEFAULTS[k];
+            inp.value = c[k];
+            save(label);
+          },
+        });
+      return h('div', { class: 'row inline' }, h('label', { for: id, text: label }), h('span', { class: 'row-ctl' }, inp));
+    };
+    const lockId = `com-${n.id}-lock`,
+      lock = h('input', {
+        type: 'checkbox',
+        id: lockId,
+        onchange: () => {
+          c.lock = lock.checked;
+          save(c.lock ? 'Lock' : 'Unlock');
+        },
+      });
+    lock.checked = c.lock;
+    const custom = h('div', { class: 'com-custom' }, num('w', 'Width'), num('h', 'Height')),
+      info = h('p', { class: 'com-info', 'aria-live': 'polite' });
+    const fill = () => {
+      custom.hidden = c.res !== 5;
+      const r = this.cb.nodeInfo?.(n);
+      info.textContent = r
+        ? `${r.w} × ${r.h} · ${r.fmt}${r.ms != null ? ` · draws in ${r.ms < 0.1 ? '<0.1' : r.ms.toFixed(1)} ms` : ''}${c.lock ? ' · locked' : ''}`
+        : 'Not drawn yet: wire it toward the Output or press its eye to see it.';
+    };
+    wrap.append(
+      pick('res', 'Resolution', RES_OPTS),
+      custom,
+      pick('fmt', 'Pixel format', FMT_OPTS),
+      pick('filt', 'Smoothness', FILT_OPTS),
+      h(
+        'div',
+        { class: 'row inline' },
+        h('label', { for: lockId, text: 'Lock (keep this picture)' }),
+        h('span', { class: 'row-ctl' }, h('span', { class: 'switch' }, lock, h('i'))),
+      ),
+      info,
+    );
+    fill();
+    // the cost changes as it runs: refresh the line while the page is open
+    clearInterval(this.comTimer);
+    this.comTimer = setInterval(() => (wrap.isConnected ? fill() : clearInterval(this.comTimer)), 1000);
+    return wrap;
   }
   // Add-on effects: any effect can be attached to just this node, like a mini chain inside it.
   addonSection(n) {
@@ -1368,7 +1501,7 @@ export class Editor {
       const settings = h('details', { class: 'fx-set' }, h('summary', { text: `${ad.label} settings` }));
       for (const p of ad.params) {
         const r = this.paramRow(fake, ad, p, true);
-        r.querySelectorAll('.wave-btn').forEach(x => x.remove());
+        r.querySelectorAll('.wave-btn, .expr-btn').forEach(x => x.remove());
         settings.append(r);
       }
       const card = h(
@@ -1473,10 +1606,28 @@ export class Editor {
         },
       });
       wave.innerHTML = ICON.wave;
-      const row = h('div', { class: 'row range' + (pub ? ' has-pub' : '') }, h('label', { for: id, text: p.l }), out, pub, wave, input);
+      // TouchDesigner's expression mode: a formula in place of the value, worked out every frame
+      const hasEx = !!n.exprs?.[p.k];
+      const fx = h('button', {
+        class: 'expr-btn' + (hasEx ? ' on' : ''),
+        title: 'Type a formula instead of a value',
+        'aria-label': `Formula for ${p.l}`,
+        'aria-pressed': String(hasEx),
+        text: 'ƒ',
+        onclick: () => {
+          const nx = row.nextElementSibling,
+            open = nx?.classList.contains('expr-row') ? nx : null;
+          if (open && !n.exprs?.[p.k]) return open.remove();
+          if (!open) row.after(this.exprRow(n, p, fx, input));
+          row.nextElementSibling?.querySelector('input')?.focus();
+        },
+      });
+      if (hasEx) input.classList.add('by-expr');
+      const row = h('div', { class: 'row range' + (pub ? ' has-pub' : '') }, h('label', { for: id, text: p.l }), out, pub, fx, wave, input);
       const binds = n.mods.filter(m => m.p === p.k);
-      if (!binds.length) return row;
+      if (!binds.length && !hasEx) return row;
       const wrap = h('div', { class: 'row-wrap' }, row);
+      if (hasEx) wrap.append(this.exprRow(n, p, fx, input));
       for (const m of binds) {
         const s = this.graph.nodes.get(m.src);
         const amt = h('input', {
@@ -1585,6 +1736,62 @@ export class Editor {
     return h('div');
   }
 
+  // The formula box under a slider. A formula that reads is saved and runs every frame; one that does not
+  // is kept in the box with a note, and the slider's own value stays in charge until it is fixed.
+  exprRow(n, p, btn, slider) {
+    const id = `ex-${n.id}-${p.k}`,
+      names = [...this.graph.nodes.values()]
+        .filter(q => isMod(q))
+        .map(q => exprName(q.name || NODE_TYPES[q.type].label))
+        .filter(Boolean),
+      note = h('span', { class: 'expr-note' });
+    const help = `t = seconds, beat, bar, frame, v = this slider's own value, lo and hi = its ends${
+      names.length ? ', and your signals: ' + [...new Set(names)].slice(0, 6).join(', ') : ''
+    }`;
+    const inp = h('input', {
+      id,
+      class: 'expr-in',
+      value: n.exprs?.[p.k] || '',
+      placeholder: 'e.g. v + 0.2*sin(t*2)',
+      spellcheck: false,
+      autocomplete: 'off',
+      'aria-describedby': id + '-n',
+      onchange: () => {
+        const src = inp.value.trim();
+        n.exprs = n.exprs || {};
+        if (!src) delete n.exprs[p.k];
+        else {
+          let ok = true;
+          try {
+            compileExpr(src);
+          } catch (e) {
+            ok = false;
+          }
+          if (!ok) {
+            note.textContent = 'That doesn’t read as a formula yet. ' + help;
+            note.classList.add('bad');
+            return;
+          }
+          n.exprs[p.k] = src;
+        }
+        if (!Object.keys(n.exprs).length) delete n.exprs;
+        const on = !!n.exprs?.[p.k];
+        btn.classList.toggle('on', on);
+        btn.setAttribute('aria-pressed', String(on));
+        slider.classList.toggle('by-expr', on);
+        note.classList.remove('bad');
+        note.textContent = on ? 'Runs every frame. ' + help : help;
+        this.refreshNode(n);
+        this.cb.live?.();
+        this.cb.commit(on ? 'Formula' : 'Remove formula');
+        if (!on) row.remove();
+      },
+    });
+    note.id = id + '-n';
+    note.textContent = n.exprs?.[p.k] ? 'Runs every frame. ' + help : help;
+    const row = h('div', { class: 'expr-row' }, h('label', { for: id, class: 'expr-l', text: 'ƒ =' }), inp, note);
+    return row;
+  }
   // "Show on the Block" switch beside a setting, while editing inside a Block
   pubBtn(n, p) {
     const host = this.blockHost;

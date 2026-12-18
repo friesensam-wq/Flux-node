@@ -41,6 +41,8 @@ export class Engine {
     this.dpr = 1;
     this.floatOK = !!gl.getExtension('EXT_color_buffer_float');
     gl.getExtension('EXT_color_buffer_half_float');
+    // 32-bit pictures need to be smoothly filterable too, or every node reading one would see hard pixels
+    this.f32OK = this.floatOK && !!gl.getExtension('OES_texture_float_linear');
     this.vao = gl.createVertexArray();
     gl.bindVertexArray(this.vao);
     this.programs = new Map();
@@ -182,12 +184,25 @@ export class Engine {
   }
 
   // Render targets ----------------------------------------------------------
-  rt(w, h, { depth = false, eightBit = false } = {}) {
+  // A picture to draw into: 16-bit float by default, 8-bit with eightBit, 32-bit float with f32 where the
+  // device can filter it (TouchDesigner's Pixel Format).
+  rt(w, h, { depth = false, eightBit = false, f32 = false } = {}) {
     const gl = this.gl;
     const tex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, tex);
-    const useFloat = this.floatOK && !eightBit;
-    gl.texImage2D(gl.TEXTURE_2D, 0, useFloat ? gl.RGBA16F : gl.RGBA8, w, h, 0, gl.RGBA, useFloat ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE, null);
+    const useFloat = this.floatOK && !eightBit,
+      use32 = useFloat && f32 && this.f32OK;
+    gl.texImage2D(
+      gl.TEXTURE_2D,
+      0,
+      use32 ? gl.RGBA32F : useFloat ? gl.RGBA16F : gl.RGBA8,
+      w,
+      h,
+      0,
+      gl.RGBA,
+      use32 ? gl.FLOAT : useFloat ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE,
+      null,
+    );
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -203,7 +218,8 @@ export class Engine {
       gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, rb);
     }
     if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE && useFloat) {
-      this.floatOK = false;
+      if (use32) this.f32OK = false;
+      else this.floatOK = false;
       gl.deleteFramebuffer(fbo);
       gl.deleteTexture(tex);
       if (rb) gl.deleteRenderbuffer(rb);
@@ -211,7 +227,18 @@ export class Engine {
     }
     gl.clearColor(0, 0, 0, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
-    return { tex, fbo, rb, w, h, depth, eightBit };
+    return { tex, fbo, rb, w, h, depth, eightBit, f32: use32 };
+  }
+  // How other nodes see this picture when it is scaled (TouchDesigner's Input Smoothness): 0 smooth,
+  // 1 hard pixels, 2 smooth with mipmaps, so a big picture shrunk a long way stays clean.
+  filter(rt, mode) {
+    if (!rt || ((rt.filt | 0) === (mode | 0) && mode !== 2)) return;
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, rt.tex);
+    if (mode === 2) gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mode === 1 ? gl.NEAREST : mode === 2 ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, mode === 1 ? gl.NEAREST : gl.LINEAR);
+    rt.filt = mode | 0;
   }
 
   // the framebuffer to draw rt through: its multisampled copy while that is collecting samples (see aa)

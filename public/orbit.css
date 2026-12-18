@@ -301,3 +301,22 @@ dialog::backdrop{background-color:rgba(11,11,11,.4);background-image:radial-grad
   #looks-open{padding:0 9px}
 }
 @media (max-width:520px){.brand span{display:none}}
+/* TouchDesigner-style setting pages, the Common page and slider formulas */
+.insp-pages{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0 10px;padding-bottom:8px;border-bottom:2px solid var(--ink)}
+.insp-page-tab{font:800 10px/1 var(--mono);letter-spacing:.04em;text-transform:uppercase;padding:6px 8px;border:2px solid var(--ink);background:#fff;color:var(--ink);border-radius:0;cursor:pointer}
+.insp-page-tab.on{background:var(--cat,var(--ink));color:var(--ink);box-shadow:inset 0 -3px 0 var(--ink)}
+.insp-page-tab:focus-visible{outline:3px solid var(--acid);outline-offset:1px}
+.insp-common .com-custom{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}
+.insp-common .com-num{width:6.5em;font:700 12px/1 var(--mono);padding:5px 6px;border:2px solid var(--ink);border-radius:0;background:#fff}
+.com-info{font:700 11px/1.4 var(--mono);color:var(--ink);background:var(--paper2,#eee);border:2px dashed var(--ink);padding:7px 9px;margin:14px 0 4px}
+.row.range{grid-template-columns:1fr auto auto auto}
+.row.range.has-pub{grid-template-columns:1fr auto auto auto auto}
+.expr-btn{border-radius:0;width:26px;height:24px;font:italic 700 15px/1 Georgia,serif;color:var(--ink);background:transparent;border:0;cursor:pointer}
+.expr-btn:hover{background:var(--acid)}
+.expr-btn.on{background:var(--ink);color:var(--acid)}
+input[type=range].by-expr{opacity:.45}
+.expr-row{display:grid;grid-template-columns:auto 1fr;gap:4px 6px;align-items:center;margin:2px 0 8px;padding:6px 7px;border:2px solid var(--ink);background:#fff}
+.expr-l{font:italic 700 13px/1 Georgia,serif}
+.expr-in{font:700 12px/1.2 var(--mono);padding:5px 6px;border:2px solid var(--ink);border-radius:0;min-width:0;width:100%;box-sizing:border-box}
+.expr-note{grid-column:1/-1;font:11px/1.35 var(--mono);color:#555}
+.expr-note.bad{color:#b3002d;font-weight:700}

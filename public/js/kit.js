@@ -118,7 +118,7 @@ export const SHELVES = {
   popshade: ['POP', 'Shading'],
   poprender: ['POP', 'Render'],
   mat: ['MAT', 'Materials'],
-  comp3d: ['COMP', 'Camera, light & render'],
+  comp3d: ['COMP', 'Camera & light'],
   compblock: ['COMP', 'Blocks'],
   datdat: ['DAT', 'Data & scripts'],
 };
@@ -144,7 +144,7 @@ const SHELF_BY_TYPE = {
   g3mat: 'mat',
   g3cam: 'comp3d',
   g3light: 'comp3d',
-  g3render: 'comp3d',
+  g3render: 'top3d', // TouchDesigner's Render is a TOP: it makes the picture
   block: 'compblock',
   blockin: 'compblock',
   g3copy: 'sopclone',
@@ -180,6 +180,8 @@ export const shelfOf = d =>
   (d && (d.shelf || SHELF_BY_TYPE[d.type] || (d.cat === 'geo' ? (d.inputs ? 'soptool' : 'sopshape') : SHELF_BY_CAT[d.cat]))) || 'topfilt';
 export const famOf = d => SHELVES[shelfOf(d)][0];
 export const famColor = d => FAMILIES[famOf(d)].color;
+// picture nodes get TouchDesigner's Common page (resolution, pixel format, smoothing, Lock)
+export const hasCommon = d => !!d && famOf(d) === 'TOP' && d.cat !== 'out' && !isSigDef(d);
 
 // Both kinds of signal node: sources ('mod') and the tools that reshape a signal ('chop', like TouchDesigner's CHOPs).
 export const SIG_CATS = new Set(['mod', 'chop']);

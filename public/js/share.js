@@ -18,6 +18,8 @@ export function slim(json) {
     if (n.inputs?.some(s => s != null)) o.inputs = n.inputs;
     if (n.mods?.length) o.mods = n.mods.map(m => ({ ...m, amt: +(+m.amt).toFixed(3) }));
     if (n.fx?.length) o.fx = n.fx;
+    if (n.com) o.com = n.com;
+    if (n.exprs && Object.keys(n.exprs).length) o.exprs = n.exprs;
     if (n.block) o.block = { exposed: n.block.exposed, graph: slim(n.block.graph) };
     const dflt = new Map(def ? paramsOf(def, n).map(p => [p.k, p.v]) : []);
     const P = {};

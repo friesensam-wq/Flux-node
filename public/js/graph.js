@@ -2,6 +2,7 @@
 import { NODE_TYPES, composeFrag, HEADER } from './nodes.js';
 import { fingers, fingerUniforms } from './touch.js';
 import { hexRGB, isSigDef, paramsOf } from './kit.js';
+import { compileExpr } from './expr.js';
 // Shown to any effect node that has nothing plugged in, so it never looks like a black box: a neon figure with colour and detail to chew on.
 const DEMOFRAG =
   HEADER +
@@ -72,6 +73,60 @@ export function cleanParams(def, raw) {
   for (const p of def.params || []) if (p.t !== 'group') params[p.k] = cleanValue(p, raw?.[p.k]);
   return params;
 }
+
+// TouchDesigner's Common page, on every picture node: the size it draws at, how many bits each pixel
+// keeps, how it looks scaled, and Lock. Kept in n.com, apart from the node's own settings, and only
+// saved when something differs from the defaults.
+export const RES_OPTS = ['Project size', 'Half', 'Quarter', 'Eighth', 'Double', 'Custom'];
+export const FMT_OPTS = ['16-bit float', '8-bit fixed', '32-bit float'];
+export const FILT_OPTS = ['Smooth', 'Hard pixels', 'Mipmap'];
+export const COM_DEFAULTS = { res: 0, w: 1280, h: 720, fmt: 0, filt: 0, lock: false };
+export function cleanCom(raw) {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const int = (v, a, b, d) => (Number.isInteger(v) && v >= a && v <= b ? v : d);
+  const c = {
+    res: int(raw.res, 0, RES_OPTS.length - 1, 0),
+    w: int(raw.w, 8, 4096, COM_DEFAULTS.w),
+    h: int(raw.h, 8, 4096, COM_DEFAULTS.h),
+    fmt: int(raw.fmt, 0, FMT_OPTS.length - 1, 0),
+    filt: int(raw.filt, 0, FILT_OPTS.length - 1, 0),
+    lock: raw.lock === true,
+  };
+  return Object.keys(COM_DEFAULTS).some(k => c[k] !== COM_DEFAULTS[k]) ? c : undefined;
+}
+// the size a node draws at, given the project's frame
+export function nodeSize(com, W, H) {
+  const r = com?.res | 0;
+  if (!r) return [W, H];
+  if (r === 5) return [clamp(com.w | 0 || W, 8, 4096), clamp(com.h | 0 || H, 8, 4096)];
+  const k = [1, 0.5, 0.25, 0.125, 2][r];
+  let w = Math.max(8, Math.round(W * k)),
+    h = Math.max(8, Math.round(H * k));
+  const big = Math.max(w, h);
+  if (big > 4096) ((w = Math.round((w * 4096) / big)), (h = Math.round((h * 4096) / big)));
+  return [w, h];
+}
+// Formulas typed into sliders (TouchDesigner's expression mode): { settingKey: 'sin(t)*0.5+0.5' }.
+// Only sliders take one; anything else, or anything too long, is dropped.
+export function cleanExprs(def, n, raw) {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const ranges = new Set(
+      paramsOf(def, n)
+        .filter(p => p.t === 'range')
+        .map(p => p.k),
+    ),
+    o = {};
+  for (const [k, v] of Object.entries(raw)) if (ranges.has(k) && typeof v === 'string' && v.trim() && v.length <= 200) o[k] = v.trim();
+  return Object.keys(o).length ? o : undefined;
+}
+// The name a signal goes by inside a formula: its own name, or its type's, in lower case with
+// underscores, so an LFO called "LFO wave" is lfo_wave.
+export const exprName = s =>
+  String(s || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .replace(/^(\d)/, '_$1');
 
 // Every saved project and share link carries the format version it was written with (toJSON's `v`).
 // When a setting's meaning changes, the old value is converted here, on the way in and once, so that
@@ -282,6 +337,8 @@ export class Graph {
     c.inputs = [...n.inputs];
     c.mods = n.mods.map(m => ({ ...m }));
     c.fx = (n.fx || []).map(a => ({ ...a, params: { ...a.params } }));
+    if (n.com) c.com = { ...n.com };
+    if (n.exprs) c.exprs = { ...n.exprs };
     if (n.block) {
       const b = blockFrom(blockJSON(n), 1);
       c.block = b.block;
@@ -326,6 +383,8 @@ export class Graph {
         inputs: n.inputs,
         mods: n.mods,
         bypass: n.bypass,
+        com: cleanCom(n.com),
+        exprs: n.exprs && Object.keys(n.exprs).length ? { ...n.exprs } : undefined,
         fx: n.fx?.length ? n.fx : undefined,
         block: n.block ? blockJSON(n) : undefined,
       })),
@@ -361,6 +420,10 @@ export class Graph {
         n._inner = b.inner;
       }
       fillDynamic(n, raw.params || {});
+      const com = cleanCom(raw.com);
+      if (com) n.com = com;
+      const ex = cleanExprs(def, n, raw.exprs);
+      if (ex) n.exprs = ex;
       n.fx = (Array.isArray(raw.fx) ? raw.fx : [])
         .slice(0, 12)
         .filter(a => a && NODE_TYPES[a.type] && Number.isInteger(a.id))
@@ -449,6 +512,36 @@ export class Runner {
     this.sizeKey = '';
     this.frags = new Map();
     this.errors = new Set();
+    this.cook = new Map(); // node id -> how long it took to draw, in ms (smoothed), shown on its Common page
+    this.exprFns = new Map(); // formula text -> compiled formula (null if it does not parse)
+    this.ev = { t: 0, frame: 0, beat: 0, bar: 0, bpm: 120 };
+  }
+  // A slider's formula, compiled once and reused
+  exprFn(src) {
+    if (!this.exprFns.has(src)) {
+      if (this.exprFns.size > 400) this.exprFns.clear();
+      let f = null;
+      try {
+        f = compileExpr(src);
+      } catch (e) {
+        f = null;
+      }
+      this.exprFns.set(src, f);
+    }
+    return this.exprFns.get(src);
+  }
+  // A node now drawing at another size: its scratch pictures of the old size are made again at the
+  // new one, with their picture scaled across, as resizeAll does for the whole frame.
+  regrow(st, w, h) {
+    const e = this.eng;
+    for (const k in st.tmps || {}) {
+      const r = st.tmps[k];
+      if (!r || r.w !== st.sw || r.h !== st.sh || k === '__lock') continue;
+      const n = e.rt(w, h, { depth: r.depth, eightBit: r.eightBit, f32: r.f32 });
+      e.copy(r, n);
+      e.free(r);
+      st.tmps[k] = n;
+    }
   }
   setGraph(g) {
     this.freeAll();
@@ -504,6 +597,7 @@ export class Runner {
     this.vals.delete(id);
     this.streams.delete(id);
     this.hist.delete(id);
+    this.cook.delete(id);
   }
 
   ctxFor(def, n, P, ins, tgt, st, t, W, H) {
@@ -605,7 +699,7 @@ export class Runner {
     for (const r of [S.out, S.iso, S.res]) this.eng.free(r);
     for (const k in S.st.tmps || {}) this.eng.free(S.st.tmps[k]);
   }
-  effective(node, def) {
+  effective(node, def, nodeH) {
     const P = {},
       ps = paramsOf(def, node);
     for (const p of ps) {
@@ -615,6 +709,20 @@ export class Runner {
     // a Block's published controls set the settings of the nodes inside it
     const ov = this.overrides?.get(node.id);
     if (ov) Object.assign(P, ov);
+    // a formula typed into a slider sets it every frame; v is where the slider itself is set
+    if (node.exprs) {
+      const ev = this.ev;
+      for (const p of ps) {
+        const src = p.t === 'range' && node.exprs[p.k];
+        const f = src && this.exprFn(src);
+        if (!f) continue;
+        ev.v = P[p.k];
+        ev.lo = p.min;
+        ev.hi = p.max;
+        const r = f(ev);
+        if (Number.isFinite(r)) P[p.k] = clamp(r, p.min, p.max);
+      }
+    }
     for (const m of node.mods) {
       const p = ps.find(q => q.k === m.p);
       if (!p || p.t !== 'range') continue;
@@ -626,7 +734,7 @@ export class Runner {
     // Settings counted in pixels (a blur radius, a block or glyph size, a line spacing) were tuned on a
     // 720-pixel-high frame. Scale them with the frame so a sharper frame shows the same picture, finer,
     // instead of every blur and block shrinking as the quality goes up.
-    const k = this.pxK || 1;
+    const k = nodeH ? nodeH / PX_REF : this.pxK || 1;
     if (k !== 1) for (const p of ps) if (p.unit === 'px' && p.t === 'range') P[p.k] *= k;
     return P;
   }
@@ -657,6 +765,22 @@ export class Runner {
     const t = this.t,
       nodes = g.nodes,
       sdt = this.paused ? 0 : clamp(dt, 0, 0.1);
+    // what a slider's formula can use: the time, the frame, the beat at the project's tempo, and every
+    // signal in the graph by name (last frame's value until the signals below are worked out)
+    this.fcount = (this.fcount || 0) + 1;
+    const bpm = clamp(+g.cfg.bpm || 120, 20, 300),
+      ev = { t, frame: this.fcount, bpm, beat: (t * bpm) / 60, bar: (t * bpm) / 240 },
+      reserved = new Set([...Object.keys(ev), 'v', 'lo', 'hi', 'pi', 'tau']),
+      sigName = new Map();
+    for (const n of nodes.values())
+      if (isMod(n)) {
+        const nm = exprName(n.name || NODE_TYPES[n.type].label);
+        if (nm && !reserved.has(nm) && !(nm in ev)) {
+          ev[nm] = this.vals.get(n.id) ?? 0;
+          sigName.set(n.id, nm);
+        }
+      }
+    this.ev = ev;
     // signals first, in wiring order: a signal that feeds another one is worked out before it
     const sigs = [],
       seenSig = new Set();
@@ -697,6 +821,7 @@ export class Runner {
       h.push(v);
       if (h.length > 120) h.shift();
     }
+    for (const [id, nm] of sigName) ev[nm] = this.vals.get(id) ?? 0;
     // which texture nodes do we need?
     const need = new Set(),
       roots = [];
@@ -769,30 +894,49 @@ export class Runner {
         this.res.set(id, ins[0] || null);
         continue;
       }
-      let rt = this.rts.get(id);
-      if (!rt) {
-        rt = eng.rt(W, H, { depth: !!def.depth });
-        this.rts.set(id, rt);
-      }
       let st = this.states.get(id);
       if (!st) this.states.set(id, (st = {}));
-      const P = this.effective(n, def);
+      // the Common page: Lock keeps the picture the node had when it was locked
+      const com = n.type === 'output' ? null : n.com;
+      if (!com?.lock && st.tmps?.__lock) {
+        eng.free(st.tmps.__lock);
+        delete st.tmps.__lock;
+      }
+      if (com?.lock && st.tmps?.__lock) {
+        this.res.set(id, st.tmps.__lock);
+        continue;
+      }
+      // ...and the node can draw at its own size and pixel format
+      const [w, h] = nodeSize(com, W, H),
+        fmt = com?.fmt | 0;
+      let rt = this.rts.get(id);
+      if (!rt || rt.w !== w || rt.h !== h || (rt.fmt | 0) !== fmt) {
+        eng.free(rt);
+        rt = eng.rt(w, h, { depth: !!def.depth, eightBit: fmt === 1, f32: fmt === 2 });
+        rt.fmt = fmt;
+        this.rts.set(id, rt);
+      }
+      if (st.sw && (st.sw !== w || st.sh !== h)) this.regrow(st, w, h);
+      st.sw = w;
+      st.sh = h;
+      const P = this.effective(n, def, h);
       const mk = P.wh_area | 0;
       const wet = P.wet !== undefined && (P.wet < 0.999 || mk > 0) && ins[0] && !def.depth;
       const gb = !!def.genBlend && !!ins[0] && (P.gmode | 0) > 0;
       let tgt = rt;
       if (wet || gb) {
         st.tmps = st.tmps || {};
-        tgt = st.tmps.__wet || (st.tmps.__wet = eng.rt(W, H));
+        tgt = st.tmps.__wet || (st.tmps.__wet = eng.rt(w, h));
       }
       // Ray-traced shapes take one sample per pixel, so their outlines come out stepped. Those nodes
       // draw into a scratch picture first and have their edges smoothed on the way to the output.
       let draw = tgt;
       if (def.smooth) {
         st.tmps = st.tmps || {};
-        draw = st.tmps.__raw || (st.tmps.__raw = eng.rt(W, H));
+        draw = st.tmps.__raw || (st.tmps.__raw = eng.rt(w, h));
       }
-      const ctx = this.ctxFor(def, n, P, ins, draw, st, t, W, H);
+      const ctx = this.ctxFor(def, n, P, ins, draw, st, t, w, h);
+      const t0 = performance.now();
       try {
         if (def.render) def.render(ctx);
         else ctx.run('main');
@@ -802,8 +946,8 @@ export class Runner {
           if (mk === 7) {
             // finger-painted area: a persistent mask that fingers on the output screen draw into
             st.tmps = st.tmps || {};
-            st.tmps.pa = st.tmps.pa || eng.rt(W, H);
-            st.tmps.pb = st.tmps.pb || eng.rt(W, H);
+            st.tmps.pa = st.tmps.pa || eng.rt(w, h);
+            st.tmps.pb = st.tmps.pb || eng.rt(w, h);
             const T = st.tmps;
             const fs = fingers(this.app, t, false);
             const dtp = Math.min(0.1, dt || 0.016);
@@ -812,8 +956,8 @@ export class Runner {
               PAINTFRAG,
               T.pb,
               {
-                uRes: [W, H],
-                uAspect: W / H,
+                uRes: [w, h],
+                uAspect: w / h,
                 uTime: t,
                 uHas: [0, 0],
                 ...fingerUniforms(fs),
@@ -832,8 +976,8 @@ export class Runner {
             WETFRAG,
             rt,
             {
-              uRes: [W, H],
-              uAspect: W / H,
+              uRes: [w, h],
+              uAspect: w / h,
               uTime: t,
               uHas: [1, 0],
               uWet: P.wet,
@@ -851,8 +995,19 @@ export class Runner {
             { uIn0: ins[0].tex, uIn1: tgt.tex, uIn2: paint ? paint.tex : undefined },
           );
         }
-        if (gb) eng.pass('genblend', GENFRAG, rt, { uRes: [W, H], uMode: P.gmode | 0, uAmt: P.gamt }, { uIn0: ins[0].tex, uIn1: tgt.tex });
-        this.res.set(id, this.applyAddons(n, rt, ins, t, W, H));
+        if (gb) eng.pass('genblend', GENFRAG, rt, { uRes: [w, h], uMode: P.gmode | 0, uAmt: P.gamt }, { uIn0: ins[0].tex, uIn1: tgt.tex });
+        let res = this.applyAddons(n, rt, ins, t, w, h);
+        if (com?.filt | 0 || res.filt) eng.filter(res, com?.filt | 0);
+        if (com?.lock) {
+          // the first frame after Lock is turned on: keep this picture
+          const L = ((st.tmps = st.tmps || {}).__lock = eng.rt(res.w, res.h, { eightBit: !!res.eightBit, f32: !!res.f32 }));
+          eng.copy(res, L);
+          res = L;
+        }
+        this.res.set(id, res);
+        const ms = performance.now() - t0,
+          was = this.cook.get(id);
+        this.cook.set(id, was == null ? ms : was * 0.9 + ms * 0.1);
       } catch (e) {
         console.error('[flux]', def.type, e);
         this.errors.add(id);

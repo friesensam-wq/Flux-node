@@ -132,6 +132,13 @@ const editor = new Editor({
       $('#empty').hidden = !empty;
     },
     live: () => persist(),
+    // what the Common page shows about a node: the picture it last made and how long that took
+    nodeInfo: n => {
+      const r = runner.res.get(n.id) || runner.rts.get(n.id);
+      if (!r) return null;
+      const fmt = r.eightBit ? '8-bit' : r.f32 ? '32-bit float' : eng.floatOK ? '16-bit float' : '8-bit';
+      return { w: r.w, h: r.h, fmt, ms: runner.cook.get(n.id) };
+    },
     action: handleAction,
     pack: n => {
       const r = packChain(editor.graph, n.id);

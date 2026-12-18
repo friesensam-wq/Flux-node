@@ -69,10 +69,12 @@ async function page(b, url, opts = {}) {
   if (init) await ctx.addInitScript(init); // runs before the app's own scripts
   const p = await ctx.newPage();
   p.errs = [];
+  // ("OpenGL error checking is disabled" is logged by the test browser's GPU process the first time a text
+  // field takes focus; like the GPU stall notes it says nothing about the page)
   p.on('console', m => {
     if (
       (m.type() === 'error' || m.type() === 'warning') &&
-      !/GPU stall|GL Driver|Failed to load resource|Automatic fallback to software/.test(m.text())
+      !/GPU stall|GL Driver|Failed to load resource|Automatic fallback to software|OpenGL error checking is disabled/.test(m.text())
     )
       p.errs.push(m.text().slice(0, 300));
   });
@@ -3397,6 +3399,251 @@ async function page(b, url, opts = {}) {
         .then(h => h.jsonValue())
         .catch(() => 0);
       ok(n > 0, '3D scan is back after reload');
+      ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
+      await p.ctx.close();
+    }
+
+    if (!only || only === 'td') {
+      console.log('TouchDesigner families, setting pages, the Common page and formulas');
+      const p = await page(b, url, { viewport: { width: 1280, height: 900 } });
+      const r = await p.evaluate(async () => {
+        const f = window.__flux,
+          g = f.graph,
+          eng = f.runner.eng,
+          gl = eng.gl,
+          res = {};
+        const { NODE_TYPES, NODE_LIST } = await import('./js/nodes.js');
+        const { famOf, hasCommon } = await import('./js/kit.js');
+        const { Graph } = await import('./js/graph.js');
+        const { slim } = await import('./js/share.js');
+        // every node has a family, in TouchDesigner's terms
+        const fams = {};
+        for (const d of NODE_LIST) fams[famOf(d)] = (fams[famOf(d)] || 0) + 1;
+        res.fams = fams;
+        res.famOf = {
+          render: famOf(NODE_TYPES.g3render),
+          cam: famOf(NODE_TYPES.g3cam),
+          sphere: famOf(NODE_TYPES.g3sphere),
+          lfo: famOf(NODE_TYPES.lfo),
+        };
+        const clear = () => {
+          for (const id of [...g.nodes.keys()]) g.remove(id);
+          f.runner.errors.clear();
+        };
+        const run = (k = 1, vis = new Set()) => {
+          for (let i = 0; i < k; i++) {
+            g.previewCap = null;
+            f.runner.frame(1 / 30, vis);
+          }
+        };
+        g.cfg.height = 360;
+        g.cfg.aspect = '16:9';
+        // the Common page: a node draws at its own size and pixel format, and its picture still fills the frame downstream
+        clear();
+        const noise = g.add('glsl', { params: { code: 'void main(){ fragColor=vec4(vUv,fract(uTime),1.); }' } }),
+          out = g.add('output');
+        g.connect(noise.id, out.id, 0);
+        run(2);
+        const { W, H } = g.size();
+        const sizeOf = n => {
+          const t = f.runner.rts.get(n.id);
+          return t ? [t.w, t.h] : null;
+        };
+        res.size0 = sizeOf(noise);
+        noise.com = { res: 1 };
+        run();
+        res.half = sizeOf(noise);
+        noise.com = { res: 5, w: 320, h: 200 };
+        run();
+        res.custom = sizeOf(noise);
+        res.outSize = [f.runner.res.get(out.id)?.w, f.runner.res.get(out.id)?.h];
+        noise.com = { fmt: 1 };
+        run();
+        res.eight = !!f.runner.rts.get(noise.id)?.eightBit && sizeOf(noise)[0] === W;
+        noise.com = { fmt: 2 };
+        run();
+        res.f32 = { asked: true, got: !!f.runner.rts.get(noise.id)?.f32, can: !!eng.f32OK };
+        noise.com = { filt: 1 };
+        run();
+        res.nearest = f.runner.res.get(noise.id)?.filt === 1;
+        noise.com = undefined;
+        run();
+        res.back = { size: sizeOf(noise), filt: f.runner.res.get(noise.id)?.filt | 0, fmt: f.runner.rts.get(noise.id)?.fmt | 0 };
+        // Lock keeps the picture while time goes on; unlocking lets it move again
+        const read = () => [...eng.readSmall(f.runner.res.get(out.id), 8, 8, {})];
+        const diff = (a, b2) => a.reduce((s, v, i) => s + Math.abs(v - b2[i]), 0) / a.length;
+        noise.com = { lock: true };
+        run();
+        const l0 = read();
+        run(7);
+        const l1 = read();
+        noise.com = undefined;
+        run(7);
+        const l2 = read();
+        res.lock = { held: diff(l0, l1), moved: diff(l1, l2) };
+        // the cook time is measured for the Common page
+        res.cook = f.runner.cook.get(noise.id);
+        // formulas on sliders: a constant, the time, and a signal by its name
+        clear();
+        const lfo = g.add('lfo', { name: 'Wobble' }),
+          bl = g.add('blur'),
+          o2 = g.add('output');
+        g.connect(bl.id, o2.id, 0);
+        // (a setting counted in pixels is scaled to the frame afterwards, so test one that is not)
+        const def = NODE_TYPES.blur,
+          rp = def.params.find(q => q.t === 'range' && q.unit !== 'px');
+        bl.exprs = { [rp.k]: 'lo + (hi-lo)*0.25' };
+        run();
+        const P1 = f.runner.effective(bl, def)[rp.k];
+        bl.exprs = { [rp.k]: 'mix(lo,hi,fract(t))' };
+        run();
+        const a1 = f.runner.effective(bl, def)[rp.k];
+        run(5);
+        const a2 = f.runner.effective(bl, def)[rp.k];
+        bl.exprs = { [rp.k]: 'mix(lo,hi,wobble)' };
+        run(3);
+        const sig = f.runner.vals.get(lfo.id),
+          w1 = f.runner.effective(bl, def)[rp.k];
+        bl.exprs = { [rp.k]: 'this is not ((( a formula' };
+        run();
+        const bad = f.runner.effective(bl, def)[rp.k];
+        res.expr = {
+          quarter: +(P1 - (rp.min + (rp.max - rp.min) * 0.25)).toFixed(5),
+          moves: Math.abs(a2 - a1) > 1e-6,
+          sig: Math.abs(w1 - (rp.min + (rp.max - rp.min) * sig)) < (rp.max - rp.min) * 0.02,
+          badKeepsValue: bad === bl.params[rp.k],
+        };
+        // both survive a save, a reload and a share link; a formula on something that is not a slider is dropped
+        bl.exprs = { [rp.k]: 'v*0.5', nope: '1+1' };
+        bl.com = { res: 2, lock: true };
+        const back = Graph.from(JSON.parse(JSON.stringify(g.toJSON())));
+        const bl2 = back.nodes.get(bl.id);
+        const sl = slim(g.toJSON()).nodes.find(n => n.id === bl.id);
+        res.saved = { exprs: bl2.exprs, com: bl2.com, share: !!sl.com && sl.exprs?.[rp.k] === 'v*0.5' };
+        // every picture node draws at a quarter of the frame without an error
+        const failed = [];
+        let tried = 0;
+        for (const d of NODE_LIST) {
+          if (!hasCommon(d)) continue;
+          tried++;
+          clear();
+          const n = g.add(d.type),
+            o = g.add('output');
+          g.connect(n.id, o.id, 0);
+          n.com = { res: 2 };
+          while (gl.getError()) {}
+          run(2);
+          const t = f.runner.rts.get(n.id);
+          if (f.runner.errors.size || gl.getError() || !t || t.w !== Math.round(W / 4)) failed.push(d.type);
+        }
+        res.quarter = { tried, failed };
+        return res;
+      });
+      ok(
+        r.fams.TOP > 100 && r.fams.CHOP > 20 && r.fams.SOP > 20 && r.fams.POP > 20 && r.fams.MAT >= 1 && r.fams.COMP >= 3,
+        'every node belongs to a TouchDesigner family ' + JSON.stringify(r.fams),
+      );
+      ok(
+        r.famOf.render === 'TOP' && r.famOf.cam === 'COMP' && r.famOf.sphere === 'SOP' && r.famOf.lfo === 'CHOP',
+        'Render 3D is a TOP, Camera a COMP, Sphere a SOP, LFO a CHOP',
+      );
+      ok(
+        r.half[0] === r.size0[0] / 2 && r.half[1] === r.size0[1] / 2 && r.custom[0] === 320 && r.custom[1] === 200,
+        `Resolution: a node draws at half size or at its own size (${r.size0} → ${r.half} → ${r.custom})`,
+      );
+      ok(r.outSize[0] === r.size0[0], 'downstream, the frame stays the project size');
+      ok(r.eight && (r.f32.got || !r.f32.can), 'Pixel format: 8-bit and 32-bit float pictures ' + JSON.stringify(r.f32));
+      ok(
+        r.nearest && r.back.filt === 0 && r.back.fmt === 0 && r.back.size[0] === r.size0[0],
+        'Smoothness: hard pixels, and back to the defaults ' + JSON.stringify(r.back),
+      );
+      ok(
+        r.lock.held < 0.5 && r.lock.moved > 2,
+        'Lock keeps the picture while time goes on, and unlocking lets it move ' + JSON.stringify(r.lock),
+      );
+      ok(Number.isFinite(r.cook), 'each node’s draw time is measured for its Common page');
+      ok(
+        r.expr.quarter === 0 && r.expr.moves && r.expr.sig && r.expr.badKeepsValue,
+        'a slider takes a formula: a value, the time, a signal by name; a bad one is ignored ' + JSON.stringify(r.expr),
+      );
+      ok(
+        r.saved.exprs && Object.keys(r.saved.exprs).length === 1 && r.saved.com?.res === 2 && r.saved.com?.lock === true && r.saved.share,
+        'formulas and Common settings survive a save and a share link ' + JSON.stringify(r.saved),
+      );
+      ok(
+        r.quarter.tried > 100 && r.quarter.failed.length === 0,
+        `all ${r.quarter.tried} picture nodes draw at a quarter size` + (r.quarter.failed.length ? ': ' + r.quarter.failed.join(', ') : ''),
+      );
+      // the inspector: pages from the groups, a Common page, and the formula box
+      const ui = await p.evaluate(async () => {
+        const f = window.__flux,
+          g = f.graph;
+        for (const id of [...g.nodes.keys()]) g.remove(id);
+        g.add('output', { x: 800 });
+        const ss = g.add('soundspots', { x: 100 });
+        f.editor.sync();
+        f.editor.select(ss.id);
+        f.editor.renderInspector();
+        const tabs = [...document.querySelectorAll('#inspector .insp-page-tab')].map(t => t.textContent);
+        const shownPages = () => [...document.querySelectorAll('#inspector .insp-page')].filter(d => !d.hidden).map(d => d.dataset.page);
+        const before = shownPages();
+        document.querySelector('#inspector .insp-page-tab[data-page="Common"]').click();
+        const after = shownPages();
+        const common = !!document.querySelector('#inspector .insp-page[data-page="Common"] select');
+        // a signal without groups shows no tabs
+        const lf = g.add('lfo', { x: 100, y: 300 });
+        f.editor.sync();
+        f.editor.select(lf.id);
+        f.editor.renderInspector();
+        const lfoTabs = document.querySelectorAll('#inspector .insp-page-tab').length;
+        // the same type opens on the page last used
+        f.editor.select(ss.id);
+        f.editor.renderInspector();
+        const remembered = shownPages();
+        return { tabs, before, after, common, lfoTabs, remembered };
+      });
+      ok(
+        ui.tabs.length >= 4 && ui.tabs.at(-1) === 'Common',
+        'settings show as pages, one tab per group, then Common: ' + ui.tabs.join(' | '),
+      );
+      ok(ui.before.length === 1 && ui.after.length === 1 && ui.after[0] === 'Common' && ui.common, 'a tab shows just its page');
+      ok(ui.lfoTabs === 0 && ui.remembered[0] === 'Common', 'a node with one page has no tabs, and a type reopens on its last page');
+      // the formula box: typing a formula saves it, a broken one is refused with a note
+      await p.evaluate(() => document.querySelector('#inspector .insp-page-tab')?.click());
+      await p.click('#inspector .insp-page:not([hidden]) .expr-btn >> nth=0');
+      await p.fill('#inspector .expr-in', 'v + 0.1*sin(t)');
+      await p.press('#inspector .expr-in', 'Enter');
+      await p.waitForTimeout(100);
+      const ex1 = await p.evaluate(() => {
+        const n = [...window.__flux.graph.nodes.values()].find(n => n.type === 'soundspots');
+        return { ex: n.exprs, on: !!document.querySelector('#inspector .expr-btn.on') };
+      });
+      await p.fill('#inspector .expr-in', 'sin(');
+      await p.press('#inspector .expr-in', 'Enter');
+      await p.waitForTimeout(100);
+      const ex2 = await p.evaluate(() => {
+        const n = [...window.__flux.graph.nodes.values()].find(n => n.type === 'soundspots');
+        return { ex: n.exprs, bad: !!document.querySelector('#inspector .expr-note.bad') };
+      });
+      ok(ex1.on && ex1.ex && Object.values(ex1.ex)[0] === 'v + 0.1*sin(t)', 'the ƒ box saves a formula on its slider');
+      ok(
+        ex2.bad && Object.values(ex2.ex || {})[0] === 'v + 0.1*sin(t)',
+        'a broken formula is refused with a note, and the last good one stays',
+      );
+      // the Add menu: a tab per family, and picking one lists only that family
+      await p.click('#add-node');
+      await p.waitForTimeout(200);
+      const menu = await p.evaluate(() => {
+        const tabs = [...document.querySelectorAll('#menu .menu-tab')].map(t => t.textContent);
+        document.querySelector('#menu .menu-tab[data-fam="SOP"]')?.click();
+        const fams = [...new Set([...document.querySelectorAll('#menu .menu-item .menu-fam')].map(s => s.textContent))];
+        return { tabs, fams };
+      });
+      ok(
+        menu.tabs[0] === 'All' && ['TOP', 'CHOP', 'SOP', 'POP', 'MAT', 'COMP'].every(t => menu.tabs.includes(t)),
+        'the Add menu has a tab per family: ' + menu.tabs.join(' '),
+      );
+      ok(menu.fams.length === 1 && menu.fams[0] === 'SOP', 'picking a family lists only its nodes: ' + menu.fams.join(','));
       ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
       await p.ctx.close();
     }
