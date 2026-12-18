@@ -638,6 +638,17 @@ async function page(b, url, opts = {}) {
         const noteOf = n => popStatus.get(g.nodes.get(n.id))?.note || '';
         const dist = (P, a, c) => Math.hypot(P[c * 3] - P[a * 3], P[c * 3 + 1] - P[a * 3 + 1], P[c * 3 + 2] - P[a * 3 + 2]);
         const res = {};
+        // a picture plugged straight into Cloth 3D becomes the cloth: a flag printed with the picture
+        {
+          clear();
+          const pic = g.add('glsl', { params: { code: 'void main(){ fragColor=vec4(vUv,.5,1.); }' } }),
+            cl = g.add('g3cloth');
+          const wired = g.connect(pic.id, cl.id, 0);
+          g.viewId = cl.id;
+          run(3);
+          const it = items(cl)[0];
+          res.picin = { wired, printed: !!it?.mat?.tex, note: noteOf(cl), refusedBelow: !!g.whyNot(pic.id, cl.id, 1) };
+        }
         // a tool that reshapes a moved cloth must not frame the cloth's old, unmoved box
         {
           const { sceneBounds } = await import('./js/geo/core.js');
@@ -879,6 +890,10 @@ async function page(b, url, opts = {}) {
         return res;
       });
       const d = r.drop;
+      ok(
+        r.picin.wired && r.picin.printed && r.picin.note === '' && r.picin.refusedBelow,
+        `Cloth: a picture plugged straight in flies as a flag printed with it (${JSON.stringify(r.picin)})`,
+      );
       ok(
         Math.abs(r.reframe.twisted - r.reframe.moved) < 0.5 && r.reframe.moved > 3,
         `Cloth: a twist after a Transform 3D frames the cloth where it was moved to (${JSON.stringify(r.reframe)})`,

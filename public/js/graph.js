@@ -238,7 +238,7 @@ export class Graph {
     if (pin?.includes(slot) && !makesParticles(a.type))
       return 'That port takes particles, not a picture. To turn a picture into particles, wire it into a Picture emitter (Particles · Emitters) and the emitter into this node. Particles can feed effects, but effects can’t feed particles directly.';
     const gin = NODE_TYPES[b.type]?.geoIn;
-    if (gin?.includes(slot) && !makesGeo(a.type))
+    if (gin?.includes(slot) && !makesGeo(a.type) && !NODE_TYPES[b.type]?.picIn?.includes(slot))
       return 'That port takes 3D objects, not a picture. Start from a 3D shape such as Sphere or Box (3D build). To show a picture on a 3D object, plug it into the second port of a Material node.';
     return null;
   }

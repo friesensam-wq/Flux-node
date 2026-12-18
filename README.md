@@ -87,7 +87,7 @@ link that opens live for anyone. Everything runs on the device with WebGL 2; not
     - **Delay**: they follow the others a little behind, springing past and wobbling back.
 
     Looks: Effector wave, Sound city, Picture in cubes.
-  - **Cloth and rope** (`js/packs/cloth-3d.js`). Cloth 3D turns a shape (a Grid works best) into cloth that hangs from
+  - **Cloth and rope** (`js/packs/cloth-3d.js`). Cloth 3D turns a shape (a Grid works best), or a picture plugged straight in, into cloth that hangs from
     an edge, two corners, its middle or all round, flaps and billows in gusty, swirling wind, falls and drapes over the
     objects plugged into its second port, and lands on the floor. Rope 3D does the same for a line: it sags between its
     ends, swings, blows about, falls over things, or follows your finger, and with "keeps the line's own bends" a

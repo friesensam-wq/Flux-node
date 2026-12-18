@@ -639,6 +639,19 @@ function substeps(dt, fine) {
 
 // ---------------------------------------------------------------- Cloth 3D
 const FLAG = { mesh: grid(3, 2, 30, 20, true), xf: I4(), mat: { kind: 0, col: [0.9, 0.22, 0.3], rough: 0.75, metal: 0, emit: 0 } };
+// a picture plugged straight in: a flag as wide as the picture is, 2 high, with the picture on it
+function picFlag(st, pic) {
+  const a = Math.min(3, Math.max(0.33, pic.w / Math.max(1, pic.h))),
+    k = a.toFixed(2);
+  if (st.picKey !== k) {
+    st.picKey = k;
+    st.picMesh = grid(2 * a, 2, Math.round(Math.min(40, 20 * a)), 20, true);
+  }
+  return {
+    ...emptyScene(),
+    items: [{ mesh: st.picMesh, xf: I4(), mat: { kind: 0, col: [1, 1, 1], rough: 0.8, metal: 0, emit: 0, tex: pic.tex } }],
+  };
+}
 const PINS = [
   'Its top edge',
   'Its left edge, like a flag',
@@ -747,8 +760,10 @@ add({
   type: 'g3cloth',
   label: 'Cloth 3D',
   inputs: 2,
-  inputNames: ['cloth (a Grid works best)', 'things it falls on (optional)'],
+  inputNames: ['cloth: a Grid (works best), any shape, or a picture to fly as a flag', 'things it falls on (optional)'],
   geoIn: [0, 1],
+  // a picture in the first port becomes the cloth itself: a flag the picture's shape, printed with it
+  picIn: [0],
   notes: CLOTH_NOTES,
   desc: 'Turns a shape into cloth: it hangs from an edge or a corner, flaps and billows in the wind, falls and drapes over the objects plugged into its second port, and lands on the floor. Drag a finger across the screen to pull it about. A Grid makes the best cloth; finer grids fold more softly.',
   params: [
@@ -777,7 +792,8 @@ add({
   render(c) {
     const P = c.P,
       st = c.state,
-      g = sceneOf(c.ins[0]),
+      pic = !sceneOf(c.ins[0]) && c.ins[0]?.tex ? c.ins[0] : null,
+      g = pic ? picFlag(st, pic) : sceneOf(c.ins[0]),
       g2 = sceneOf(c.ins[1]),
       // (smoke from Smoke 3D passes through: it is no sheet)
       sheet = it => it.mesh && !it.vol,
