@@ -986,6 +986,17 @@ const EFFECTOR_NOTES = {
     'no picture · plug one into port 2',
     'The field is set to follow a picture, and nothing is plugged into the second port, so it reaches no clones.',
   ],
+  picunused: [
+    'picture in port 2 unused · see Field',
+    'A picture is plugged into the second port, but the field isn’t set to follow it, so it does nothing yet. Set Field to “Where the picture in port 2 is bright”.',
+  ],
+};
+// One tap fixes the commonest mix-up: a shape wired straight into an effector, which has no clones to change.
+// Shown only while that is the case; main.js puts the Cloner in.
+const ADD_CLONER = {
+  id: 'addcloner',
+  label: 'Put a Cloner in front of it',
+  when: n => popStatus.get(n)?.note === 'noclones',
 };
 // d: { field: the field it starts with, or undefined for none; params; per(x, A, k, w, idx, count, mb, P, g), where
 //      mb is the box round the object in its own frame (lo, hi) and g counts every clone of every set;
@@ -996,6 +1007,7 @@ function effector(d) {
     inputNames: d.field !== undefined ? ['clones', 'picture for the field (optional)'] : ['clones'],
     geoIn: [0],
     ...d,
+    actions: [ADD_CLONER, ...(d.actions || [])],
     notes: { ...EFFECTOR_NOTES, ...(d.notes || {}) },
     params: d.field !== undefined ? [...d.params, ...FIELD_PARAMS(d.field)] : d.params,
     render: c => runEffector(c, d),
@@ -1022,7 +1034,9 @@ function runEffector(c, d) {
     st.res = workClones(c, d, g, sets, P, dt);
   }
   const res = st.res;
-  note(c, res.note);
+  // a picture plugged into port 2 does nothing until the field is set to follow it: say so on the card
+  const unused = d.field !== undefined && (P.field | 0) !== 6 && !!c.ins[1];
+  note(c, res.note || (unused ? 'picunused' : ''));
   const items = g.items.map((it, i) => (res.out.has(i) ? { ...it, xf: I4(), ...res.out.get(i) } : it));
   show(c, { ...g, items, fingerBusy: !!(g.fingerBusy || res.finger) }, P.fshow && isShape(P) ? res.gizmo : null);
 }

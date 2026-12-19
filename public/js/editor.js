@@ -1192,9 +1192,11 @@ export class Editor {
       name,
       h('p', { class: 'insp-desc', text: def.desc }),
     );
-    if (def.actions) {
+    // an action with `when` shows only while it applies (an effector's Put a Cloner in front of it)
+    const acts = (def.actions || []).filter(a => !a.when || a.when(n));
+    if (acts.length) {
       const row = h('div', { class: 'insp-actions' });
-      for (const a of def.actions)
+      for (const a of acts)
         row.append(
           h('button', {
             class: 'btn',

@@ -609,6 +609,52 @@ async function page(b, url, opts = {}) {
       ok(r.copyColours > 0.8, `Copy 3D after a Cloner keeps the clones' colours (${r.copyColours})`);
       ok(r.matFollows, 'a cached 3D tool after a Material follows the Material when it changes');
       ok(r.glErr === 0 && r.rendered, `Cloner and effectors draw through Render 3D with no GL error (${r.glErr})`);
+      // a shape wired straight into an effector: one tap on its button puts a Cloner in between, through the real inspector
+      const fix = await p.evaluate(async () => {
+        const f = window.__flux,
+          g = f.graph;
+        const { popStatus } = await import('./js/pops/core.js');
+        for (const id of [...g.nodes.keys()]) g.remove(id);
+        const box = g.add('g3box', { x: 0, y: 0 }),
+          look = g.add('g3efflook', { x: 300, y: 0 }),
+          pic = g.add('media', { x: 0, y: 300 });
+        g.connect(box.id, look.id, 0);
+        g.viewId = look.id;
+        const run = (k = 3) => {
+          for (let i = 0; i < k; i++) f.runner.frame(1 / 30, new Set());
+        };
+        const noteOf = n => popStatus.get(g.nodes.get(n.id))?.note || '';
+        const btn = () => document.querySelector('button[data-action="addcloner"]');
+        f.editor.sync();
+        run();
+        f.editor.select(look.id);
+        const out = { before: noteOf(look), shown: !!btn() };
+        btn()?.click();
+        await new Promise(r => setTimeout(r, 100));
+        const cl = [...g.nodes.values()].find(n => n.type === 'g3clone');
+        run();
+        out.wired = !!cl && look.inputs[0] === cl.id && cl.inputs[0] === box.id;
+        out.moved = look.x - cl?.x;
+        out.copies = (f.runner.res.get(look.id)?.geo?.items || []).reduce((t, it) => t + (it.inst ? it.inst.length / 16 : 0), 0);
+        out.after = noteOf(look);
+        out.gone = !btn();
+        // a picture in port 2 is said to be unused until the field follows it
+        g.connect(pic.id, look.id, 1);
+        run();
+        out.unused = noteOf(look);
+        look.params.field = 6;
+        run();
+        out.used = noteOf(look);
+        return out;
+      });
+      ok(
+        fix.before === 'noclones' && fix.shown && fix.wired && fix.moved > 150 && fix.copies > 1 && fix.after === '' && fix.gone,
+        `Effector: a shape wired straight in shows Put a Cloner in front of it, and one tap wires one in (${JSON.stringify(fix)})`,
+      );
+      ok(
+        fix.unused === 'picunused' && fix.used === '',
+        `Effector: a picture in port 2 is said to be unused until the field follows it (${fix.unused} → ${fix.used || 'none'})`,
+      );
       ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
       await p.ctx.close();
     }

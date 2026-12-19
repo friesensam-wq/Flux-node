@@ -1,7 +1,7 @@
 import { SCANS, parseScan, spacingOf } from './scan.js';
 import { MODELS, parseModel } from './geo/models.js';
 import { putFile, getFile, delFile, allKeys, newKey } from './store.js';
-import { popStatusVer } from './pops/core.js';
+import { popStatus, popStatusVer } from './pops/core.js';
 import { Engine } from './engine.js';
 import { Graph, Runner, History, ASPECTS, innerOf } from './graph.js';
 import { Editor, NODE_W } from './editor.js';
@@ -467,6 +467,18 @@ async function handleAction(n, id) {
           if (/NotAllowed|AbortError/i.test(e.name)) return toast('Screen sharing was cancelled.');
           throw e;
         }
+    } else if (id === 'addcloner') {
+      // An effector with no clones to change: put a Cloner between it and whatever feeds it. The Cloner takes the
+      // effector's place on the map and the effector steps to the right, so the chain still reads left to right.
+      const src = n.inputs[0],
+        cl = graph.add('g3clone', { x: n.x, y: n.y });
+      n.x += NODE_W + 44;
+      if (src != null) graph.connect(src, cl.id, 0);
+      graph.connect(cl.id, n.id, 0);
+      popStatus.set(n, { demo: false, note: '' });
+      editor.sync();
+      commit();
+      toast('Cloner added. It makes the copies, and this node works on them.');
     } else if (NODE_TYPES[n.type]?.onAction) {
       // a node that handles its own buttons (Button)
       const msg = NODE_TYPES[n.type].onAction(n, id);
@@ -1419,6 +1431,9 @@ function frame(now) {
   if (popStatusVer !== lastPopVer) {
     lastPopVer = popStatusVer;
     editor.refreshAll();
+    // a button that shows only while it applies (Put a Cloner in front of it) follows the node's note
+    const sn = editor.sel != null && graph.nodes.get(editor.sel);
+    if (sn && NODE_TYPES[sn.type]?.actions?.some(a => a.when)) editor.renderInspector();
   }
   frames++;
   if (now - fpsT > 700) {
