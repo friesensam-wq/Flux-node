@@ -1003,6 +1003,9 @@ const ADD_CLONER = {
 //      begin(c, P, info, dt) -> x, made once a frame; moving(P): changes by itself from frame to frame }
 function effector(d) {
   add({
+    // Effectors have their own category and shelf, but they still hand on a 3D scene, so they wire
+    // into anything a 3D build does: see GEO_CATS in kit.js.
+    cat: 'eff',
     inputs: d.field !== undefined ? 2 : 1,
     inputNames: d.field !== undefined ? ['clones', 'picture for the field (optional)'] : ['clones'],
     geoIn: [0],

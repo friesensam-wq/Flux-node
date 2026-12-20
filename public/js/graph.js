@@ -1,7 +1,7 @@
 // Graph model (nodes, cables, signal bindings) and the per-frame runner that evaluates it on the GPU.
 import { NODE_TYPES, composeFrag, HEADER } from './nodes.js';
 import { fingers, fingerUniforms } from './touch.js';
-import { hexRGB, isSigDef, paramsOf } from './kit.js';
+import { hexRGB, isGeoDef, isSigDef, paramsOf } from './kit.js';
 import { compileExpr } from './expr.js';
 // Shown to any effect node that has nothing plugged in, so it never looks like a black box: a neon figure with colour and detail to chew on.
 const DEMOFRAG =
@@ -217,8 +217,8 @@ export const blockJSON = n => ({ exposed: (n.block?.exposed || []).map(e => ({ .
 const POP_OUT = new Set(['popsys', 'popemit', 'popforce', 'popshade', 'poprender']);
 const POP_WRAPPERS = new Set(['block', 'blockin', 'loopin', 'loopout', 'nullpic', 'cachepic']);
 const makesParticles = type => POP_OUT.has(NODE_TYPES[type]?.cat) || POP_WRAPPERS.has(type);
-// 3D build nodes hand each other a 3D scene; the wrappers pass whatever they are given straight on.
-const makesGeo = type => NODE_TYPES[type]?.cat === 'geo' || POP_WRAPPERS.has(type);
+// 3D build nodes and effectors hand each other a 3D scene; the wrappers pass whatever they are given straight on.
+const makesGeo = type => isGeoDef(NODE_TYPES[type]) || POP_WRAPPERS.has(type);
 
 export class Graph {
   constructor() {
@@ -298,9 +298,13 @@ export class Graph {
     const pin = NODE_TYPES[b.type]?.popIn;
     if (pin?.includes(slot) && !makesParticles(a.type))
       return 'That port takes particles, not a picture. To turn a picture into particles, wire it into a Picture emitter (Particles · Emitters) and the emitter into this node. Particles can feed effects, but effects can’t feed particles directly.';
+    // A 3D port used to refuse a picture. Now anything goes in: a picture wired into one becomes a flat
+    // card with the picture on it (see pictureCard in geo/core.js), so a clip or an effect chain can be
+    // cloned, placed and lit like any other object. A particle stream is the one thing that still can't:
+    // its texture holds raw positions, so it would draw as noise rather than as the spray you see.
     const gin = NODE_TYPES[b.type]?.geoIn;
-    if (gin?.includes(slot) && !makesGeo(a.type) && !NODE_TYPES[b.type]?.picIn?.includes(slot))
-      return 'That port takes 3D objects, not a picture. Start from a 3D shape such as Sphere or Box (3D build). To show a picture on a 3D object, plug it into the second port of a Material node.';
+    if (gin?.includes(slot) && makesParticles(a.type) && !makesGeo(a.type))
+      return 'That port takes 3D objects or a picture, not particles. Wire the particles into Render particles first, then this.';
     return null;
   }
   connect(src, dst, slot) {

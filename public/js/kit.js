@@ -72,6 +72,7 @@ export const CATS = {
   sim: { label: 'Organic & fluid', color: '#A8E85A' },
   d3: { label: '3D', color: '#C4A1FF' },
   geo: { label: '3D build', color: '#7FE3D2' },
+  eff: { label: 'Effectors', color: '#35BFA8' },
   popsys: { label: 'Particles · System', color: '#FFAE42' },
   popemit: { label: 'Particles · Emitters', color: '#FFC15E' },
   popforce: { label: 'Particles · Forces', color: '#FF9A3C' },
@@ -110,7 +111,8 @@ export const SHELVES = {
   choptool: ['CHOP', 'Filters & math'],
   sopshape: ['SOP', 'Shapes'],
   soptool: ['SOP', 'Shape tools'],
-  sopclone: ['SOP', 'Clone & effect'],
+  sopclone: ['SOP', 'Cloners'],
+  sopeff: ['SOP', 'Effectors'],
   sopphys: ['SOP', 'Physics'],
   popsys: ['POP', 'System'],
   popemit: ['POP', 'Emitters'],
@@ -149,11 +151,6 @@ const SHELF_BY_TYPE = {
   blockin: 'compblock',
   g3copy: 'sopclone',
   g3clone: 'sopclone',
-  g3effect: 'sopclone',
-  g3effrand: 'sopclone',
-  g3effsound: 'sopclone',
-  g3efflook: 'sopclone',
-  g3effdelay: 'sopclone',
   g3cloth: 'sopphys',
   g3rope: 'sopphys',
   g3smoke: 'sopphys',
@@ -166,6 +163,7 @@ const SHELF_BY_CAT = {
   detect: 'toptrack',
   sim: 'topsim',
   d3: 'top3d',
+  eff: 'sopeff',
   out: 'topout',
   mod: 'chopsrc',
   chop: 'choptool',
@@ -176,6 +174,11 @@ const SHELF_BY_CAT = {
   popshade: 'popshade',
   poprender: 'poprender',
 };
+// Both kinds of 3D-scene node: the builds that make shapes and copies ('geo') and the effectors that
+// reshape the copies a Cloner made ('eff'). Both hand on a 3D scene, so both wire into a 3D input.
+export const GEO_CATS = new Set(['geo', 'eff']);
+export const isGeoDef = def => GEO_CATS.has(def?.cat);
+
 export const shelfOf = d =>
   (d && (d.shelf || SHELF_BY_TYPE[d.type] || (d.cat === 'geo' ? (d.inputs ? 'soptool' : 'sopshape') : SHELF_BY_CAT[d.cat]))) || 'topfilt';
 export const famOf = d => SHELVES[shelfOf(d)][0];

@@ -476,7 +476,45 @@ export function baked(item) {
 
 // ---------------------------------------------------------------- scenes
 export const emptyScene = () => ({ items: [], lights: [], cam: null });
-export const sceneOf = rt => rt?.geo || null;
+
+// Anything can go into a 3D port. A picture wired into one becomes a flat card with the picture on it,
+// two units tall and as wide as the picture's shape, standing upright and facing the camera. So a clip,
+// a generator or a whole chain of effects can be cloned, placed, lit and swept by an effector like any
+// other object, instead of the wire being refused. One card mesh is kept per shape and reused, because
+// a mesh's id is what the renderer batches on: a fresh one each frame would rebuild the buffers.
+const CARDS = new Map();
+const cardMesh = aspect => {
+  const k = Math.min(16, Math.max(0.0625, Math.round(aspect * 50) / 50));
+  let m = CARDS.get(k);
+  if (!m) {
+    if (CARDS.size > 24) CARDS.clear();
+    m = grid(2 * k, 2, 1, 1, true);
+    m.open = true; // a card is seen from both sides
+    m.card = true;
+    CARDS.set(k, m);
+  }
+  return m;
+};
+export const pictureCard = rt => {
+  if (!rt || !rt.tex) return null;
+  const w = rt.w > 0 ? rt.w : 1,
+    h = rt.h > 0 ? rt.h : 1;
+  return {
+    items: [
+      {
+        mesh: cardMesh(w / h),
+        xf: I4(),
+        // kind 2 is the unlit, glowing surface, so the picture reads at its own brightness whether or
+        // not the scene has a light. Put a Material after the card to shade, roughen or tint it.
+        mat: { kind: 2, col: [1, 1, 1], rough: 1, metal: 0, emit: 1, tex: rt.tex, live: true },
+      },
+    ],
+    lights: [],
+    cam: null,
+  };
+};
+// A particle stream's texture holds raw positions, not a picture, so it never becomes a card.
+export const sceneOf = rt => rt?.geo || (rt && !rt.pop ? pictureCard(rt) : null);
 // Join several incoming scenes. The first camera found wins, as in a TouchDesigner render with one camera.
 export function mergeScenes(list) {
   const s = emptyScene();
