@@ -181,8 +181,25 @@ async function page(b, url, opts = {}) {
           );
           const ob = obj.parts[0].mesh.bounds;
           const model = { tris: obj.parts[0].mesh.t, tall: +(ob.hi[1] - ob.lo[1]).toFixed(3), fbx };
-          const refused = g.whyNot(pic.id, ren.id, 0),
-            picOk = !g.whyNot(pic.id, mat.id, 1);
+          // A picture in a 3D port is no longer refused: it becomes a flat card with the picture on it,
+          // so anything in the app can be cloned, placed and lit. A Material's picture port still takes one.
+          const cardOk = await (async () => {
+            const wired = g.connect(pic.id, ren.id, 0);
+            for (let i = 0; i < 3; i++) f.runner.frame(1 / 30, new Set());
+            const sc = f.runner.res.get(pic.id)?.geo;
+            const { sceneOf } = await import('./js/geo/core.js');
+            const card = sceneOf(f.runner.res.get(pic.id));
+            g.disconnect(ren.id, 0);
+            g.connect(c2.id, ren.id, 0);
+            return {
+              wired,
+              noScene: !sc, // the picture node itself still carries no scene of its own
+              items: card?.items.length ?? 0,
+              printed: !!card?.items[0]?.mat?.tex,
+              bothSides: !!card?.items[0]?.mesh?.open,
+            };
+          })();
+          const picOk = !g.whyNot(pic.id, mat.id, 1);
           // the tools: copies land on every point of a 5 x 5 grid, two subdivisions make 16 triangles of each,
           // and pushing out a box's six faces gives each a lid and four walls
           for (const id of [...g.nodes.keys()]) if (id !== out.id) g.remove(id);
@@ -222,7 +239,7 @@ async function page(b, url, opts = {}) {
             glErr,
             mid: at(4, 4),
             corner: at(0, 8),
-            refused,
+            cardOk,
             picOk,
           };
         }
@@ -307,8 +324,8 @@ async function page(b, url, opts = {}) {
         `3D model: an OBJ is read and sized to fit, and an FBX explains how to export a GLB (${JSON.stringify(g3.model).slice(0, 80)})`,
       );
       ok(
-        /3D objects/.test(g3.refused || '') && g3.picOk,
-        '3D build: a picture is refused by a 3D port, and taken by a Material’s picture port',
+        g3.cardOk.wired && g3.cardOk.noScene && g3.cardOk.items === 1 && g3.cardOk.printed && g3.cardOk.bothSides && g3.picOk,
+        `3D build: a picture in a 3D port becomes a two-sided card printed with it, and a Material’s picture port still takes one (${JSON.stringify(g3.cardOk)})`,
       );
       ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
       await p.ctx.close();
@@ -655,6 +672,33 @@ async function page(b, url, opts = {}) {
         fix.unused === 'picunused' && fix.used === '',
         `Effector: a picture in port 2 is said to be unused until the field follows it (${fix.unused} → ${fix.used || 'none'})`,
       );
+      // anything can be cloned: a picture wired into the Cloner's object port is copied as flat cards,
+      // each printed with it, and an effector afterwards moves them like any other clones
+      const cards = await p.evaluate(async () => {
+        const f = window.__flux,
+          g = f.graph;
+        for (const id of [...g.nodes.keys()]) g.remove(id);
+        const pic = g.add('glsl', { x: 0, y: 0, params: { code: 'void main(){ fragColor=vec4(1.,.2,.1,1.); }' } }),
+          cl = g.add('g3clone', { x: 300, y: 0, params: { layout: 0, nx: 5, ny: 1, nz: 5, gap: 1 } }),
+          ef = g.add('g3effect', { x: 600, y: 0, params: { field: 0, my: 4 } });
+        const why = g.whyNot(pic.id, cl.id, 0);
+        const wired = g.connect(pic.id, cl.id, 0);
+        g.connect(cl.id, ef.id, 0);
+        g.viewId = ef.id;
+        f.editor.sync();
+        for (let i = 0; i < 4; i++) f.runner.frame(1 / 30, new Set());
+        const it = (f.runner.res.get(ef.id)?.geo?.items || [])[0];
+        const inst = it?.inst || [];
+        const n = inst.length / 16;
+        // every clone is lifted by the effector: y sits in element 13 of each 4x4
+        let lifted = 0;
+        for (let k = 0; k < n; k++) if (inst[k * 16 + 13] > 3.9) lifted++;
+        return { why, wired, copies: n, printed: !!it?.mat?.tex, lifted };
+      });
+      ok(
+        cards.why === null && cards.wired && cards.copies === 25 && cards.printed && cards.lifted === 25,
+        `Cloner: a picture is cloned as cards printed with it, and an effector lifts them (${JSON.stringify(cards)})`,
+      );
       ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
       await p.ctx.close();
     }
@@ -695,7 +739,9 @@ async function page(b, url, opts = {}) {
           g.viewId = cl.id;
           run(3);
           const it = items(cl)[0];
-          res.picin = { wired, printed: !!it?.mat?.tex, note: noteOf(cl), refusedBelow: !!g.whyNot(pic.id, cl.id, 1) };
+          // Port 2 ("things it falls on") now takes a picture too: it becomes a flat card for the
+          // cloth to land on, the same card any 3D port makes of a picture.
+          res.picin = { wired, printed: !!it?.mat?.tex, note: noteOf(cl), takenBelow: !g.whyNot(pic.id, cl.id, 1) };
         }
         // a tool that reshapes a moved cloth must not frame the cloth's old, unmoved box
         {
@@ -939,8 +985,8 @@ async function page(b, url, opts = {}) {
       });
       const d = r.drop;
       ok(
-        r.picin.wired && r.picin.printed && r.picin.note === '' && r.picin.refusedBelow,
-        `Cloth: a picture plugged straight in flies as a flag printed with it (${JSON.stringify(r.picin)})`,
+        r.picin.wired && r.picin.printed && r.picin.note === '' && r.picin.takenBelow,
+        `Cloth: a picture plugged straight in flies as a flag printed with it, and one below is a card it lands on (${JSON.stringify(r.picin)})`,
       );
       ok(
         Math.abs(r.reframe.twisted - r.reframe.moved) < 0.5 && r.reframe.moved > 3,
