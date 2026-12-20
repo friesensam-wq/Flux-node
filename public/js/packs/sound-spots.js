@@ -275,7 +275,11 @@ export function stepSpots(s, P, snd, t, a = null) {
     if (sp.fid == null && (P.land | 0) === 1) {
       const on = pickFeature(s, P, sp.seed, sp, 0, sp);
       if (on) {
+        // go to the point at once, the way one that lands at birth does, rather than sliding across
+        // the frame from the pitch height it was floating at
         sp.fid = on.id;
+        sp.x = on.x;
+        sp.y = sp.ty = on.y;
         sp.z = on.z;
       }
     }
