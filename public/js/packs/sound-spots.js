@@ -269,6 +269,16 @@ export function stepSpots(s, P, snd, t, a = null) {
   }
   for (const sp of s.spots) {
     sp.age += dt;
+    // A target born before the picture's outline had been read found nothing to land on, and used to
+    // float at its pitch height for the rest of its life: the first sounds after a picture was plugged
+    // in never attached to the subject. Try again each frame until it lands.
+    if (sp.fid == null && (P.land | 0) === 1) {
+      const on = pickFeature(s, P, sp.seed, sp, 0, sp);
+      if (on) {
+        sp.fid = on.id;
+        sp.z = on.z;
+      }
+    }
     // a target on the picture stays on its point as the subject moves
     const q = sp.fid != null && s.feat ? s.feat.get(sp.fid) : null;
     if (q) {
