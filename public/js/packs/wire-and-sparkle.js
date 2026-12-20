@@ -681,6 +681,29 @@ add({
 });
 
 // ------------------------------------------------------------------ 3D dust
+// Drawn on the GPU as soft glowing specks; each takes its color from the picture right where it lands on screen.
+const DUST_VERT =
+  XFORM +
+  `
+uniform sampler2D uH; uniform float uTime; uniform float uBox; uniform float uDot; uniform float uDrift; uniform float uSwirl;
+uniform float uMode; uniform vec3 uCol; uniform float uAlpha; uniform vec2 uRes;
+out vec3 vCol; out float vA;
+vec3 hsv(vec3 c){ vec3 p=abs(fract(c.xxx+vec3(1.,2./3.,1./3.))*6.-3.); return c.z*mix(vec3(1.),clamp(p-1.,0.,1.),c.y); }
+void main(){ float k=float(gl_VertexID); vec2 s=vec2(k*.618,k*.377);
+  float h1=hash21(s), h2=hash21(s+5.1), h3=hash21(s+9.7), h4=hash21(s+13.3);
+  float a=uTime*uSwirl*(.3+h1)*.3;
+  vec3 p=vec3(h1*2.-1.+sin(uTime*.3*uDrift+k)*.05*uDrift, h2*2.-1.+sin(uTime*.23*uDrift+k*1.7)*.05*uDrift, h3*2.-1.);
+  p.xz=vec2(p.x*cos(a)-p.z*sin(a),p.x*sin(a)+p.z*cos(a));
+  p*=uBox; gl_Position=proj(p);
+  float persp=uCam/max(uCam-rotv(p).z*uScale,.1);
+  vec2 sc=gl_Position.xy/gl_Position.w*.5+.5;
+  vec3 col=uMode<.5?texture(uH,clamp(sc,0.,1.)).rgb*1.5+.04:(uMode<1.5?uCol:hsv(vec3(fract(h1+uTime*.055),.75,1.)));
+  float tw=.65+.35*sin(uTime*(1.+h4*2.)+h4*40.);
+  vCol=col; vA=uAlpha*tw*clamp(persp*.9,.35,1.4);
+  gl_PointSize=max(1.5,uDot*(.6+h4*.8)*persp*uRes.y/700.); }`;
+const DUST_FRAG = `#version 300 es
+precision highp float; in vec3 vCol; in float vA; out vec4 o;
+void main(){ vec2 q=gl_PointCoord-.5; float d2=dot(q,q); float m=exp(-d2*22.)+.6*exp(-d2*90.); if(m<.01) discard; o=vec4(vCol*m*vA,m*vA*.8); }`;
 add({
   type: 'dust3d',
   label: '3D dust',
@@ -705,41 +728,45 @@ add({
     ...VIEW_PARAMS(),
   ],
   render(c) {
-    const s = c.state,
+    const e = c.eng,
+      gl = e.gl,
       P = c.P,
-      W = c.out.w,
-      H = c.out.h,
-      ctx = canvasFor(c),
-      V = viewOf(c, P);
-    const g = P.cmode < 0.5 && due(c, 12) ? grid(c, 64) : null;
-    if (g) s.g = g;
-    ctx.clearRect(0, 0, W, H);
-    const n = P.count | 0,
-      t = c.t;
-    for (let k = 0; k < n; k++) {
-      const h1 = hash(k * 1.3),
-        h2 = hash(k * 2.7 + 1),
-        h3 = hash(k * 4.1 + 2),
-        a = t * P.swirl * (0.3 + h1) * 0.3;
-      let x = h1 * 2 - 1 + Math.sin(t * 0.3 * P.drift + k) * 0.05 * P.drift,
-        y = h2 * 2 - 1 + Math.sin(t * 0.23 * P.drift + k * 1.7) * 0.05 * P.drift,
-        z = h3 * 2 - 1;
-      [x, z] = [x * Math.cos(a) - z * Math.sin(a), x * Math.sin(a) + z * Math.cos(a)];
-      const p = proj([x * P.size, y * P.size, z * P.size], V);
-      if (p[0] < 0 || p[1] < 0 || p[0] > W || p[1] > H) continue;
-      let col;
-      if (P.cmode < 0.5 && s.g) {
-        const gx = Math.min(s.g.gw - 1, ((p[0] / W) * s.g.gw) | 0),
-          gy = Math.min(s.g.gh - 1, ((p[1] / H) * s.g.gh) | 0);
-        col = s.g.col(gy * s.g.gw + gx, P.alpha, 1.6);
-      } else if (P.cmode < 1.5) col = rgba(P.color, P.alpha);
-      else col = `hsla(${(h1 * 360 + t * 20) % 360},90%,65%,${P.alpha})`;
-      ctx.fillStyle = col;
-      const r = Math.max(0.6, ((P.dot * H) / 1000) * p[2]);
-      ctx.fillRect(p[0] - r, p[1] - r, r * 2, r * 2);
+      V = viewOf(c, P),
+      tmp = c.tmp('dust');
+    gl.bindFramebuffer(gl.FRAMEBUFFER, tmp.fbo);
+    gl.viewport(0, 0, tmp.w, tmp.h);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    const pm = e.program('3d:dust3d', { vert: DUST_VERT, frag: DUST_FRAG });
+    if (pm) {
+      gl.useProgram(pm.prog);
+      e.setUniforms(
+        pm,
+        {
+          uRot: V.rot,
+          uCam: P.cam,
+          uAspect: c.aspect,
+          uScale: P.zoom,
+          uTime: c.t,
+          uBox: P.size,
+          uDot: P.dot,
+          uDrift: P.drift,
+          uSwirl: P.swirl,
+          uMode: c.ins[0] ? P.cmode : Math.max(1, P.cmode),
+          uCol: hex(P.color),
+          uAlpha: P.alpha,
+          uRes: [tmp.w, tmp.h],
+        },
+        { uH: c.ins[0]?.tex },
+      );
+      gl.disable(gl.DEPTH_TEST);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE);
+      gl.drawArrays(gl.POINTS, 0, P.count | 0);
+      gl.disable(gl.BLEND);
     }
-    s.tex = c.eng.upload(s.tex, s.cv);
-    c.run('main', c.out, {}, { uOv: s.tex });
+    c.run('main', c.out, {}, { uOv: tmp.tex });
   },
 });
 
@@ -3086,86 +3113,147 @@ add({
 });
 
 // ------------------------------------------------------------------ squares in 3D
+// The picture is rebuilt on the GPU as a wall of small cubes, one per cell, each in that spot's own color and
+// standing out by brightness (the Depth ghost rule). Some come loose, tumble away and shrink, then build back.
+const CUBES_VERT =
+  XFORM +
+  `
+uniform sampler2D uH; uniform vec2 uGrid; uniform float uDepth; uniform float uThr; uniform float uFit; uniform float uFill;
+uniform float uLoose; uniform float uLife; uniform float uSpread; uniform float uDir; uniform float uOutline; uniform float uTime;
+uniform float uBoost; uniform float uKeep; uniform float uTumble;
+out vec3 vCol; out vec2 vF; out float vShade; flat out float vLine;
+vec3 turnA(vec3 p, vec2 a){ float c=cos(a.x),s=sin(a.x); p.xz=mat2(c,-s,s,c)*p.xz; c=cos(a.y); s=sin(a.y); p.yz=mat2(c,-s,s,c)*p.yz; return p; }
+void main(){
+  int id=gl_VertexID, cube=id/36, k=id-cube*36, face=k/6, v=k-face*6;
+  vec2 q=v==0?vec2(0.,0.):v==1?vec2(1.,0.):v==2?vec2(1.,1.):v==3?vec2(0.,0.):v==4?vec2(1.,1.):vec2(0.,1.);
+  vF=q; vLine=0.; gl_PointSize=1.;
+  vec3 n=face==0?vec3(0.,0.,1.):face==1?vec3(0.,0.,-1.):face==2?vec3(1.,0.,0.):face==3?vec3(-1.,0.,0.):face==4?vec3(0.,1.,0.):vec3(0.,-1.,0.);
+  vec3 t1=abs(n.y)>.5?vec3(1.,0.,0.):vec3(-n.z,0.,n.x), t2=cross(n,t1);
+  vec3 corner=n*.5+t1*(q.x-.5)+t2*(q.y-.5);
+  int nx=int(uGrid.x); vec2 ij=vec2(float(cube%nx),float(cube/nx)); vec2 uv=(ij+.5)/uGrid;
+  vec3 c=texture(uH,uv).rgb; float l=dot(c,vec3(.299,.587,.114));
+  float h=hash21(ij), h2=hash21(ij+3.7);
+  bool loose=h2<uLoose;
+  if(l<uThr||(!loose&&uKeep<.5)){ gl_Position=vec4(2.,2.,2.,1.); vCol=vec3(0.); vShade=0.; return; }
+  float cell=2.*uFit/uGrid.y;
+  vec3 p=vec3((uv.x-.5)*2.*uAspect*uFit,(uv.y-.5)*2.*uFit,(l-.35)*uDepth);
+  float sz=uFill;
+  if(loose){
+    float ph=uTime/uLife+h*7.31, cyc=floor(ph), age=ph-cyc;
+    vec3 r=vec3(hash21(ij+cyc*1.3),hash21(ij+cyc*2.9+5.),hash21(ij+cyc*4.1+11.))-.5;
+    vec3 d=uDir<.5?vec3(p.xy*.7,.35)+r:(uDir<1.5?vec3(0.,-1.,0.)+r*.6:(uDir<2.5?vec3(0.,1.,0.)+r*.6:vec3(0.,0.,1.2)+r*.6));
+    float go=pow(age,1.6)*uSpread*1.4;
+    p+=d*go;
+    sz*=smoothstep(0.,.1,age)*(1.-.8*age);
+    vec2 a=(vec2(hash21(ij+cyc*5.3),hash21(ij+cyc*6.7))-.5)*12.*uTumble*age;
+    corner=turnA(corner,a); n=turnA(n,a);
+    if(hash21(ij+cyc*7.7)<uOutline) vLine=1.;
+  }
+  gl_Position=proj(p+corner*cell*sz);
+  vec3 nv=normalize(rotv(n));
+  float lam=max(dot(nv,normalize(vec3(-.45,.55,.7))),0.);
+  vShade=.42+.58*lam+(face==0?.18:0.);
+  vCol=c*uBoost;
+}`;
+const CUBES_FRAG = `#version 300 es
+precision highp float; in vec3 vCol; in vec2 vF; in float vShade; flat in float vLine; out vec4 o; uniform float uGain;
+void main(){ vec2 e=min(vF,1.-vF); float ed=min(e.x,e.y);
+  if(vLine>.5&&ed>.13) discard;
+  float rim=smoothstep(0.,.12,ed);
+  o=vec4(vCol*vShade*mix(.5,1.,vLine>.5?1.:rim)*uGain,1.); }`;
 add({
   type: 'squares3d',
   label: 'Squares in 3D',
   cat: 'd3',
   costly: true,
   inputs: 1,
-  desc: 'Little squares in the picture’s own colors break off its bright parts and fly away through 3D space, getting smaller as they go, like a 3D scan coming apart. Uses the same depth rule as Depth ghost 3D, so they leave from its surface.',
-  frags: { main: OV },
+  desc: 'Rebuilds the picture as a wall of little cubes in its own colors, standing out in 3D by brightness (the same rule as Depth ghost 3D), turning with the shared camera. Some cubes come loose, tumble away and shrink, then build back, like a 3D scan coming apart.',
+  frags: {
+    main: `uniform sampler2D uC;
+vec3 glowC(vec2 uv){ vec3 s=vec3(0.); for(int i=0;i<12;i++){ float a=float(i)*.5236+.26; for(int r=1;r<=3;r++){ vec2 o=vec2(cos(a),sin(a))*float(r*r)*.0024*vec2(1./uAspect,1.); s+=texture(uC,uv+o).rgb/float(r); } } return s/14.; }
+void main(){ vec4 q=texture(uC,vUv); vec3 bg=p_bg+T0(vUv)*p_dim; vec3 c=mix(bg,q.rgb,q.a*p_alpha)+glowC(vUv)*p_glow; fragColor=vec4(c,1.); }`,
+  },
   params: [
     G('Squares'),
-    R('count', 'How many', 20, 1500, 420, 10),
-    R('size', 'Square size', 0.3, 8, 2.6),
-    R('thr', 'Brightness needed', 0, 1, 0.22),
+    B('keep', 'Build the whole picture from squares', true),
+    R('res', 'Squares across', 30, 240, 110, 1),
+    R('fill', 'Square size', 0.3, 1, 0.86),
+    R('thr', 'Drop dark parts', 0, 1, 0.08),
     R('depth', 'Depth (match Depth ghost)', 0, 2.5, 0.9),
+    G('Breaking off'),
+    R('loose', 'How many come loose', 0, 1, 0.15),
     S('dir', 'They fly', ['Outwards', 'Falling down', 'Rising up', 'Towards you'], 0),
-    R('spread', 'Distance', 0, 3, 0.9),
+    R('spread', 'Distance', 0, 3, 1),
     R('life', 'Life', 0.5, 8, 3, 0.1, 's'),
+    R('tumble', 'Tumble', 0, 2, 0.7),
     R('outline', 'Outlined ones', 0, 1, 0.2),
-    R('alpha', 'Opacity', 0.1, 1, 0.9),
-    R('boost', 'Color boost', 0.5, 3, 1.6),
-    R('dim', 'Picture brightness', 0, 1.2, 1),
+    G('Look'),
+    R('alpha', 'Opacity', 0.1, 1, 1),
+    R('boost', 'Color boost', 0.5, 3, 1.25),
     R('gain', 'Brightness', 0.3, 3, 1),
+    R('glow', 'Glow', 0, 2, 0.35),
+    R('dim', 'Flat picture behind', 0, 1.2, 0),
+    C('bg', 'Background', '#000000'),
     ...VIEW_PARAMS(),
   ],
   render(c) {
-    const s = c.state,
+    const e = c.eng,
+      gl = e.gl,
       P = c.P,
+      s = c.state,
       W = c.out.w,
-      H = c.out.h,
-      ctx = canvasFor(c),
-      V = viewOf(c, P),
-      A = c.aspect;
-    if (due(c, 10)) s.g = grid(c, 72) || s.g;
-    ctx.clearRect(0, 0, W, H);
-    const g = s.g;
-    if (g) {
-      const dirs = [
-        [0, 0, 0],
-        [0, -1, 0],
-        [0, 1, 0],
-        [0, 0, 1],
-      ][P.dir | 0];
-      for (let k = 0; k < (P.count | 0); k++) {
-        const h0 = hash(k * 1.91),
-          ph = c.t / P.life + h0,
-          cyc = Math.floor(ph),
-          age = ph - cyc;
-        // find a bright spot for this life (a few tries)
-        let o = -1;
-        for (let tr = 0; tr < 6 && o < 0; tr++) {
-          const i = Math.floor(hash(k * 7.13 + cyc * 3.31 + tr * 11.7) * g.L.length);
-          if (g.L[i] > P.thr) o = i;
-        }
-        if (o < 0) continue;
-        const u = ((o % g.gw) + 0.5) / g.gw,
-          v = (((o / g.gw) | 0) + 0.5) / g.gh,
-          x = (u * 2 - 1) * A,
-          y = 1 - v * 2,
-          z = depthOf(g.L[o], P.depth);
-        const rx = hash(k * 3.3 + cyc) - 0.5,
-          ry = hash(k * 5.9 + cyc) - 0.5,
-          rz = hash(k * 8.1 + cyc) - 0.5,
-          d = P.dir < 0.5 ? [x * 0.6 + rx, y * 0.6 + ry, rz + 0.3] : [dirs[0] + rx * 0.6, dirs[1] + ry * 0.6, dirs[2] + rz * 0.6],
-          go = age * P.spread;
-        const p = proj([x + d[0] * go, y + d[1] * go, z + d[2] * go], V);
-        if (p[3] > P.cam * 0.9 || p[0] < -20 || p[1] < -20 || p[0] > W + 20 || p[1] > H + 20) continue;
-        const sz = ((P.size * H) / 700) * p[2] * (0.5 + hash(k * 2.2 + cyc)) * (1 - age * 0.6),
-          a = P.alpha * (1 - age) * Math.min(1, age * 8);
-        const col = g.col(o, a, P.boost);
-        if (hash(k * 4.4 + cyc) < P.outline) {
-          ctx.strokeStyle = col;
-          ctx.lineWidth = Math.max(0.6, H / 1200);
-          ctx.strokeRect(p[0] - sz, p[1] - sz, sz * 2, sz * 2);
-        } else {
-          ctx.fillStyle = col;
-          ctx.fillRect(p[0] - sz, p[1] - sz, sz * 2, sz * 2);
-        }
-      }
+      H = c.out.h;
+    s.tmps = s.tmps || {};
+    let rt = s.tmps.cubes;
+    if (rt && (rt.w !== W || rt.h !== H)) {
+      e.free(rt);
+      rt = null;
     }
-    s.tex = c.eng.upload(s.tex, s.cv);
-    c.run('main', c.out, {}, { uOv: s.tex });
+    if (!rt) rt = s.tmps.cubes = e.rt(W, H, { depth: true });
+    const ms = e.aa(rt, true);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clearDepth(1);
+    gl.depthMask(true);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    const pm = c.ins[0] && e.program('3d:cubes', { vert: CUBES_VERT, frag: CUBES_FRAG });
+    if (pm) {
+      const V = viewOf(c, P),
+        nx = Math.round(P.res),
+        ny = Math.max(2, Math.round(nx / c.aspect));
+      gl.useProgram(pm.prog);
+      e.setUniforms(
+        pm,
+        {
+          uRot: V.rot,
+          uCam: P.cam,
+          uAspect: c.aspect,
+          uScale: P.zoom,
+          uGrid: [nx, ny],
+          uDepth: P.depth,
+          uThr: P.thr,
+          uFit: 1,
+          uFill: P.fill,
+          uLoose: P.loose,
+          uLife: P.life,
+          uSpread: P.spread,
+          uDir: P.dir,
+          uOutline: P.outline,
+          uTime: c.t,
+          uBoost: P.boost,
+          uKeep: P.keep ? 1 : 0,
+          uTumble: P.tumble,
+          uGain: P.gain,
+        },
+        { uH: c.ins[0].tex },
+      );
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthFunc(gl.LESS);
+      gl.disable(gl.BLEND);
+      gl.drawArrays(gl.TRIANGLES, 0, nx * ny * 36);
+      gl.disable(gl.DEPTH_TEST);
+    }
+    if (ms) e.aaDone(rt);
+    c.run('main', c.out, {}, { uC: rt.tex });
   },
 });

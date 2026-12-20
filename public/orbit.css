@@ -32,8 +32,10 @@ body{
   font:500 13px/1.4 var(--sans);
   -webkit-font-smoothing:antialiased;
   background-color:var(--bg);
-  background-image:linear-gradient(rgba(11,11,11,.075) 1px,transparent 1px),linear-gradient(90deg,rgba(11,11,11,.075) 1px,transparent 1px);
-  background-size:var(--gs) var(--gs);
+  /* graph paper: fine cells, and a heavier line every fourth cell, both moving with the map */
+  background-image:linear-gradient(rgba(11,11,11,.12) 1px,transparent 1px),linear-gradient(90deg,rgba(11,11,11,.12) 1px,transparent 1px),
+    linear-gradient(rgba(11,11,11,.065) 1px,transparent 1px),linear-gradient(90deg,rgba(11,11,11,.065) 1px,transparent 1px);
+  background-size:calc(var(--gs) * 4) calc(var(--gs) * 4),calc(var(--gs) * 4) calc(var(--gs) * 4),var(--gs) var(--gs),var(--gs) var(--gs);
   background-position:var(--gx) var(--gy);
 }
 :focus-visible{outline:3px solid var(--blue);outline-offset:2px}
@@ -72,7 +74,21 @@ svg{stroke-width:2;stroke-linecap:square;stroke-linejoin:miter}
 @media (max-width:1280px){.bar::after{display:none}}
 
 /* ---------- node map ---------- */
-.graph::before{content:"NODE MAP";position:absolute;left:12px;top:10px;z-index:1;padding:3px 9px;border:var(--bold);background:var(--paper);font:700 10px/14px var(--mono);letter-spacing:.14em;pointer-events:none;box-shadow:2px 2px 0 var(--ink)}
+/* status strip: NODE MAP, how many ops, the frame rate, and play/pause */
+.map-status{position:absolute;left:12px;top:10px;z-index:3;display:flex;align-items:stretch;border:var(--bold);background:var(--paper);box-shadow:3px 3px 0 var(--ink)}
+.ms-text{display:flex;flex-direction:column;justify-content:center;gap:1px;padding:4px 10px 4px 12px;pointer-events:none;
+  background:linear-gradient(var(--ink),var(--ink)) left 0 top 0/4px 100% no-repeat}
+.ms-title{font:700 10px/13px var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--ink)}
+.ms-stats{font:500 10px/13px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--dim);white-space:nowrap}
+.ms-stats b{font-weight:700;color:var(--ink);font-variant-numeric:tabular-nums}
+.ms-play{display:grid;place-items:center;width:38px;border-left:var(--bold);background:var(--acid);color:var(--ink)}
+.ms-play svg{width:16px;height:16px;stroke-width:2.6}
+.ms-play .i-play{display:none;fill:var(--ink);stroke-linejoin:round}
+.ms-play[aria-pressed=true]{background:var(--ink);color:var(--acid)}
+.ms-play[aria-pressed=true] .i-pause{display:none}
+.ms-play[aria-pressed=true] .i-play{display:block;fill:var(--acid)}
+.ms-play:active{transform:translate(1px,1px)}
+body.in-block .map-status{top:64px}
 .graph-tools{left:12px;bottom:12px;gap:0;padding:0;background:var(--paper);border:var(--bold);border-radius:0;box-shadow:var(--hard)}
 .graph-tools .icon-btn{width:38px;height:38px;border:0;border-right:2px solid var(--ink)}
 .graph-tools .icon-btn:last-child{border-right:0}
@@ -80,7 +96,7 @@ svg{stroke-width:2;stroke-linecap:square;stroke-linejoin:miter}
 .empty h2{font:800 22px/1.1 var(--sans);text-transform:uppercase;letter-spacing:.02em}
 .empty p{color:var(--muted)}
 
-.cable{stroke:var(--ink);stroke-width:2.6;opacity:.85;stroke-linecap:butt}
+.cable{stroke:var(--ink);stroke-width:2.6;opacity:.85;stroke-linecap:butt;stroke-linejoin:miter}
 .cable.hot{stroke:var(--blue);stroke-width:3.6;opacity:1;filter:none}
 .cable.sig{stroke:var(--sig);stroke-width:2.4;stroke-dasharray:8 6}
 .cable.sig.hot{stroke:var(--sig);stroke-width:3.4;filter:none}
@@ -95,6 +111,13 @@ svg{stroke-width:2;stroke-linecap:square;stroke-linejoin:miter}
 .menu-tab[style]{background:linear-gradient(var(--cat),var(--cat)) left/4px 100% no-repeat,#fff;padding-left:9px}
 .menu-tab.on{background:var(--ink);color:var(--paper);box-shadow:none;transform:translate(2px,2px)}
 .menu-fam{display:inline-block;font:800 8.5px/1 var(--mono);letter-spacing:.05em;padding:2px 3px;margin-right:6px;border:1.5px solid currentColor;vertical-align:1px}
+.node.sel .n-fam{background:var(--acid);border-color:var(--acid)}
+/* readout in the preview's corner: the node's first setting, like a meter on old hardware */
+.n-read{position:absolute;left:5px;top:5px;z-index:2;display:flex;align-items:baseline;gap:6px;max-width:calc(100% - 64px);padding:3px 6px 2px;background:var(--ink);pointer-events:none}
+.n-rl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:700 8.5px/1 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:#CFCCBC}
+.n-rv{flex-shrink:0;font:800 12.5px/1 var(--sans);letter-spacing:.01em;color:var(--acid);font-variant-numeric:tabular-nums}
+.node.sel .n-read{background:var(--acid)}.node.sel .n-rl{color:var(--ink)}.node.sel .n-rv{color:var(--ink)}
+.node.bypassed .n-read{opacity:.5}
 .n-btn{width:24px;height:24px;border-radius:0;color:rgba(11,11,11,.62)}
 .n-btn:hover{background:var(--ink);color:var(--acid)}
 .n-btn[aria-pressed=true]{background:var(--ink);color:var(--acid)}
@@ -279,7 +302,7 @@ dialog::backdrop{background-color:rgba(11,11,11,.4);background-image:radial-grad
   .tabs button{font:800 13px/1 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--ink);border-top:0;border-right:2px solid var(--ink)}
   .tabs button:last-child{border-right:0}
   .tabs button[aria-selected=true]{background:var(--acid);color:var(--ink);box-shadow:inset 0 3px 0 var(--ink)}
-  .stage[data-tab=build] .viewer{border:3px solid var(--ink);border-radius:0;background:#000;box-shadow:5px 5px 0 var(--ink)}
+  .stage[data-tab=build] .viewer{border:3px solid var(--ink);border-radius:0;background:#000;box-shadow:6px 6px 0 var(--ink)}
   .pip-head{height:30px;padding:0 3px 0 8px;background:var(--stripes),var(--paper);background-color:var(--paper);border-bottom:var(--bold);font:700 10.5px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--ink)}
   .pip-head #pip-label{padding:0 8px;background:var(--paper);line-height:30px}
   .pip-grip{border-top-color:var(--ink);border-bottom-color:var(--ink)}
@@ -289,6 +312,30 @@ dialog::backdrop{background-color:rgba(11,11,11,.4);background-image:radial-grad
   .fab:active{transform:translate(2px,2px);box-shadow:none}
   body.pb #inspector{border:3px solid var(--ink);border-radius:0;box-shadow:7px 7px 0 var(--ink);padding:0 14px 18px}
   body.pb .inspector::before{margin-bottom:12px}
+
+  /* ---- Build mode ---- */
+  /* mode switch: chunky segments, like the Orbit Studio mock */
+  .tabs button{gap:8px;font:800 14px/1 var(--sans);letter-spacing:.06em}
+  .tabs button svg{width:18px;height:18px;stroke-width:2.2}
+  .tabs button[aria-selected=true] svg{stroke:var(--ink)}
+  /* the settings card's title bar: black, acid type, "TWIST / PARAMS · 03" */
+  body.pb #inspector[data-title]::before{content:attr(data-title) "  \00B7  " attr(data-count);height:30px;margin:0 -14px 14px;padding:0 44px 0 12px;
+    overflow:hidden;white-space:nowrap;text-overflow:ellipsis;background:var(--ink);border-bottom:3px solid var(--ink);
+    font:700 12px/30px var(--mono);letter-spacing:.12em;color:var(--acid)}
+  body.pb #inspector .insp-type{font-size:16px}
+  body.pb #inspector .insp-close{background:var(--paper);border:var(--bold);box-shadow:2px 2px 0 var(--ink)}
+  /* segmented sliders on the card: twelve blocks that fill with ink, and a bigger handle for a thumb */
+  body.pb #inspector input[type=range]{height:32px}
+  body.pb #inspector input[type=range]::-webkit-slider-runnable-track{height:18px;border:var(--bold);
+    background:linear-gradient(90deg,transparent calc(100% - 3px),var(--paper) 0) 0 0/calc(100% / 12) 100% repeat-x,
+      linear-gradient(90deg,var(--ink) var(--p),var(--paper3) var(--p))}
+  body.pb #inspector input[type=range]::-webkit-slider-thumb{width:20px;height:32px;margin-top:-9px;border:var(--bold);background:var(--acid);box-shadow:2px 2px 0 var(--ink)}
+  body.pb #inspector .bind input[type=range]::-webkit-slider-thumb{background:#FFE14D}
+  body.pb #inspector .row output{font-size:13px;padding:5px 7px}
+  /* status strip a little bigger for a thumb */
+  .map-status{left:10px;top:10px}
+  .ms-play{width:44px}
+  .ms-play svg{width:18px;height:18px}
   .shared-bar{box-shadow:5px 5px 0 var(--ink)}
 }
 @media (max-width:900px) and (min-width:581px){.bar .btn span{display:none}}

@@ -579,12 +579,16 @@ $('#quality').addEventListener('change', e => {
 $('#undo').addEventListener('click', () => restore(history.undo()));
 $('#redo').addEventListener('click', () => restore(history.redo()));
 const pauseBtn = $('#pause');
+const msPlay = $('#ms-play');
 function setPaused(p) {
   runner.paused = p;
   pauseBtn.setAttribute('aria-pressed', String(p));
   pauseBtn.querySelector('span').textContent = p ? 'Play' : 'Pause';
+  msPlay.setAttribute('aria-pressed', String(p));
+  msPlay.setAttribute('aria-label', p ? 'Play' : 'Pause');
 }
 pauseBtn.addEventListener('click', () => setPaused(!runner.paused));
+msPlay.addEventListener('click', () => setPaused(!runner.paused));
 $('#add-node').addEventListener('click', e => {
   const r = e.currentTarget.getBoundingClientRect();
   editor.openAddMenu(r.left, r.bottom + 6, null);
@@ -1310,7 +1314,9 @@ $('#zoom-fit').addEventListener('click', () => editor.fit());
 let last = performance.now(),
   frames = 0,
   fpsT = last;
-const fpsEl = $('#fps');
+const fpsEl = $('#fps'),
+  msFps = $('#ms-fps'),
+  msOps = $('#ms-ops');
 // Keeping touches responsive on a phone. Heavy graphs (3D at 1440p/4K) can take longer than a frame,
 // and while the GPU is busy Safari can't handle taps. So: (1) while a finger is on the node map, the
 // effects only re-render every 4th frame (the map, cables and previews still move every frame), and
@@ -1437,7 +1443,11 @@ function frame(now) {
   }
   frames++;
   if (now - fpsT > 700) {
-    fpsEl.textContent = Math.round((frames * 1000) / (now - fpsT)) + ' fps';
+    const f = Math.round((frames * 1000) / (now - fpsT));
+    fpsEl.textContent = f + ' fps';
+    // the node map's status strip: how many ops are on the map you are looking at, and the frame rate
+    msFps.textContent = runner.paused ? '--' : String(f);
+    msOps.textContent = String(editor.graph.nodes.size).padStart(2, '0');
     frames = 0;
     fpsT = now;
   }

@@ -26,6 +26,18 @@ const portY = (def, i, n) => {
 // spelled out), so this is a fallback for the one case that outruns the registry: a Block holding
 // more connections than its type declares.
 const portLabel = (def, i) => def.inputNames?.[i] || 'input';
+// How a slider's number is written, on the node and in Settings.
+const fmtParam = (p, v) =>
+  (p.step >= 1
+    ? String(Math.round(v))
+    : (+v)
+        .toFixed(p.step < 0.01 ? 3 : 2)
+        .replace(/0+$/, '')
+        .replace(/\.$/, '')) + (p.unit || '');
+// The first slider a node shows: the number its readout carries on the map.
+const leadParam = (def, n) => paramsOf(def, n).find(p => p.t === 'range' && shown(p, n.params));
+// Orbit Studio wires: right angles, like a circuit diagram. Set to false for the old curves.
+const SQUARE_WIRES = true;
 const SIGNALS = [
   'lfo',
   'wander',
@@ -291,7 +303,10 @@ export class Editor {
       if (def.inputs) el.classList.add('has-in');
       this.addInPorts(el, n, def, true);
     } else {
-      el.append(h('div', { class: 'preview' }), h('div', { class: 'badges' }));
+      el.append(
+        h('div', { class: 'preview' }, h('div', { class: 'n-read', hidden: true }, h('span', { class: 'n-rl' }), h('b', { class: 'n-rv' }))),
+        h('div', { class: 'badges' }),
+      );
       this.addInPorts(el, n, def, false);
       el.append(h('i', { class: 'port out', 'data-id': n.id, style: `top:${HDR + PREV_H / 2}px` }));
     }
@@ -308,6 +323,7 @@ export class Editor {
     el.classList.toggle('bypassed', !!n.bypass);
     el.classList.toggle('viewing', this.graph.viewId === n.id);
     el.querySelector('.n-title').textContent = n.name || def.label;
+    this.refreshRead(n);
     el.querySelector('.n-eye')?.setAttribute('aria-pressed', String(this.graph.viewId === n.id));
     el.querySelector('.n-byp')?.setAttribute('aria-pressed', String(!!n.bypass));
     el.querySelectorAll('.port.in').forEach((p, i) => p.classList.toggle('on', n.inputs[i] != null));
@@ -351,6 +367,25 @@ export class Editor {
       );
     }
   }
+  // The readout in a node's corner: its first slider's name and number, so the map shows what each
+  // stage is set to without opening it. A slider a signal is moving gets a ~ in front of its number.
+  refreshRead(n) {
+    const r = this.els.get(n.id)?.querySelector('.n-read');
+    if (!r) return;
+    const def = NODE_TYPES[n.type],
+      p = leadParam(def, n),
+      v = p && n.params[p.k];
+    if (!p || typeof v !== 'number' || !isFinite(v)) {
+      r.hidden = true;
+      return;
+    }
+    const lab = r.firstChild,
+      val = r.lastChild,
+      txt = (n.mods.some(m => m.p === p.k) ? '~' : '') + fmtParam(p, v);
+    if (lab.textContent !== p.l) lab.textContent = p.l;
+    if (val.textContent !== txt) val.textContent = txt;
+    r.hidden = false;
+  }
   refreshAll() {
     for (const n of this.graph.nodes.values()) this.refreshNode(n);
   }
@@ -361,6 +396,17 @@ export class Editor {
 
   // ---------- cables ----------
   cablePath(a, b, vertical) {
+    if (SQUARE_WIRES) {
+      const r = v => Math.round(v * 2) / 2;
+      // a signal dropping onto the top of a node: across, then straight down onto it
+      if (vertical && b.x > a.x + 24 && b.y > a.y + 24) return `M${a.x},${a.y} H${r(b.x)} V${b.y}`;
+      // a picture going forward: out, across at the halfway line, and in. Cables from one output share that line.
+      if (!vertical && b.x > a.x + 36) {
+        const mx = r(a.x + Math.max(18, (b.x - a.x) / 2));
+        return Math.abs(b.y - a.y) < 0.5 ? `M${a.x},${a.y} H${b.x}` : `M${a.x},${a.y} H${mx} V${b.y} H${b.x}`;
+      }
+      // anything that has to double back keeps the curve, so it never runs through the nodes
+    }
     if (vertical) {
       const d = Math.max(50, Math.abs(b.y - a.y) / 2);
       return `M${a.x},${a.y} C${a.x + 60},${a.y} ${b.x},${b.y - d} ${b.x},${b.y}`;
@@ -1121,6 +1167,8 @@ export class Editor {
       n = this.graph.nodes.get(this.sel);
     box.replaceChildren();
     if (!n) {
+      delete box.dataset.title;
+      delete box.dataset.count;
       box.append(
         h(
           'div',
@@ -1137,6 +1185,9 @@ export class Editor {
     const def = NODE_TYPES[n.type],
       mod = isMod(n);
     box.style.setProperty('--cat', famColor(def));
+    // the card's title bar on a phone: "TWIST / PARAMS · 03"
+    box.dataset.title = `${(n.name || def.label).toUpperCase()} / ${mod ? 'SIGNAL' : 'PARAMS'}`;
+    box.dataset.count = String(paramsOf(def, n).filter(p => shown(p, n.params)).length).padStart(2, '0');
     const name = h('input', {
       class: 'insp-name',
       value: n.name || '',
@@ -1145,6 +1196,7 @@ export class Editor {
       maxlength: 40,
       oninput: () => {
         n.name = name.value;
+        box.dataset.title = `${(n.name || def.label).toUpperCase()} / ${mod ? 'SIGNAL' : 'PARAMS'}`;
         this.refreshNode(n);
         this.drawCables();
       },
@@ -1577,13 +1629,7 @@ export class Editor {
     };
     if (p.t === 'range') {
       const out = h('output', { for: id });
-      const fmt = v =>
-        (p.step >= 1
-          ? String(Math.round(v))
-          : v
-              .toFixed(p.step < 0.01 ? 3 : 2)
-              .replace(/0+$/, '')
-              .replace(/\.$/, '')) + (p.unit || '');
+      const fmt = v => fmtParam(p, v);
       out.textContent = fmt(n.params[p.k]);
       const input = h('input', {
         type: 'range',
@@ -1595,6 +1641,7 @@ export class Editor {
         oninput: () => {
           set(+input.value);
           out.textContent = fmt(+input.value);
+          this.refreshRead(n);
         },
         onchange: commit,
       });
