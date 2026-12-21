@@ -186,6 +186,28 @@ export const famColor = d => FAMILIES[famOf(d)].color;
 // picture nodes get TouchDesigner's Common page (resolution, pixel format, smoothing, Lock)
 export const hasCommon = d => !!d && famOf(d) === 'TOP' && d.cat !== 'out' && !isSigDef(d);
 
+// A port that quietly ignores what you plug into it is no better than one that refuses it: the wire
+// lands, the cable is drawn, and nothing on screen changes. Two optional ports are gated by a setting
+// that starts in its off position - a generator's "Combine with picture", and Footage's Fit, which
+// leaves the picture behind nowhere to show. Plugging something in is the moment a person means it to
+// show, so the setting moves with the wire and the toast says which one moved.
+export function wakeOnWire(def, node, slot) {
+  if (!def || slot !== 0 || !node) return null;
+  const p = node.params || {};
+  if (def.genBlend && !((p.gmode | 0) > 0))
+    return { k: 'gmode', v: 3, note: 'Combine with picture set to Screen, so what you plugged in shows. Change it on the node.' };
+  // Footage is the one that cannot be made to show everything: the picture behind fills the edges the
+  // clip leaves empty, and with Fit on Fill frame there are never any. Show all at least gives it room,
+  // and the line says plainly that it shows around the clip, not through it.
+  if (def.type === 'media' && !((p.fit | 0) > 0))
+    return {
+      k: 'fit',
+      v: 1,
+      note: 'Fit set to Show all. Footage shows what you plugged in only around the edges, where the clip does not reach.',
+    };
+  return null;
+}
+
 // Both kinds of signal node: sources ('mod') and the tools that reshape a signal ('chop', like TouchDesigner's CHOPs).
 export const SIG_CATS = new Set(['mod', 'chop']);
 export const isSigDef = def => SIG_CATS.has(def?.cat);

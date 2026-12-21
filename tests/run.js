@@ -2856,6 +2856,98 @@ async function page(b, url, opts = {}) {
       ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
       await p.ctx.close();
     }
+    if (!only || only === 'wire') {
+      // Two complaints with one cause: a cable that lands and changes nothing, and a cable that can
+      // land nowhere while every port quietly fades out. Wiring into a port that is switched off now
+      // switches it on and says so, and arming a cable with nowhere to go says why at once.
+      console.log('Wiring says what it did, and why it could not');
+      const p = await page(b, url, { viewport: { width: 1200, height: 860 } });
+      const toast = () => document.querySelector('#toast')?.textContent || '';
+      const r = await p.evaluate(async toastSrc => {
+        const toast = new Function('return (' + toastSrc + ')()');
+        const g = window.__flux.graph,
+          e = window.__flux.editor;
+        const reset = () => {
+          for (const id of [...g.nodes.keys()]) g.remove(id);
+        };
+        const tapOnto = async (src, dst) => {
+          e.view.x = 0;
+          e.view.y = 0;
+          e.view.k = 0.6;
+          e.applyView();
+          e.arm(src);
+          const armed = toast();
+          const rc = document.querySelector(`.node[data-id="${dst.id}"]`).getBoundingClientRect();
+          e.finishArmed(rc.left + rc.width / 2, rc.top + 12);
+          await new Promise(r => setTimeout(r, 50));
+          return { armed, landed: toast() };
+        };
+        const out = {};
+
+        // 1. a 3D shape into a generator's optional picture port: the port was ignored until now
+        reset();
+        const box = g.add('g3box', { x: 40, y: 40 }),
+          flow = g.add('flow', { x: 420, y: 40 });
+        e.sync();
+        out.gen = { before: flow.params.gmode ?? 0, ...(await tapOnto(box, flow)), after: flow.params.gmode };
+
+        // 2. the same into Footage's picture-behind port
+        reset();
+        const cir = g.add('g3circle', { x: 40, y: 40 }),
+          med = g.add('media', { x: 420, y: 40 });
+        e.sync();
+        out.media = { before: med.params.fit ?? 0, ...(await tapOnto(cir, med)), after: med.params.fit };
+
+        // 3. a mode the person chose themselves is left alone, and a plain effect port is untouched
+        reset();
+        const b2 = g.add('g3box', { x: 40, y: 40 }),
+          f2 = g.add('flow', { x: 420, y: 40, params: { gmode: 6 } }),
+          bl = g.add('blur', { x: 420, y: 320 });
+        e.sync();
+        g.connect(b2.id, f2.id, 0);
+        g.connect(b2.id, bl.id, 0);
+        out.kept = [e.wake(f2, 0), f2.params.gmode, e.wake(bl, 0)];
+
+        // 4. the screenshot: two nodes feed a Merge 3D, then its own output is armed, so every port
+        // on the canvas is itself or something upstream of it
+        reset();
+        const tru = g.add('truchet', { x: 420, y: 40 }),
+          c3 = g.add('g3circle', { x: 40, y: 320 }),
+          mer = g.add('g3merge', { x: 800, y: 180 });
+        g.connect(tru.id, mer.id, 0);
+        g.connect(c3.id, mer.id, 1);
+        e.sync();
+        e.arm(mer);
+        out.deadEnd = { marks: e.markTargets(mer), said: toast() };
+        e.disarm();
+        e.arm(tru);
+        out.liveEnd = { takers: e.markTargets(tru).takers, said: toast() };
+        e.disarm();
+        return out;
+      }, toast.toString());
+      ok(
+        r.gen.before === 0 && r.gen.after === 3 && /Combine with picture/.test(r.gen.landed),
+        `a 3D shape wired into a generator switches Combine with picture on and says so (${JSON.stringify(r.gen)})`,
+      );
+      ok(
+        r.media.before === 0 && r.media.after === 1 && /Fit set to Show all/.test(r.media.landed),
+        `wiring into Footage's picture-behind port gives it room and says where it shows (${JSON.stringify(r.media)})`,
+      );
+      ok(
+        r.kept[0] === null && r.kept[1] === 6 && r.kept[2] === null,
+        `a chosen mode and a plain port are left alone (${JSON.stringify(r.kept)})`,
+      );
+      ok(
+        r.deadEnd.marks.takers === 0 && /loop/.test(r.deadEnd.said),
+        `a cable with nowhere to land says why instead of fading every port out (${JSON.stringify(r.deadEnd)})`,
+      );
+      ok(
+        r.liveEnd.takers > 0 && /tap the node/.test(r.liveEnd.said),
+        `a cable that does have somewhere to go still says so (${JSON.stringify(r.liveEnd)})`,
+      );
+      ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
+      await p.ctx.close();
+    }
     if (!only || only === 'picin') {
       // The Primitive, Mesh and Curve emitters had no input at all, so footage tapped onto one only got "That node
       // has no inputs". And Picture UV with nothing in its picture port did nothing you could see, while with a

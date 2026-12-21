@@ -539,7 +539,9 @@ void main(){ vec4 q=texture(uP,vUv); vec3 b=p_bg+T0(vUv)*p_ghost*uHas.x; fragCol
     G('Particles'),
     S('mode', 'What it does', ['Your picture turns into particles', 'Flythrough (old dust)'], 0),
     W(R('detail', 'Particles across', 60, 420, 220, 1), { mode: [0] }),
-    W(S('move', 'How they move', ['Breathe apart and back', 'Blown away by the wind', 'Burst out and fall back', 'Swirl'], 0), { mode: [0] }),
+    W(S('move', 'How they move', ['Breathe apart and back', 'Blown away by the wind', 'Burst out and fall back', 'Swirl'], 0), {
+      mode: [0],
+    }),
     W(R('scatter', 'How far they go', 0, 2, 0.7), { mode: [0] }),
     W(R('depth', 'Depth', 0, 2.5, 0.9), { mode: [0] }),
     R('speed', 'Speed', -3, 3, 0.7),

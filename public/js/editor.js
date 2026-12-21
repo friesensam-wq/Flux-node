@@ -1,6 +1,6 @@
 // Node graph editor + inspector (DOM/SVG). Node previews are punched holes; the GL canvas behind paints into them.
 import { NODE_TYPES, NODE_LIST } from './nodes.js';
-import { isSigDef, shown, paramsOf, FAMILIES, SHELVES, shelfOf, famOf, famColor, hasCommon } from './kit.js';
+import { isSigDef, shown, paramsOf, FAMILIES, SHELVES, shelfOf, famOf, famColor, hasCommon, wakeOnWire } from './kit.js';
 import { isMod, defaultsFor, innerOf, COM_DEFAULTS, cleanCom, RES_OPTS, FMT_OPTS, FILT_OPTS, exprName } from './graph.js';
 import { compileExpr } from './expr.js';
 import { randomParams } from './looks.js';
@@ -304,7 +304,11 @@ export class Editor {
       this.addInPorts(el, n, def, true);
     } else {
       el.append(
-        h('div', { class: 'preview' }, h('div', { class: 'n-read', hidden: true }, h('span', { class: 'n-rl' }), h('b', { class: 'n-rv' }))),
+        h(
+          'div',
+          { class: 'preview' },
+          h('div', { class: 'n-read', hidden: true }, h('span', { class: 'n-rl' }), h('b', { class: 'n-rv' })),
+        ),
         h('div', { class: 'badges' }),
       );
       this.addInPorts(el, n, def, false);
@@ -596,22 +600,36 @@ export class Editor {
     }
     return best ? { port: best, nodeEl } : null;
   }
+  // A wire has just landed. If the port it landed on is one that does nothing until a setting is
+  // turned on, turn that setting on and hand back the line to say so (see wakeOnWire in kit.js).
+  // Called before commit, so one undo takes the setting back with the wire.
+  wake(dst, slot) {
+    const w = wakeOnWire(NODE_TYPES[dst.type], dst, slot);
+    if (!w) return null;
+    dst.params[w.k] = w.v;
+    return w.note;
+  }
   // Mark every input port with whether this cable could land there, asking the graph the same
   // question the drop will ask, so what lights up can never disagree with what happens.
+  // Hands back how many nodes could take it and, when none could, the reason the graph gave most
+  // often, so the person holding the cable can be told why instead of watching every port fade out.
   markTargets(src) {
-    if (!src) return;
+    if (!src) return null;
     const sig = isMod(src);
     this.pane.classList.add('wiring');
+    let takers = 0;
+    const seen = new Map();
     for (const el of this.nodesEl.querySelectorAll('.node')) {
       const id = +el.dataset.id,
         n = this.graph.nodes.get(id);
       if (!n) continue;
       let any = false;
       for (const p of el.querySelectorAll('.port.in')) {
-        const ok = !this.graph.whyNot(src.id, id, +p.dataset.slot);
-        p.classList.toggle('ok', ok);
-        p.classList.toggle('no', !ok);
-        any = any || ok;
+        const no = this.graph.whyNot(src.id, id, +p.dataset.slot);
+        p.classList.toggle('ok', !no);
+        p.classList.toggle('no', !!no);
+        any = any || !no;
+        if (no && id !== src.id) seen.set(no, (seen.get(no) || 0) + 1);
       }
       // a signal dropped on a picture node drives one of its settings, so the node is a real target
       // even though none of its ports would take the cable. Mark it as such: left plain it would be
@@ -619,7 +637,12 @@ export class Editor {
       const drives = sig && !isMod(n) && n.id !== src.id;
       el.classList.toggle('drives', drives);
       el.classList.toggle('can-take', any || drives);
+      if (any || drives) takers++;
     }
+    let reason = null,
+      best = 0;
+    for (const [r, k] of seen) if (k > best) ((best = k), (reason = r));
+    return { takers, reason };
   }
   clearTargets() {
     this.pane.classList.remove('wiring');
@@ -731,9 +754,11 @@ export class Editor {
       } else if (inP && nodeEl) {
         const dst = this.graph.nodes.get(+nodeEl.dataset.id);
         if (this.graph.connect(d.src.id, dst.id, +inP.dataset.slot)) {
+          const note = this.wake(dst, +inP.dataset.slot);
           this.drawCables();
           this.refreshAll();
           this.cb.commit('Connect');
+          if (note) this.cb.toast?.(note, 5000);
         } else this.cb.toast?.(this.graph.whyNot(d.src.id, dst.id, +inP.dataset.slot));
       } else if (!nodeEl && d.moved) this.openAddMenu(e.clientX, e.clientY, d.src);
       else if (d.detached) {
@@ -749,12 +774,21 @@ export class Editor {
     this.pane.classList.add('arming');
     this.pane.classList.toggle('arming-sig', isMod(src));
     this.pane.querySelectorAll('.port.out').forEach(p => p.classList.toggle('armed', +p.dataset.id === src.id));
-    this.markTargets(src);
-    this.cb.toast?.(
-      isMod(src)
-        ? 'Now tap the node this signal should control, or a signal tool to feed it into.'
-        : 'Now tap the node to connect it to. Tap empty space to cancel.',
-    );
+    // Every port fading out at once used to look like a fault in the app. If nothing on the canvas can
+    // take this cable, say so at once, with the reason the graph gave most often - usually that every
+    // node left already feeds this one, so wiring back into it would be a loop.
+    const m = this.markTargets(src);
+    if (m && !m.takers)
+      this.cb.toast?.(
+        (m.reason || 'Nothing here can take this wire.') + ' Tap empty space to cancel, or Add node to make something new to feed.',
+        6000,
+      );
+    else
+      this.cb.toast?.(
+        isMod(src)
+          ? 'Now tap the node this signal should control, or a signal tool to feed it into.'
+          : 'Now tap the node to connect it to. Tap empty space to cancel.',
+      );
   }
   disarm() {
     this.armed = null;
@@ -790,10 +824,11 @@ export class Editor {
               dst.inputs.findIndex(s => s == null),
             );
       if (this.graph.connect(src.id, dst.id, slot)) {
+        const note = this.wake(dst, slot);
         this.drawCables();
         this.refreshAll();
         this.cb.commit('Connect');
-        this.cb.toast?.('Connected.', 1200);
+        this.cb.toast?.(note || 'Connected.', note ? 5000 : 1200);
       } else this.cb.toast?.(this.graph.whyNot(src.id, dst.id, slot));
       return;
     }
@@ -809,10 +844,11 @@ export class Editor {
       return;
     }
     if (this.graph.connect(src.id, dst.id, +inP.dataset.slot)) {
+      const note = this.wake(dst, +inP.dataset.slot);
       this.drawCables();
       this.refreshAll();
       this.cb.commit('Connect');
-      this.cb.toast?.('Connected.', 1200);
+      this.cb.toast?.(note || 'Connected.', note ? 5000 : 1200);
       // Tap-to-connect used to blame a loop for every refusal, so a picture tapped onto a particle
       // node said "That would make a loop" and gave no clue what to do. Ask the graph for the real reason.
     } else this.cb.toast?.(this.graph.whyNot(src.id, dst.id, +inP.dataset.slot), 5000);
@@ -1059,7 +1095,9 @@ export class Editor {
       n = this.graph.add(type, { x: Math.round((world.x - NODE_W / 2) / 10) * 10, y: Math.round((world.y - 20) / 10) * 10, ...extra });
     if (from && def.inputs && isMod(from) === isSigDef(def)) {
       this.graph.connect(from.id, n.id, 0);
-      if (def.genBlend) n.params.gmode = 1;
+      // one rule for both ways of wiring (see wake): this used to warp what came in, which turns a
+      // 3D shape into a grey smear and reads as the wire having done nothing
+      this.wake(n, 0);
     }
     this.buildNode(n);
     this.drawCables();
