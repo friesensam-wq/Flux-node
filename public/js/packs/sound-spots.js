@@ -1866,6 +1866,14 @@ void main(){
     },
   ],
   params: [
+    G('Listen'),
+    S('src', 'Sound from', ['Demo bird song', 'Demo beat', 'Microphone', 'The video’s own sound'], 0),
+    R('gain', 'Sensitivity', 0.2, 6, 1.5),
+    R('thr', 'Ignore sounds quieter than', 0.02, 0.8, 0.12),
+    W(R('calm', 'Ignore the background', 0, 1, 0.7), P => hears(P)),
+    R('lo', 'Lowest pitch', 200, 8000, 1500, 50, ' Hz'),
+    R('hi', 'Highest pitch', 1000, 16000, 9000, 50, ' Hz'),
+    R('voices', 'Sounds followed at once', 1, 6, 3, 1),
     // each way the bird clip and the fireworks clip differ, one setting apiece, so they can be mixed
     G('Style'),
     S(
@@ -1895,14 +1903,6 @@ void main(){
     W(R('inside', 'Picture inside the boxes', 0, 2, 1.25), { land: 3 }),
     W(R('bright', 'How bright counts', 0, 1, 0.45), { land: 3 }),
     W(R('hear', 'Loud sounds bring boxes out', 0, 1, 0.45), { land: 3 }),
-    G('Listen'),
-    S('src', 'Sound from', ['Demo bird song', 'Demo beat', 'Microphone', 'The video’s own sound'], 0),
-    R('gain', 'Sensitivity', 0.2, 6, 1.5),
-    R('thr', 'Ignore sounds quieter than', 0.02, 0.8, 0.12),
-    W(R('calm', 'Ignore the background', 0, 1, 0.7), P => hears(P)),
-    R('lo', 'Lowest pitch', 200, 8000, 1500, 50, ' Hz'),
-    R('hi', 'Highest pitch', 1000, 16000, 9000, 50, ' Hz'),
-    R('voices', 'Sounds followed at once', 1, 6, 3, 1),
     G('Boxes'),
     S(
       'boxes',
