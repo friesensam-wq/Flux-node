@@ -259,23 +259,17 @@ float aa(float d){float w=fwidth(d);return 1.-smoothstep(-w,w,d);}
 vec3 dither(vec3 c,vec2 p){float a=hash21(p),b=hash21(p+vec2(37.1,17.3));return c+(a-b)/255.;}
 // Highlights that just clamp at 1.0 go flat and colourless: that is why a bright magenta ends up a
 // white blob. A shoulder rolls them off instead.
-// Filmic is the default and is deliberately conservative: below the knee it is EXACTLY what you had,
-// so nothing already in range shifts, and only what used to clip is compressed. It rolls off the
-// brightest channel and scales the other two with it, which is what keeps the hue. ACES and AgX are
+// Filmic is the default and is deliberately conservative: a colour the screen can show comes out EXACTLY as
+// it went in - white stays white, pure red stays pure red - and only what is brighter than white is touched.
+// That keeps its hue and pales towards white the brighter it gets, where clipping would jump straight there.
+// (It used to start bending at 70%, which turned every white in a video into light grey.) ACES and AgX are
 // the real film curves for people who want the whole picture graded, and they do move everything.
-vec3 shoulder(vec3 c,float knee){
-  float m=max(c.r,max(c.g,c.b));
-  if(m<=knee) return c;
-  float t=1.-knee;
-  return c*((knee+t*(1.-exp(-(m-knee)/t)))/m);
-}
 vec3 tonemap(vec3 c,float mode){
   c=max(c,0.); if(mode<.5) return c;
   if(mode<1.5){
-    // keep a little of the colour as it climbs rather than letting it race to white
     float m=max(c.r,max(c.g,c.b));
-    vec3 d=mix(c,vec3(m),clamp((m-.75)*.5,0.,.35));
-    return shoulder(d,.70);
+    if(m<=1.) return c;
+    return mix(c/m,vec3(1.),.6*(1.-exp(-(m-1.)*.7)));
   }
   float l=luma(c); vec3 s=mix(c,vec3(l),clamp((l-.6)*.6,0.,.5));
   if(mode<2.5) return (s*(2.51*s+.03))/(s*(2.43*s+.59)+.14);

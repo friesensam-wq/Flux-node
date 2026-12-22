@@ -3822,6 +3822,99 @@ async function page(b, url, opts = {}) {
       await p.ctx.close();
     }
 
+    if (!only || only === 'kept') {
+      console.log('Things that went missing once: true whites, tracker extras, pictures in the ocean and the cave');
+      const p = await page(b, url, { viewport: { width: 1280, height: 800 } });
+      const r = await p.evaluate(async () => {
+        const f = window.__flux,
+          g = f.graph,
+          res = { cols: {} };
+        g.cfg.height = 270;
+        f.runner.paused = true;
+        const clear = () => [...g.nodes.keys()].forEach(id => g.remove(id));
+        const frames = n => {
+          for (let i = 0; i < n; i++) f.runner.frame(1 / 15, new Set());
+          const { W, H } = g.size();
+          return { W, H, d: f.eng.snapshot(f.runner.res.get(g.output().id), W, H).data };
+        };
+        const gap = (x, y) => x.d.reduce((t, v, i) => t + Math.abs(v - y.d[i]), 0) / x.d.length;
+        const flat = async c => {
+          const cv = document.createElement('canvas');
+          cv.width = cv.height = 64;
+          const x = cv.getContext('2d');
+          x.fillStyle = c;
+          x.fillRect(0, 0, 64, 64);
+          return new File([await new Promise(q => cv.toBlob(q))], 'flat.png', { type: 'image/png' });
+        };
+        for (const [name, c] of Object.entries({ white: '#ffffff', red: '#ff0000', yellow: '#ffff00', grey: '#c8c8c8' })) {
+          clear();
+          const m = g.add('media', { params: { src: 1 } }),
+            o = g.add('output', { x: 300 });
+          g.connect(m.id, o.id, 0);
+          await f.inputs.loadFile(m.id, await flat(c));
+          const { W, H, d } = frames(3),
+            i = ((H >> 1) * W + (W >> 1)) * 4;
+          res.cols[name] = [d[i], d[i + 1], d[i + 2]];
+        }
+        // the ocean and the cave with a picture plugged in and without
+        res.pic = {};
+        for (const type of ['ocean', 'crystal']) {
+          const { NODE_LIST } = await import('./js/nodes.js');
+          const def = NODE_LIST.find(q => (type === 'ocean' ? q.label === '3D ocean' : q.label === 'Crystal cave'));
+          clear();
+          const n = g.add(def.type, { x: 300 }),
+            o = g.add('output', { x: 600 });
+          g.connect(n.id, o.id, 0);
+          f.runner.t = 1;
+          const without = frames(2);
+          const m = g.add('media', { params: { src: 1 } });
+          await f.inputs.loadFile(m.id, await flat('#ff2020'));
+          g.connect(m.id, n.id, 0);
+          f.runner.t = 1;
+          res.pic[type] = gap(frames(2), without);
+        }
+        // circles, arrows and size labels on the tracker each change the drawing
+        const { NODE_TYPES } = await import('./js/nodes.js');
+        const P = k => NODE_TYPES.vision.params.find(q => q.k === k);
+        res.circle = P('style').opts.indexOf('Circle');
+        res.size = P('label').opts.indexOf('Size in pixels');
+        window.requestAnimationFrame = () => 0; // only the frames asked for here, so every run sees the same ones
+        await new Promise(q => setTimeout(q, 100));
+        const track = extra => {
+          clear();
+          const m = g.add('media', {}),
+            v = g.add('vision', { x: 300, params: { detect: 0, fill: 0, grain: 0, glow: 0, layout: 0, ...extra } }),
+            o = g.add('output', { x: 600, params: { grain: 0, dith: false } });
+          g.connect(m.id, v.id, 0);
+          g.connect(v.id, o.id, 0);
+          f.runner.t = 1;
+          f.runner.paused = false; // it follows things over time, so time has to run
+          const r = frames(24);
+          f.runner.paused = true;
+          return r;
+        };
+        const base = track({ style: 0, label: 0 });
+        res.same = gap(track({ style: 0, label: 0 }), base);
+        res.dCircle = gap(track({ style: res.circle, label: 0 }), base);
+        res.dSize = gap(track({ style: 0, label: res.size }), base);
+        res.dVel = gap(track({ style: 0, label: 0, vel: true }), base);
+        res.errors = f.runner.errors.size;
+        return res;
+      });
+      const near = (a, c) => a.every((v, i) => Math.abs(v - c[i]) <= 3);
+      ok(near(r.cols.white, [255, 255, 255]), `white stays white through Output (${r.cols.white})`);
+      ok(near(r.cols.red, [255, 0, 0]) && near(r.cols.yellow, [255, 255, 0]), `pure colours stay pure (${r.cols.red}, ${r.cols.yellow})`);
+      ok(near(r.cols.grey, [200, 200, 200]), `light grey is not shifted (${r.cols.grey})`);
+      ok(r.pic.ocean > 8, `a picture shows in 3D ocean (${r.pic.ocean.toFixed(1)})`);
+      ok(r.pic.crystal > 8, `a picture shows in Crystal cave (${r.pic.crystal.toFixed(1)})`);
+      ok(
+        r.circle > 0 && r.size > 0 && Math.min(r.dCircle, r.dSize, r.dVel) > r.same + 0.01,
+        `Machine vision draws circles, sizes and arrows (${[r.same, r.dCircle, r.dSize, r.dVel].map(v => v.toFixed(3)).join(', ')})`,
+      );
+      ok(r.errors === 0 && p.errs.length === 0, 'no errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
+      await p.ctx.close();
+    }
+
     if (!only || only === 'td') {
       console.log('TouchDesigner families, setting pages, the Common page and formulas');
       const p = await page(b, url, { viewport: { width: 1280, height: 900 } });

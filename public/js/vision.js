@@ -320,7 +320,7 @@ function glide(s, dt, P) {
 
 // ---------------------------------------------------------------- labels
 const CLASSES = ['PERSON', 'FACE', 'HAND', 'OBJ', 'SIGNAL', 'ENTITY', 'L.SHOULDER', 'R.ELBOW', 'HIP', 'HEAD'];
-function labelOf(a, kind, asp) {
+function labelOf(a, kind, asp, W, H) {
   const h4 = (Math.floor(hash(a.id * 7.31) * 0xffff) | 0).toString(16).toUpperCase().padStart(4, '0');
   if (kind === 1) return '0x' + h4;
   if (kind === 2) return String(572900 + a.id * 3 + Math.floor(hash(a.id) * 3));
@@ -333,6 +333,7 @@ function labelOf(a, kind, asp) {
   if (kind === 4) return `${(a.x + a.w / 2).toFixed(3)}, ${(a.y + a.h / 2).toFixed(3)}`;
   if (kind === 5) return 'ID ' + String(a.id).padStart(3, '0');
   if (kind === 6) return (Math.hypot(a.vx * asp, a.vy) * 4).toFixed(2);
+  if (kind === 7) return `${Math.round(a.w * W)}x${Math.round(a.h * H)}`;
   return '';
 }
 
@@ -404,14 +405,28 @@ const VISION = {
     // choice, not a default: "Normal" is exactly what this node has always done.
     S('detail', 'Detail', ['Coarse (fastest)', 'Normal', 'Fine', 'Very fine'], 1),
     G('Boxes'),
-    S('style', 'Box style', ['Thin outline', 'Outline with label tab', 'Corner brackets', 'Dot marker', 'Crosshair and brackets'], 1),
+    S(
+      'style',
+      'Box style',
+      ['Thin outline', 'Outline with label tab', 'Corner brackets', 'Dot marker', 'Crosshair and brackets', 'Circle'],
+      1,
+    ),
     R('line', 'Line weight', 0.5, 4, 1.1, 0.1),
     C('color', 'Line colour', '#ffffff'),
     R('alpha', 'Line opacity', 0.1, 1, 0.85),
     S(
       'label',
       'Labels',
-      ['None', 'Hex ID (0x3F2A)', 'Long number (573056)', 'Name and score', 'Position', 'ID number', 'Speed (0.00 when still)'],
+      [
+        'None',
+        'Hex ID (0x3F2A)',
+        'Long number (573056)',
+        'Name and score',
+        'Position',
+        'ID number',
+        'Speed (0.00 when still)',
+        'Size in pixels',
+      ],
       1,
     ),
     C('accent', 'Text colour', '#ffffff'),
@@ -419,6 +434,7 @@ const VISION = {
     R('txt', 'Text size', 0.006, 0.03, 0.011, 0.001),
     S('links', 'Lines between boxes', ['None', 'Chain in order', 'Web to nearest', 'Long random lines'], 0),
     R('trail', 'Trail length', 0, 60, 0, 1),
+    B('vel', 'Arrows showing where things are heading', false),
     G('Inside the boxes'),
     S('fill', 'Fill', ['Nothing', 'The middle-port picture', 'Glittering colour silhouette', 'Flashing solid blocks'], 2),
     R('share', 'How many boxes are filled', 0, 1, 0.45),
@@ -727,6 +743,28 @@ const VISION = {
         ctx.ellipse(cx, cy, r * 0.75, r, 0, 0, 7);
         ctx.fill();
       }
+      if (style === 5) {
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, w / 2, h / 2, 0, 0, 7);
+        ctx.stroke();
+      }
+      if (P.vel && !a.decoy) {
+        const dx = a.vx * OW * 0.25,
+          dy = a.vy * OH * 0.25,
+          len = Math.hypot(dx, dy);
+        if (len > fs * 0.4) {
+          const an = Math.atan2(dy, dx),
+            hd = Math.min(fs, len * 0.5);
+          ctx.beginPath();
+          ctx.moveTo(cx, cy);
+          ctx.lineTo(cx + dx, cy + dy);
+          for (const k of [-0.5, 0.5]) {
+            ctx.moveTo(cx + dx, cy + dy);
+            ctx.lineTo(cx + dx - Math.cos(an + k) * hd, cy + dy - Math.sin(an + k) * hd);
+          }
+          ctx.stroke();
+        }
+      }
       if (!lab || a.decoy) {
         if (style === 1 && a.decoy) {
           ctx.fillStyle = col(al * 0.9);
@@ -734,7 +772,7 @@ const VISION = {
         }
         continue;
       }
-      const txt = labelOf(a, lab, asp);
+      const txt = labelOf(a, lab, asp, c.W, c.H);
       ctx.fillStyle = rgba(P.accent, al);
       if (style === 1) {
         // small solid tab tucked into the top-left corner, dark text on it
