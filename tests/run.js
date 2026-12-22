@@ -3398,6 +3398,79 @@ async function page(b, url, opts = {}) {
         r.track === 'ok' && Math.abs(r.fileHz - 4000) < 120,
         `a video’s soundtrack is read from the file (${r.track}, ${Math.round(r.fileHz)} Hz)`,
       );
+      // the song builds its own shape: a phrase sung twice lands on itself, a higher note sits higher, the boxes are on
+      // the web, one like it from before is boxed again with the seconds since, and points that fade are let go of
+      const song = await p.evaluate(async () => {
+        const I = await import('./js/inputs.js'),
+          S = await import('./js/packs/sound-spots.js'),
+          G = await import('./js/graph.js');
+        const def = S.SOUND_SPOT_NODES.find(d => d.type === 'soundspots'),
+          P = Object.fromEntries(def.params.filter(q => q.k).map(q => [q.k, q.v])),
+          rate = 32000,
+          pcm = new Float32Array(rate * 16);
+        // low note, high note, a second apart, over and over for eight seconds, then silence
+        for (let i = 0; i < rate * 8; i++) {
+          const t = i / rate,
+            on = t % 1 < 0.35;
+          if (on) pcm[i] = 0.3 * Math.sin((2 * Math.PI * (Math.floor(t) % 2 ? 6000 : 3000) * i) / rate);
+        }
+        const s = {},
+          a = { f: new Uint8Array(512), td: new Uint8Array(1024), rms: 0, binHz: rate / 1024 },
+          cv = document.createElement('canvas');
+        cv.width = cv.height = 200;
+        const x = cv.getContext('2d', { willReadFrequently: true });
+        let onWeb = true,
+          again = 0,
+          mid = null,
+          lit = 0;
+        for (let t = 0.1; t < 15.9; t += 1 / 30) {
+          I.spectrumOf(pcm, Math.round(t * rate), a);
+          const snd = S.listen(a, P.lo, P.hi);
+          S.stepSong(s, P, a, snd, t);
+          S.stepSpots(s, P, snd, t, a);
+          S.stepCamera(s, P, t);
+          S.drawSpots(x, 200, 200, s, P, t, a, snd, 'file', '');
+          for (const sp of s.spots) {
+            if (!sp.pt) onWeb = false;
+            if (sp.gap > 1.5) again++;
+          }
+          if (!mid && t > 7) {
+            const lo = s.song.pts.filter(q => Math.abs(q.hz - 3000) < 150),
+              hi = s.song.pts.filter(q => Math.abs(q.hz - 6000) < 150);
+            mid = {
+              lo: lo.length,
+              hi: hi.length,
+              all: s.song.pts.length,
+              up: Math.min(...hi.map(q => q.raw[1])) > Math.max(...lo.map(q => q.raw[1])),
+            };
+            const d = x.getImageData(0, 0, 200, 200).data;
+            for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 40) lit++;
+          }
+        }
+        const at = v => [...G.Graph.from({ v, nodes: [{ id: 1, type: 'soundspots', params: {} }], wires: [] }).nodes.values()][0].params;
+        const v8 = at(8),
+          v9 = at(9);
+        return {
+          onWeb,
+          again,
+          mid,
+          lit,
+          left: s.song.pts.length,
+          v8: [v8.land, v8.song, v8.agecol, v8.max],
+          v9: [v9.land, v9.song, v9.agecol, v9.max],
+        };
+      });
+      ok(
+        song.mid && song.mid.lo > 5 && song.mid.hi > 5 && song.mid.up,
+        `the song makes a web of points, high notes above low (${JSON.stringify(song.mid)})`,
+      );
+      ok(song.onWeb && song.lit > 100, `every box sits on that web, and it is drawn (${song.lit} lit)`);
+      ok(song.again > 0, 'a sound heard before is boxed again with the seconds since');
+      ok(song.left === 0, 'points that have faded are let go of');
+      ok(
+        song.v8.join() === '1,0,false,10' && song.v9.join() === '2,1,true,30',
+        `a project saved before opens as it was made (${song.v8.join()} / ${song.v9.join()})`,
+      );
       // the node itself: renders, says why when it hears nothing, and older projects keep the bare spots
       const seen = await p.evaluate(async () => {
         const f = window.__flux,
@@ -3446,7 +3519,7 @@ async function page(b, url, opts = {}) {
         await img.decode();
         const m = g.add('media', { params: { src: 1 } });
         f.inputs.media.set(m.id, { el: img, kind: 'image', name: 'bird.png' });
-        const ss = g.add('soundspots', { params: { src: 0, turn3d: 0 } }),
+        const ss = g.add('soundspots', { params: { src: 0, turn3d: 0, land: 1, web: 1 } }),
           o = g.add('output');
         g.connect(m.id, ss.id, 0);
         g.connect(ss.id, o.id, 0);

@@ -1023,6 +1023,12 @@ const defs = [
           glow: 0,
           back3d: 0,
           space3d: 0,
+          land: 0,
+          song: 0,
+          echo: 0,
+          agecol: false,
+          rays: 0,
+          busy: 1,
         },
       },
       // The web is what carries the look, so it leads. Link distance decides whether it is a web at all: the
@@ -1379,22 +1385,32 @@ const defs = [
   },
 ];
 
-// Birdsong split screen: the same web and tracker boxes as Birdsong spots, with the footage that sings them in
-// its own panel underneath, the way the bird-song clip it comes from is laid out. The visual and the bird are
-// tied together by sound, not by position: the web stays on black above and every chirp drops a box.
+// Bird song in 3D: the web the song itself makes, with a box on every note, filling the frame; and the same above the
+// footage that sings it, the way the bird-song clip it comes from is laid out.
 {
-  const i = defs.findIndex(d => d.name === 'Birdsong spots'),
-    bird = defs[i].nodes.filter(n => n.k !== 'out');
-  defs.splice(i + 1, 0, {
-    name: 'Birdsong split screen',
-    note: 'Birdsong spots above, your footage below, like the original bird-song clip. Load your bird video into Footage and set Sound spots to The video’s own sound, and each chirp drops a spot, a strand of web and a small tracker box in the top panel. Until then it runs on the demo bird song over a stand-in scene.',
-    nodes: [
-      ...bird,
-      { k: 'ft', type: 'media', col: 5, row: 3, p: { scene: 0 } },
-      { k: 'sp', type: 'splitscreen', col: 6, row: 1.2, in: ['bl', 'ft'], p: { dir: 0, split: 0.55, line: 2, lcol: '#ffffff' } },
-      { k: 'out', type: 'output', col: 7, row: 1.2, in: ['sp'] },
-    ],
-  });
+  const i = defs.findIndex(d => d.name === 'Birdsong spots');
+  defs.splice(
+    i,
+    0,
+    {
+      name: 'Bird song in 3D',
+      note: 'The song builds its own 3D web: every moment of it is a point placed by how it sounds, joined to the sounds most like it. A box jumps onto each note, flashes white and cools to red, orange and blue, white beams shoot from note to note, and loud chirps throw the camera to a new angle. Set Sound from to Microphone or The video’s own sound for real birds.',
+      nodes: [
+        { k: 'ss', type: 'soundspots', col: 0, row: 0, p: { src: 0 } },
+        { k: 'out', type: 'output', col: 1, row: 0, in: ['ss'] },
+      ],
+    },
+    {
+      name: 'Birdsong split screen',
+      note: 'The song’s own 3D web and tracking boxes above, your footage below, like the original bird-song clip. Load your bird video into Footage and set Sound from on Sound spots to The video’s own sound. Until then it runs on the demo bird song over a stand-in scene.',
+      nodes: [
+        { k: 'ss', type: 'soundspots', col: 0, row: 0, p: { src: 0 } },
+        { k: 'ft', type: 'media', col: 0, row: 1.6, p: { scene: 0 } },
+        { k: 'sp', type: 'splitscreen', col: 1, row: 0.6, in: ['ss', 'ft'], p: { dir: 0, split: 0.7, line: 0 } },
+        { k: 'out', type: 'output', col: 2, row: 0.6, in: ['sp'] },
+      ],
+    },
+  );
 }
 
 // Two Looks built only from the 3D build shelf, to show it working as separate pieces wired together

@@ -7,10 +7,14 @@
 // sounds drifting back into the distance. A strip along the bottom shows what it is hearing and where the sound is
 // coming from, and when it hears nothing it says why rather than leaving a black frame.
 //
+// By default the sound builds its own shape in 3D: every moment of it is a point placed by what it sounds like (pitch
+// up and down, tone across, loudness front to back), strung to the points that sound most alike. A phrase that comes
+// round again lands on itself, so a song grows a web of its own, and the boxes sit on that web where the notes are.
+//
 // With the boxes, labels, lines and readout off it is the plain cloud of bright spots it always was, for Plexus lines,
 // Linked 3D boxes or Wire lattice 3D to lock onto (the Birdsong Looks use it that way, and so do projects saved before
 // it grew the rest).
-import { R, S, C, B, G, rgba } from '../kit.js';
+import { R, S, C, B, G, W, rgba, hexRGB } from '../kit.js';
 
 export const SOUND_SPOT_NODES = [];
 const add = d => SOUND_SPOT_NODES.push(d);
@@ -106,6 +110,8 @@ function spawnSpot(s, P, snd, level, t, since) {
     x = on.x;
     y = on.y;
   }
+  // in the shape of the song: on the point this very sound just made
+  const pt = inSong(P) ? songPointFor(s, P, snd, level, t) : null;
   s.burst = inBurst ? s.burst : { pitch: snd.pitch, n, t0: t };
   s.loudSpawn = Math.max(s.loudSpawn || 0, level);
   const sp = {
@@ -117,6 +123,9 @@ function spawnSpot(s, P, snd, level, t, since) {
     z: on ? on.z : hash(n * 4.1) * 2 - 1,
     // the point of the picture it landed on, which it follows as the picture moves
     fid: on ? on.id : null,
+    // the point of the song's own shape it marks, and the one before it
+    pt,
+    from: pt && cur ? cur.pt : null,
     pitch: snd.pitch,
     hz: snd.hz,
     db: snd.db,
@@ -134,12 +143,18 @@ function spawnSpot(s, P, snd, level, t, since) {
     bp: s.burst.pitch,
   };
   s.spots.push(sp);
+  if (pt) echoBoxes(s, P, sp, t);
   if (s.spots.length > P.max) s.spots.splice(0, s.spots.length - P.max);
   return sp;
 }
 
 // A target whose sound is still going: it glides with the pitch and stays fresh.
 function carryOn(sp, snd, level, t, dt, P) {
+  // in the shape of the song a box marks one moment: it stays there and cools while the note moves on
+  if (sp.pt) {
+    sp.heard = t;
+    return;
+  }
   const k = Math.min(1, dt * 7);
   sp.pitch += (snd.pitch - sp.pitch) * k;
   sp.hz += (snd.hz - sp.hz) * k;
@@ -203,7 +218,7 @@ function stepVoices(s, P, a, snd, t, dt) {
   for (let i = 0; i < n; i++) s.bf[i] = Math.min(a.f[i] / 255, s.bf[i] + dt * 0.03);
   const peaks = peaksOf(a, snd, s.bf, P.voices | 0, P.gain),
     follow = P.follow || 0,
-    hold = 0.5 + 4 * follow,
+    hold = inSong(P) ? 0.12 + 1.2 * follow : 0.5 + 4 * follow,
     used = new Set();
   // new targets are rationed, so a dense song throws up bursts rather than a solid wall of boxes
   s.tokens = Math.min(4, (s.tokens ?? 4) + dt * 5 * P.busy);
@@ -296,6 +311,260 @@ export function stepSpots(s, P, snd, t, a = null) {
   s.spots = s.spots.filter(sp => sp.age < sp.life);
 }
 
+// ---------------------------------------------------------------- the shape of the song
+const inSong = P => (P.land | 0) === 2;
+const SONG_MAX = 420;
+const dist3 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+// where a point sits in the shape, each direction 0..1 across what has been heard lately
+const songAt = (g, q) => q.raw.map((v, k) => clamp((v - g.lo[k]) / (g.hi[k] - g.lo[k]), -0.2, 1.2));
+
+// a point that has had its time lets go of the ones before it, or the whole song would be kept in memory
+const drop = q => {
+  q.gone = true;
+  q.links = [];
+};
+
+// Add a point for one sound: across is its tone (how spread out it is, and whether it is rising or falling), up is
+// its pitch by ear (each octave the same height), towards you is how loud it is. It is strung to the point before it
+// and to the few that sound most like it, and warms the points round it so the part being sung lights up.
+function addSongPoint(g, snd, level, slope, t) {
+  const n = ++g.n,
+    raw = [(snd.spread || 0) * 2.2 + slope, Math.log2(Math.max(50, snd.hz)), level],
+    q = { n, raw, hz: snd.hz, born: t, heat: 1, links: [], boxed: -9 };
+  const here = songAt(g, q),
+    near = [];
+  for (const o of g.pts) {
+    const d = dist3(here, songAt(g, o));
+    if (d < 0.17) o.heat = Math.max(o.heat, 0.75 * (1 - d / 0.17));
+    // not the last few moments: those are joined up already by the path of the song
+    if (t - o.born > 0.1) near.push([d, o]);
+  }
+  near.sort((a, b) => a[0] - b[0]);
+  for (let i = 0; i < Math.min(5, near.length); i++) if (i < 2 || near[i][0] < 0.3) q.links.push(near[i][1]);
+  // now and then a strand right through the shape, which is what makes it a web and not a thread
+  if (near.length > 8 && hash(n * 3.3) < 0.16) q.links.push(near[Math.floor(hash(n * 8.7) * near.length)][1]);
+  const last = g.pts[g.pts.length - 1];
+  if (last && t - last.born < 0.6) q.links.push(last);
+  g.pts.push(q);
+  if (g.pts.length > SONG_MAX) drop(g.pts.shift());
+  return q;
+}
+
+export function stepSong(s, P, a, snd, t) {
+  if (!inSong(P)) {
+    s.song = null;
+    return;
+  }
+  let g = s.song;
+  if (!g || t < g.t) g = s.song = { pts: [], n: 0, t, tick: -9, pitch: snd.pitch, lo: [0, 11, 0], hi: [0.5, 13, 1], mid: [0.5, 0.5, 0.5] };
+  const dt = Math.min(0.5, t - g.t);
+  g.t = t;
+  // which way the pitch is moving
+  const slope = clamp((snd.pitch - g.pitch) * 1.4, -0.4, 0.4);
+  g.pitch += (snd.pitch - g.pitch) * Math.min(1, dt * 9);
+  if (t - g.tick > 1 / 45) {
+    g.tick = t;
+    const bed = s.bf && s.bf.length === a.f.length ? s.bf : (g.zero ||= new Float32Array(a.f.length));
+    for (const pk of peaksOf(a, snd, bed, Math.min(2, P.voices | 0), P.gain))
+      if (pk.level > P.thr) addSongPoint(g, { ...pk, spread: snd.spread }, pk.level, slope, t);
+  }
+  const stay = Math.max(0.5, P.stay);
+  g.pts = g.pts.filter(q => {
+    q.heat *= Math.exp(-dt * 1.5);
+    if (!q.gone && t - q.born > stay) drop(q);
+    return !q.gone;
+  });
+  if (!g.pts.length) return;
+  // the shape always fills its space: each direction runs from the lowest to the highest heard lately, bar the odd
+  // stray, and eases there so the shape swells rather than jumps
+  const k = Math.min(1, dt * 2.5),
+    lim = [0.08, 0.35, 0.25];
+  for (let i = 0; i < 3; i++) {
+    const v = g.pts.map(q => q.raw[i]).sort((x, y) => x - y),
+      a0 = v[Math.floor((v.length - 1) * 0.05)],
+      a1 = v[Math.floor((v.length - 1) * 0.95)],
+      m = (a0 + a1) / 2,
+      h = Math.max(lim[i], a1 - a0) / 2;
+    g.lo[i] += (m - h - g.lo[i]) * k;
+    g.hi[i] += (m + h - g.hi[i]) * k;
+    // where most of it is, leaning towards the part being sung
+    let sum = 0,
+      ws = 0;
+    for (const q of g.pts) {
+      const w = 0.3 + q.heat;
+      sum += w * clamp((q.raw[i] - g.lo[i]) / (g.hi[i] - g.lo[i]), -0.2, 1.2);
+      ws += w;
+    }
+    g.mid[i] += (sum / ws - g.mid[i]) * k;
+  }
+}
+
+// The point a new target marks: the one this sound has just made, or a new one if it has none.
+function songPointFor(s, P, snd, level, t) {
+  const g = s.song || (s.song = { pts: [], n: 0, t, tick: t, pitch: snd.pitch, lo: [0, 11, 0], hi: [0.5, 13, 1], mid: [0.5, 0.5, 0.5] });
+  let best = null,
+    bd = 0.06;
+  for (let i = g.pts.length - 1; i >= 0 && t - g.pts[i].born < 0.08; i--) {
+    const d = Math.abs(Math.log2(g.pts[i].hz / snd.hz));
+    if (d < bd) {
+      bd = d;
+      best = g.pts[i];
+    }
+  }
+  best = best || addSongPoint(g, snd, level, 0, t);
+  best.boxed = t;
+  return best;
+}
+
+// A sound like one heard before boxes that one again too, with the seconds since it was sung.
+function echoBoxes(s, P, sp, t) {
+  const g = s.song,
+    want = P.echo | 0;
+  if (!want) return;
+  const here = songAt(g, sp.pt);
+  g.pts
+    .filter(q => t - q.born > 0.4 && t - q.boxed > 1)
+    .map(q => [dist3(here, songAt(g, q)), q])
+    .filter(([d]) => d < 0.3)
+    .sort((a, b) => a[0] - b[0])
+    .slice(0, want)
+    .forEach(([, q], i) => {
+      q.boxed = t;
+      q.heat = Math.max(q.heat, 0.8);
+      s.spots.push({ ...sp, pt: q, from: null, gap: Math.min(9.99, t - q.born), heard: -9, r: sp.r * 0.85, seed: sp.seed + 0.1 * (i + 1) });
+    });
+}
+
+// Where a point is in the world, before the camera.
+function songWorld(s, q, asp, P) {
+  const n = songAt(s.song, q),
+    w = clamp(asp, 0.62, 1.35),
+    j = k => (hash(q.n * k) - 0.5) * 0.05;
+  // the middle of the song stays in the middle of the frame
+  const m = s.song.mid;
+  return [(n[0] - m[0]) * 0.56 * w + j(1.31), (m[1] - n[1]) * 0.6 + j(2.77), (m[2] - n[2]) * 0.62 * P.depth3d + j(4.19)];
+}
+
+const mix = (a, b, k) => a.map((v, i) => v + (b[i] - v) * k);
+// The web itself: strands dim and cool where the song has been, bright and warm where it is now.
+function drawSong(ctx, H, s, P, cam, t) {
+  const g = s.song;
+  if (!g?.pts.length || !(P.song > 0)) return;
+  const stay = Math.max(0.5, P.stay),
+    N = 9,
+    lines = Array.from({ length: N }, () => []),
+    cool = hexRGB(P.webcol),
+    warm = hexRGB(P.knotcol);
+  for (const q of g.pts) {
+    const w = songWorld(s, q, cam.asp, P);
+    q.v = cam.at(w[0], w[1], w[2]);
+    // full for most of its life, then gone
+    q.a = clamp((1 - (t - q.born) / stay) * 2.2);
+  }
+  for (const q of g.pts)
+    for (const o of q.links) {
+      if (o.gone) continue;
+      const h = Math.max(q.heat, o.heat) * 0.6 + Math.min(q.heat, o.heat) * 0.4,
+        e = Math.min(q.a, o.a) * (0.2 + 0.8 * h);
+      if (e > 0.02) lines[Math.min(N - 1, Math.floor(e * N))].push(q.v, o.v);
+    }
+  ctx.globalCompositeOperation = 'lighter';
+  const css = (k, al) => {
+    const c = k < 0.6 ? mix(cool, warm, k / 0.6) : mix(warm, [1, 0.94, 0.96], (k - 0.6) / 0.4);
+    return `rgba(${c.map(v => Math.round(v * 255)).join(',')},${al})`;
+  };
+  lines.forEach((L, i) => {
+    if (!L.length) return;
+    const k = (i + 0.5) / N;
+    ctx.lineWidth = Math.max(0.75, H / 1500) * (1 + k * 0.5);
+    ctx.strokeStyle = css(k, clamp((0.24 + 0.5 * k) * P.song));
+    ctx.beginPath();
+    for (let j = 0; j < L.length; j += 2) {
+      ctx.moveTo(L[j][0], L[j][1]);
+      ctx.lineTo(L[j + 1][0], L[j + 1][1]);
+    }
+    ctx.stroke();
+  });
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+// Faint straight lines running right through the space the song is in, so you can see it turn.
+function drawRoom(ctx, H, cam, P) {
+  const al = clamp(P.space3d) * 0.3;
+  if (al <= 0 || cam.flat) return;
+  ctx.lineWidth = Math.max(0.75, H / 1800);
+  ctx.strokeStyle = `rgba(190,196,214,${al})`;
+  ctx.beginPath();
+  for (let i = 0; i < 21; i++) {
+    const ax = i % 3,
+      p = [0, 1, 2].map(k => (hash(i * 4.7 + k * 9.1) - 0.5) * 1.5),
+      a = p.slice(),
+      b = p.slice();
+    a[ax] = -1.3;
+    b[ax] = 1.3;
+    const u = cam.at(...a),
+      v = cam.at(...b);
+    ctx.moveTo(u[0], u[1]);
+    ctx.lineTo(v[0], v[1]);
+  }
+  ctx.stroke();
+}
+
+// The jump from the last note to this one: a white-hot beam, thick where the song now is and thin where it was.
+function drawBeam(ctx, H, s, sp, v, cam, P) {
+  const life = 0.26;
+  if (!sp.from || sp.from.gone || sp.age > life || hash(Math.floor(sp.seed) * 9.13) > P.rays * (0.35 + sp.amp * 0.6)) return;
+  const w = songWorld(s, sp.from, cam.asp, P),
+    u = cam.at(w[0], w[1], w[2]),
+    dx = v[0] - u[0],
+    dy = v[1] - u[1],
+    d = Math.hypot(dx, dy);
+  if (d < H * 0.03) return;
+  const k = 1 - sp.age / life,
+    // the tail catches up with the head
+    q = 1 - k,
+    x0 = u[0] + dx * q * 0.7,
+    y0 = u[1] + dy * q * 0.7,
+    r = Math.max(1, H * 0.0095 * v[2] * (0.4 + 0.6 * k)),
+    nx = (-dy / d) * r,
+    ny = (dx / d) * r,
+    g = ctx.createLinearGradient(x0, y0, v[0], v[1]);
+  g.addColorStop(0, rgba(P.knotcol, 0));
+  g.addColorStop(0.45, rgba(P.knotcol, 0.35 * k));
+  g.addColorStop(0.8, `rgba(255,248,244,${0.95 * k})`);
+  g.addColorStop(1, `rgba(255,255,255,${k})`);
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.moveTo(x0, y0);
+  ctx.lineTo(v[0] + nx, v[1] + ny);
+  ctx.lineTo(v[0] - nx, v[1] - ny);
+  ctx.fill();
+}
+
+// White hot when the sound lands, then red, orange, violet and blue as it cools.
+const COOL = [
+  [0, [255, 255, 255]],
+  [0.05, [255, 250, 248]],
+  [0.13, [255, 58, 44]],
+  [0.36, [255, 122, 46]],
+  [0.58, [238, 160, 84]],
+  [0.74, [158, 92, 246]],
+  [1, [74, 150, 255]],
+];
+function coolColour(k) {
+  let i = 1;
+  while (i < COOL.length - 1 && k > COOL[i][0]) i++;
+  const [k0, c0] = COOL[i - 1],
+    [k1, c1] = COOL[i],
+    m = clamp((k - k0) / (k1 - k0));
+  return (
+    '#' +
+    mix(c0, c1, m)
+      .map(v => Math.round(v).toString(16).padStart(2, '0'))
+      .join('')
+  );
+}
+
 // ---------------------------------------------------------------- what to write on a target
 const NOTES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 export const noteOf = hz => {
@@ -304,7 +573,7 @@ export const noteOf = hz => {
   return NOTES[((m % 12) + 12) % 12] + (Math.floor(m / 12) - 1);
 };
 export const fmtHz = hz => (hz >= 1000 ? (hz / 1000).toFixed(hz >= 10000 ? 1 : 2) + ' kHz' : Math.round(hz) + ' Hz');
-const hexId = n => '0x' + ((Math.imul(n, 2654435761) >>> 16) & 0xffff).toString(16).toUpperCase().padStart(4, '0');
+const hexId = n => '0x' + ((Math.imul(Math.floor(n), 2654435761) >>> 16) & 0xffff).toString(16).toUpperCase().padStart(4, '0');
 const font = px => `${Math.round(px)}px ui-monospace,Menlo,Consolas,monospace`;
 
 // Low notes warm, high notes cool: orange, magenta, violet, blue, mint. The stops sit close together in the middle,
@@ -333,7 +602,8 @@ function noteColour(p) {
       .join('')
   );
 }
-const colourOf = (sp, P) => (P.pcolor ? noteColour((P.burstcol ? sp.bp : sp.pitch) ?? 0.5) : P.color);
+const colourOf = (sp, P) =>
+  P.agecol ? coolColour(sp.age / sp.life) : P.pcolor ? noteColour((P.burstcol ? sp.bp : sp.pitch) ?? 0.5) : P.color;
 // fades in over a few hundredths of a second, holds, then eases out
 const fadeOf = sp => {
   const k = clamp(1 - sp.age / sp.life);
@@ -347,9 +617,15 @@ const fadeOf = sp => {
 // sideways, never how high. World units are fractions of the frame height, centred on the middle of the frame.
 function cameraFor(W, H, P, t, jump = null) {
   const asp = W / H;
+  const song = inSong(P) && jump;
   if (!(P.turn3d > 0)) return { flat: true, asp, at: (X, Y) => [W / 2 + X * H, H / 2 + Y * H, 1] };
   const yaw = t * P.turn3d * 0.6 + Math.sin(t * 0.23) * 0.35 + (jump ? jump.yaw : 0),
     tilt = Math.sin(t * 0.17) * 0.22 + (jump ? jump.tilt : 0),
+    // round the song's own shape the camera also leans over and moves in and out, as it does in the clip
+    roll = song ? jump.roll || 0 : 0,
+    zoom = song ? jump.zoom || 1 : 1,
+    cr = Math.cos(roll) * zoom,
+    sr = Math.sin(roll) * zoom,
     cy0 = Math.cos(yaw),
     sy0 = Math.sin(yaw),
     ct = Math.cos(tilt),
@@ -364,16 +640,15 @@ function cameraFor(W, H, P, t, jump = null) {
         y2 = Y * ct - z1 * st,
         z2 = Y * st + z1 * ct,
         k = cam / Math.max(0.3, cam + z2);
-      return [W / 2 + x1 * k * H, H / 2 + y2 * k * H, k];
+      return [W / 2 + (x1 * cr - y2 * sr) * k * H, H / 2 + (x1 * sr + y2 * cr) * k * H, k * zoom];
     },
   };
 }
 // where a target is in the world: older ones drift back, away from the front of the space
-const worldOf = (sp, cam, P) => [
-  (sp.x - 0.5) * cam.asp,
-  sp.y - 0.5,
-  cam.flat ? 0 : sp.z * 0.5 * P.depth3d + (P.back3d || 0) * 0.9 * clamp(sp.age / sp.life),
-];
+const worldOf = (sp, cam, P, s) =>
+  sp.pt && s?.song
+    ? songWorld(s, sp.pt, cam.asp, P)
+    : [(sp.x - 0.5) * cam.asp, sp.y - 0.5, cam.flat ? 0 : sp.z * 0.5 * P.depth3d + (P.back3d || 0) * 0.9 * clamp(sp.age / sp.life)];
 
 // ---------------------------------------------------------------- the picture as a web
 // Machine vision's view of the picture: the points along its edges, the way a tracker finds the corners and outline
@@ -670,7 +945,7 @@ function drawTarget(ctx, W, H, P, sp, box, hex, a, cubeEdges) {
       Y0 = Math.round(y0) + 0.5,
       X1 = Math.round(x1) + 0.5,
       Y1 = Math.round(y1) + 0.5,
-      r = Math.max(2, Math.min(w, h) * 0.16),
+      r = Math.max(2, Math.min(w, h) * (sp.pt ? 0.1 : 0.16)),
       tk = Math.max(2, lw * 2.5);
     ctx.rect(X0, Y0, X1 - X0, Y1 - Y0);
     ctx.moveTo(cx - r, cy);
@@ -723,11 +998,11 @@ function drawTarget(ctx, W, H, P, sp, box, hex, a, cubeEdges) {
     db = `${Math.round(sp.db)} dB`;
   const lab = P.label | 0;
   if (style === 5 && lab > 0) {
-    const num = String(sp.seed),
+    const num = String(Math.floor(sp.seed)),
       secs = (sp.gap || 0).toFixed(2),
       rest = lab === 1 ? `${pitch}  ${db}` : lab === 2 ? pitch : lab === 4 ? db : '',
-      tf = fs * 0.9;
-    ctx.font = font(tf);
+      tf = sp.pt ? Math.max(8, fs * clamp(w / (0.075 * H), 0.4, 1.5)) : fs * 0.9;
+    ctx.font = sp.pt ? `${Math.round(tf)}px Verdana,"DejaVu Sans",sans-serif` : font(tf);
     ctx.textBaseline = 'alphabetic';
     const ty = Math.max(tf, y0 - tf * 0.35),
       first = lab === 5 ? secs : num;
@@ -936,12 +1211,15 @@ export function drawSpots(ctx, W, H, s, P, t = 0, a = null, snd = null, route = 
     lo = P.lo,
     hi = Math.max(P.hi, P.lo + 500),
     mv = (P.boxes | 0) > 0 || (P.label | 0) > 0;
-  if (!cam.flat) drawSpace(ctx, H, cam, P, lo, hi, P.color);
+  if (inSong(P)) {
+    drawRoom(ctx, H, cam, P);
+    drawSong(ctx, H, s, P, cam, t);
+  } else if (!cam.flat) drawSpace(ctx, H, cam, P, lo, hi, P.color);
   drawWeb(ctx, W, H, s, P, cam, t);
   // far targets first, so the near ones land on top
   const placed = s.spots
     .map(sp => {
-      const [X, Y, Z] = worldOf(sp, cam, P);
+      const [X, Y, Z] = worldOf(sp, cam, P, s);
       return { sp, X, Y, Z, v: cam.at(X, Y, Z), hex: colourOf(sp, P) };
     })
     .sort((p, q) => p.v[2] - q.v[2]);
@@ -979,14 +1257,20 @@ export function drawSpots(ctx, W, H, s, P, t = 0, a = null, snd = null, route = 
     }
   }
   ctx.globalCompositeOperation = 'lighter';
-  for (const o of placed) drawSpot(ctx, H, cam, o.sp, o.X, o.Y, o.Z, o.v, o.hex, P);
-  if (P.rays > 0) for (const o of placed) drawStreak(ctx, H, o, P);
+  // a box marks the sound by itself: the spot of light is only for when there is no box
+  if (!(P.boxes | 0)) for (const o of placed) drawSpot(ctx, H, cam, o.sp, o.X, o.Y, o.Z, o.v, o.hex, P);
+  if (P.rays > 0)
+    for (const o of placed) {
+      if (o.sp.pt) drawBeam(ctx, H, s, o.sp, o.v, cam, P);
+      else drawStreak(ctx, H, o, P);
+    }
   ctx.globalCompositeOperation = 'source-over';
   if (mv)
     for (const o of placed) {
       const { sp, X, Y, Z, v, hex } = o,
-        a = clamp(fadeOf(sp) * 1.15) * (cam.flat ? 1 : clamp(0.45 + 0.55 * v[2], 0.45, 1)),
-        half = Math.max(0.012, sp.r * 0.16 * 0.95);
+        a = (sp.pt ? clamp((1 - sp.age / sp.life) * 1.9) : clamp(fadeOf(sp) * 1.15)) * (cam.flat ? 1 : clamp(0.45 + 0.55 * v[2], 0.45, 1)),
+        // in the shape of the song a box lands big and draws in as it cools
+        half = Math.max(0.012, sp.r * 0.16 * 0.95) * (sp.pt ? 1.15 - 0.75 * clamp(sp.age / sp.life) : 1);
       let box, edges;
       if (!cam.flat && P.cubes && (P.boxes | 0) > 0 && (P.boxes | 0) !== 5) {
         // a wire cube round the target, turning with the camera
@@ -1008,7 +1292,7 @@ export function drawSpots(ctx, W, H, s, P, t = 0, a = null, snd = null, route = 
           [3, 7],
         ].map(([i, j]) => [c[i], c[j]]);
         box = [Math.min(...c.map(p => p[0])), Math.min(...c.map(p => p[1])), Math.max(...c.map(p => p[0])), Math.max(...c.map(p => p[1]))];
-      } else if ((P.boxes | 0) === 5) {
+      } else if ((P.boxes | 0) === 5 && !sp.pt) {
         // the box is the sound's own shape, the way a blob's box is the blob's: wider the longer it has lasted,
         // taller the more spread out it is in pitch
         const r = half * H * v[2],
@@ -1048,12 +1332,42 @@ export function stepCamera(s, P, t) {
       const d = (0.6 + 0.9 * hash(cam.n * 3.1)) * (hash(cam.n * 5.3) > 0.5 ? 1 : -1);
       cam.ty += d;
       cam.tt = (hash(cam.n * 2.2) - 0.5) * 0.7;
+      cam.tr = (hash(cam.n * 4.9) - 0.5) * 1.3;
+      cam.tz = 0.85 + 0.45 * hash(cam.n * 6.7);
     }
   }
   const k = Math.min(1, dt * 12);
   cam.yaw += (cam.ty - cam.yaw) * k;
   cam.tilt += (cam.tt - cam.tilt) * k;
+  cam.roll = (cam.roll || 0) + ((cam.tr || 0) - (cam.roll || 0)) * k;
+  cam.zoom = (cam.zoom || 1) + ((cam.tz || 1) - (cam.zoom || 1)) * k;
 }
+
+// The settings this node had before the sound made its own web, for the Quick looks that still work that way.
+const FLAT = {
+  busy: 1,
+  follow: 0.7,
+  song: 0,
+  echo: 0,
+  size: 0.4,
+  linger: 1.4,
+  max: 10,
+  agecol: false,
+  label: 1,
+  links: 1,
+  hud: true,
+  txt: 0.012,
+  glow: 0.35,
+  rays: 0,
+  turn3d: 0,
+  cut3d: 0,
+  depth3d: 0.6,
+  back3d: 0.5,
+  space3d: 0.5,
+  cubes: true,
+  webcol: '#6d52ff',
+  knotcol: '#ff4f8b',
+};
 
 add({
   type: 'soundspots',
@@ -1063,7 +1377,7 @@ add({
   optionalInput: true,
   inputNames: ['picture (optional)'],
   micSrc: 2,
-  desc: 'Machine vision for sound. Every sound it hears becomes a tracked target: a bright spot where it landed (higher notes higher up, louder ones bigger), a box with its number, its pitch in Hz and as a note, and how loud it was, and a line on to the next sound. A held note keeps its target and glides with the pitch. Turn in 3D puts the targets in a turning space with wire cubes, a floor grid and a pitch scale. The strip along the bottom shows what it hears and from where. Plug in a picture and it becomes a glowing 3D web of the points along its edges, the way machine vision sees it, and each sound’s target lands on what the picture shows. Turn the boxes, labels and readout off for plain spots to feed Plexus lines, Linked 3D boxes or Wire lattice 3D.',
+  desc: 'Turns sound into a 3D shape with tracking boxes on it. Every moment of the sound becomes a point placed by how it sounds (higher notes higher up, louder ones nearer), joined to the points that sound most like it, so a bird’s song builds its own glowing web. A box jumps onto each new note, flashes white, then cools to red, orange and blue, with the seconds since that sound was last heard. Set Sound from to your microphone or your video’s sound. For boxes on a picture, plug one in and choose On the picture under Boxes sit. For plain spots to feed Plexus lines or Wire lattice 3D, use the Just the spots quick look.',
   actions: [
     { id: 'mic', label: 'Enable microphone' },
     { id: 'footsound', label: 'Use the video’s sound (Media node)' },
@@ -1083,104 +1397,84 @@ void main(){
   // a Quick look changes how it looks, never what it listens to
   keepOnPreset: ['src', 'gain'],
   presets: [
-    { n: 'Sound tracker', p: {} },
-    { n: 'Sound radar 3D', p: { turn3d: 0.45, depth3d: 0.9, back3d: 0.6, space3d: 0.6, pcolor: true, max: 16, linger: 2.2 } },
+    { n: 'Bird song in 3D', p: {} },
+    { n: 'Voice or music in 3D', p: { lo: 200, hi: 6000, busy: 1.2, stay: 6, webcol: '#1f8bff', knotcol: '#5cffd1' } },
+    { n: 'White on black', p: { agecol: false, color: '#ffffff', webcol: '#8a8f9c', knotcol: '#ffffff' } },
+    { n: 'Sound tracker', p: { ...FLAT, land: 0, song: 0 } },
     {
-      n: 'Bird song tracker',
-      p: { lo: 2500, hi: 7000, boxes: 3, label: 2, links: 2, pcolor: true, size: 0.5, dots: 10, linger: 2.4, max: 22, turn3d: 0.3 },
+      n: 'Sound radar 3D',
+      p: { ...FLAT, land: 0, turn3d: 0.45, depth3d: 0.9, back3d: 0.6, space3d: 0.6, pcolor: true, max: 16, linger: 2.2 },
     },
-    // after the bird-song clip: chirps throw up bursts of thin boxes, each burst one colour, each box carrying the
-    // seconds since the sound before it, with white streaks and the camera thrown to a new angle on the loud ones
     {
-      n: 'Bird-song clip',
-      p: {
-        lo: 2500,
-        hi: 7000,
-        busy: 1.6,
-        boxes: 5,
-        label: 5,
-        links: 2,
-        hud: false,
-        pcolor: true,
-        burstcol: true,
-        cluster: 0.7,
-        rays: 0.5,
-        size: 0.3,
-        dots: 4,
-        linger: 2.4,
-        max: 26,
-        txt: 0.018,
-        glow: 0.5,
-        // a picture plugged in becomes the glowing web of the clip, and the boxes land on it
-        web: 1,
-        land: 1,
-        chords: 0.6,
-        // flat squares facing the camera, as in the clip, while the notes themselves turn in 3D
-        cubes: false,
-        turn3d: 0.3,
-        cut3d: 0.7,
-        depth3d: 0.9,
-        back3d: 0,
-        space3d: 0,
-        dim: 0,
-      },
+      // the targets land on what a picture plugged in shows, drawn as a glowing web
+      n: 'On the picture',
+      p: { ...FLAT, land: 1, web: 1, hud: false, label: 5, links: 2, pcolor: true, burstcol: true, cluster: 0.7, turn3d: 0.3, max: 26 },
     },
-    { n: 'Just the spots', p: { boxes: 0, label: 0, links: 0, hud: false, follow: 0, glow: 0, back3d: 0, space3d: 0, web: 0, land: 0 } },
+    {
+      n: 'Just the spots',
+      p: { ...FLAT, land: 0, web: 0, boxes: 0, label: 0, links: 0, hud: false, follow: 0, glow: 0, back3d: 0, space3d: 0 },
+    },
   ],
   params: [
     G('Listen'),
     S('src', 'Sound from', ['Demo bird song', 'Demo beat', 'Microphone', 'The video’s own sound'], 0),
     R('gain', 'Sensitivity', 0.2, 6, 1.5),
+    R('thr', 'Ignore sounds quieter than', 0.02, 0.8, 0.12),
     R('lo', 'Lowest pitch', 200, 8000, 1500, 50, ' Hz'),
     R('hi', 'Highest pitch', 1000, 16000, 9000, 50, ' Hz'),
-    R('thr', 'Sound needed', 0.02, 0.8, 0.12),
-    R('busy', 'How often', 0.2, 3, 1),
-    R('follow', 'Follow a held note', 0, 1, 0.7),
     R('voices', 'Sounds followed at once', 1, 6, 3, 1),
-    G('Targets'),
-    R('pitchy', 'Pitch sets height', 0, 1, 0.8),
-    R('jump', 'Jump between spots', 0, 1, 1),
-    S('land', 'Targets land', ['Where the pitch says', 'On the picture plugged in'], 1),
-    R('cluster', 'A burst keeps together', 0, 1, 0),
-    R('size', 'Spot size', 0.1, 3, 0.4),
-    R('dots', 'Dots per spot', 1, 14, 7, 1),
-    R('linger', 'Spots stay for', 0.2, 4, 1.4, 0.05, ' s'),
-    R('max', 'Most spots at once', 1, 30, 10, 1),
-    C('color', 'Colour', '#ffffff'),
-    B('pcolor', 'Colour follows pitch', false),
-    B('burstcol', 'A burst shares one colour', false),
-    G('Machine vision'),
+    G('Boxes'),
+    S('land', 'Boxes sit', ['By pitch', 'On the picture plugged in', 'On the web the sound makes'], 2),
     S(
       'boxes',
-      'Boxes',
+      'Box style',
       ['None', 'Outline with label tab', 'Corner brackets', 'Crosshair and brackets', 'Thin outline', 'Blob tracking'],
       5,
     ),
     S(
       'label',
-      'Labels',
-      ['None', 'Number, pitch and loudness', 'Pitch (Hz and note)', 'Number', 'Loudness (dB)', 'Seconds since the sound before'],
-      1,
+      'Number on each box',
+      ['None', 'Number, pitch and loudness', 'Pitch (Hz and note)', 'Number', 'Loudness (dB)', 'Seconds since that sound'],
+      5,
     ),
-    S('links', 'Lines between targets', ['None', 'In the order heard', 'Each to its nearest'], 1),
-    B('hud', 'Sound readout along the bottom', true),
-    R('txt', 'Text size', 0.006, 0.03, 0.012, 0.001),
+    R('size', 'Box size', 0.1, 3, 0.3),
+    R('busy', 'How often a box appears', 0.2, 3, 2),
+    R('linger', 'Boxes stay for', 0.2, 4, 2, 0.05, ' s'),
+    R('max', 'Most boxes at once', 1, 30, 30, 1),
+    W(R('echo', 'Box earlier sounds like it too', 0, 6, 2, 1), { land: 2 }),
+    R('follow', 'Follow a held note', 0, 1, 0.2),
+    W(R('pitchy', 'Pitch sets height', 0, 1, 0.8), P => (P.land | 0) !== 2),
+    W(R('jump', 'Jump sideways', 0, 1, 1), P => (P.land | 0) !== 2),
+    W(R('cluster', 'A burst keeps together', 0, 1, 0), P => (P.land | 0) !== 2),
+    W(R('dots', 'Dots per spot', 1, 14, 7, 1), { boxes: 0 }),
+    G('Colour'),
+    B('agecol', 'Flash white, cool to red then blue', true),
+    W(B('pcolor', 'Colour follows pitch', false), { agecol: false }),
+    W(B('burstcol', 'A burst shares one colour', false), P => !P.agecol && P.pcolor),
+    W(C('color', 'Box colour', '#ffffff'), P => !P.agecol && !P.pcolor),
+    R('glow', 'Glow', 0, 2, 0.5),
+    G('Web made by the sound'),
+    W(R('song', 'Web brightness', 0, 2, 1), { land: 2 }),
+    W(R('stay', 'Web stays for', 1, 20, 8, 0.5, ' s'), { land: 2 }),
+    W(C('webcol', 'Web colour', '#4a35ff'), P => (P.land | 0) === 2 || P.web > 0),
+    W(C('knotcol', 'Colour where it is singing', '#ff2f6e'), P => (P.land | 0) === 2 || P.web > 0),
+    R('rays', 'White beams between notes', 0, 1, 0.75),
+    S('links', 'Lines between boxes', ['None', 'In the order heard', 'Each to its nearest'], 0),
+    G('Camera'),
+    R('turn3d', 'Turn in 3D', 0, 1, 0.3),
+    R('cut3d', 'Camera jumps on loud sounds', 0, 1, 0.7),
+    R('depth3d', '3D depth', 0, 1, 1),
+    W(R('space3d', 'Show the 3D space', 0, 1, 0.35), P => P.turn3d > 0),
+    W(R('back3d', 'Older sounds drift back', 0, 1, 0), P => (P.land | 0) !== 2 && P.turn3d > 0),
+    W(B('cubes', 'Boxes are cubes in 3D', false), P => P.turn3d > 0 && P.boxes > 0 && (P.boxes | 0) !== 5),
+    G('Text and lines'),
+    B('hud', 'Sound meter along the bottom', false),
+    W(R('txt', 'Text size', 0.006, 0.04, 0.022, 0.001), P => P.label > 0 || P.hud),
     R('line', 'Line weight', 0.5, 4, 1.2, 0.1),
-    R('glow', 'Glow', 0, 2, 0.35),
-    R('rays', 'Streaks on loud sounds', 0, 1, 0),
-    G('3D'),
-    R('turn3d', 'Turn in 3D', 0, 1, 0),
-    R('cut3d', 'Camera jumps on loud sounds', 0, 1, 0),
-    R('depth3d', '3D depth', 0, 1, 0.6),
-    R('back3d', 'Older sounds drift back', 0, 1, 0.5),
-    R('space3d', 'Show the 3D space', 0, 1, 0.5),
-    B('cubes', 'Boxes are cubes in 3D', true),
-    G('Picture'),
-    R('web', 'Picture as a 3D web', 0, 1, 1),
-    C('webcol', 'Web colour', '#6d52ff'),
-    C('knotcol', 'Knot colour', '#ff4f8b'),
-    R('chords', 'Long guide lines', 0, 1, 0.5),
+    G('Picture plugged in'),
     R('dim', 'Show picture behind', 0, 1, 0),
+    R('web', 'Picture as a 3D web', 0, 1, 0),
+    W(R('chords', 'Long guide lines', 0, 1, 0.5), P => P.web > 0),
   ],
   render(c) {
     const s = c.state,
@@ -1192,6 +1486,7 @@ void main(){
     const a = c.app.inputs.audioFrame(kind, c.t),
       snd = listen(a, P.lo, Math.max(P.hi, P.lo + 500));
     stepFeatures(s, c, P);
+    stepSong(s, P, a, snd, c.t);
     stepSpots(s, P, snd, c.t, a);
     stepCamera(s, P, c.t);
     // say why nothing is happening, rather than leave a black frame: what the sound source reports, or, when sound

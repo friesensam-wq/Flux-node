@@ -133,7 +133,7 @@ export const exprName = s =>
 // nothing downstream — the node, the editor, the shader — ever has to know there was an older meaning.
 // A share link drops any setting that sat at its default (share.js slim), so a project that was at the
 // old default simply arrives at the new one, which is what you want.
-export const SAVE_VERSION = 8;
+export const SAVE_VERSION = 9;
 // Settings whose default changed, by the version that changed it: a project saved before then (and a share
 // link, which leaves out every setting at its default) gets the old default back, so it opens as it was made.
 const OLD_DEFAULTS = {
@@ -162,6 +162,36 @@ const OLD_DEFAULTS = {
   // before, it showed the photo dimmed behind targets placed by pitch alone.
   8: {
     soundspots: { web: 0, land: 0, dim: 0.55 },
+  },
+  // v9: the sound builds its own 3D web in Sound spots and the boxes sit on that; before, they sat by pitch or on
+  // the picture, with other defaults for nearly everything.
+  9: {
+    soundspots: {
+      land: 1,
+      web: 1,
+      song: 0,
+      echo: 0,
+      agecol: false,
+      busy: 1,
+      follow: 0.7,
+      size: 0.4,
+      linger: 1.4,
+      max: 10,
+      label: 1,
+      links: 1,
+      hud: true,
+      txt: 0.012,
+      glow: 0.35,
+      rays: 0,
+      turn3d: 0,
+      cut3d: 0,
+      depth3d: 0.6,
+      back3d: 0.5,
+      space3d: 0.5,
+      cubes: true,
+      webcol: '#6d52ff',
+      knotcol: '#ff4f8b',
+    },
   },
 };
 export function migrateParams(type, raw, v) {
