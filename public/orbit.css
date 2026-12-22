@@ -154,6 +154,7 @@ body.in-block .map-status{top:64px}
 .arming .node.can-take{outline:2px dashed var(--ink);outline-offset:4px}
 .arming-sig .node.can-take{outline:2px dashed var(--sig);outline-offset:4px}
 .wiring .node.drives{outline:2px dashed var(--sig);outline-offset:3px}
+.wiring .node.wraps{outline:2px dashed var(--wire);outline-offset:3px}
 
 /* ---------- output monitor + inspector (desktop) ---------- */
 .side{border-left:3px solid var(--ink)}

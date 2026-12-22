@@ -114,6 +114,7 @@ svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.6;stroke
 /* A signal has no port on a picture node - dropping it there drives one of the node's settings
    instead - so the node itself is marked, in the signal's own colour. */
 .wiring .node.drives{outline:1px dashed color-mix(in srgb,var(--sig) 55%,transparent);outline-offset:2px}
+.wiring .node.wraps{outline:1px dashed color-mix(in srgb,var(--wire) 55%,transparent);outline-offset:2px}
 .badges{position:absolute;left:5px;right:5px;bottom:5px;display:flex;flex-wrap:wrap;gap:3px;pointer-events:none}
 .badge{padding:1px 6px;border-radius:99px;background:rgba(8,9,13,.78);color:var(--sig);font:10px var(--mono);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .badge.warn{color:#ffd79a;background:rgba(58,36,8,.88)}

@@ -2908,6 +2908,43 @@ async function page(b, url, opts = {}) {
         g.connect(b2.id, bl.id, 0);
         out.kept = [e.wake(f2, 0), f2.params.gmode, e.wake(bl, 0)];
 
+        // a picture dropped on a shape wraps onto it: through the shape's consumers, without looping when the
+        // picture is itself made from the shape (the 5:49 screenshot), and reusing a Material already there
+        const pos = (n, dx = 0) => {
+          const q = document.querySelector(`.node[data-id="${n.id}"]`).getBoundingClientRect();
+          return [q.left + q.width / 2 + dx, q.top + 12];
+        };
+        reset();
+        const wb = g.add('g3box', { x: 420, y: 40 }),
+          wf = g.add('flow', { x: 40, y: 320 }),
+          wm = g.add('media', { x: 300, y: 320 }),
+          wr = g.add('g3render', { x: 640, y: 40 });
+        g.connect(wb.id, wf.id, 0);
+        g.connect(wf.id, wm.id, 0);
+        g.connect(wb.id, wr.id, 0);
+        e.sync();
+        const said = (await tapOnto(wm, wb)).landed;
+        const mats = () => [...g.nodes.values()].filter(n => n.type === 'g3mat');
+        const mt = mats()[0];
+        for (let i = 0; i < 3; i++) window.__flux.runner.frame(1 / 30, new Set());
+        const it = window.__flux.runner.res.get(wr.id) && window.__flux.runner.res.get(mt.id)?.geo?.items[0];
+        out.wrap = {
+          said,
+          wired: mt?.inputs[0] === wb.id && mt?.inputs[1] === wm.id && wr.inputs[0] === mt.id,
+          noLoop: wf.inputs[0] === wb.id && !g.reaches(wm.id, mt.id),
+          printed: !!it?.mat?.tex,
+          clear: [...g.nodes.values()].every(n => n === mt || Math.abs(n.x - mt.x) >= 190 || Math.abs(n.y - mt.y) >= 150),
+        };
+        // the same by dragging, a second picture: the Material that is there takes it
+        const wt = g.add('truchet', { x: 40, y: 600 });
+        e.sync();
+        const [dx, dy] = pos(wb);
+        e.drag = { type: 'link', src: wt, sig: false, moved: true };
+        e.up({ pointerId: 1, clientX: dx, clientY: dy });
+        out.wrap.reused = mats().length === 1 && mt.inputs[1] === wt.id;
+        const ball = g.add('g3sphere', { x: 300, y: 600 });
+        out.wrap.shapeRefused = !g.canWrap(ball.id, wb.id);
+
         // 4. the screenshot: two nodes feed a Merge 3D, then its own output is armed, so every port
         // on the canvas is itself or something upstream of it
         reset();
@@ -2936,6 +2973,10 @@ async function page(b, url, opts = {}) {
       ok(
         r.kept[0] === null && r.kept[1] === 6 && r.kept[2] === null,
         `a chosen mode and a plain port are left alone (${JSON.stringify(r.kept)})`,
+      );
+      ok(
+        /wrapped/.test(r.wrap.said) && Object.values(r.wrap).every(Boolean),
+        `a picture dropped on a shape is wrapped onto it, by tap or drag, with no loop (${JSON.stringify(r.wrap)})`,
       );
       ok(
         r.deadEnd.marks.takers === 0 && /loop/.test(r.deadEnd.said),

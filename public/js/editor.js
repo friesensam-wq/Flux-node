@@ -609,6 +609,23 @@ export class Editor {
     dst.params[w.k] = w.v;
     return w.note;
   }
+  // A picture dropped on a shape: wrap it on, with a Material beside the shape in the first clear spot.
+  wrapOnto(src, dst) {
+    const at = { x: dst.x + NODE_W + 44, y: dst.y };
+    const clash = () => [...this.graph.nodes.values()].find(n => Math.abs(n.x - at.x) < NODE_W + 10 && Math.abs(n.y - at.y) < 170);
+    for (let i = 0, n; i < 40 && (n = clash()); i++) at.y = n.y + 180;
+    const w = this.graph.wrapOnto(src.id, dst.id, at);
+    if (!w) return false;
+    if (w.added) this.buildNode(w.mat);
+    this.drawCables();
+    this.refreshAll();
+    this.cb.commit('Wrap picture');
+    const what = w.added
+      ? 'Material added, with your picture wrapped onto the shape.'
+      : 'Your picture is wrapped on by the shape’s Material.';
+    this.cb.toast?.(what + (w.shown ? '' : ' Tap the eye on the Material to see it, or wire it into Render 3D.'), 5000);
+    return true;
+  }
   // Mark every input port with whether this cable could land there, asking the graph the same
   // question the drop will ask, so what lights up can never disagree with what happens.
   // Hands back how many nodes could take it and, when none could, the reason the graph gave most
@@ -634,10 +651,12 @@ export class Editor {
       // a signal dropped on a picture node drives one of its settings, so the node is a real target
       // even though none of its ports would take the cable. Mark it as such: left plain it would be
       // indistinguishable from a node the cable can't land on at all.
-      const drives = sig && !isMod(n) && n.id !== src.id;
+      const drives = sig && !isMod(n) && n.id !== src.id,
+        wraps = this.graph.canWrap(src.id, id);
       el.classList.toggle('drives', drives);
-      el.classList.toggle('can-take', any || drives);
-      if (any || drives) takers++;
+      el.classList.toggle('wraps', wraps);
+      el.classList.toggle('can-take', any || drives || wraps);
+      if (any || drives || wraps) takers++;
     }
     let reason = null,
       best = 0;
@@ -647,7 +666,7 @@ export class Editor {
   clearTargets() {
     this.pane.classList.remove('wiring');
     for (const p of this.pane.querySelectorAll('.port.ok,.port.no')) p.classList.remove('ok', 'no');
-    for (const el of this.pane.querySelectorAll('.node.can-take,.node.drives')) el.classList.remove('can-take', 'drives');
+    for (const el of this.pane.querySelectorAll('.node.can-take')) el.classList.remove('can-take', 'drives', 'wraps');
   }
   pinchDist() {
     const p = [...this.pointers.values()];
@@ -695,7 +714,7 @@ export class Editor {
       const dt = this.dropAt(e.clientX, e.clientY, d.sig, d.src);
       // A port that is faded out as "this cable can't go here" must not also swell up as the drop
       // target. Dropping on it still lands and still explains itself; it just isn't advertised.
-      const hot = dt && !dt.port.classList.contains('no') ? dt.port : d.sig ? t?.closest('.node:not(.is-mod)') : null;
+      const hot = dt && !dt.port.classList.contains('no') ? dt.port : t?.closest(d.sig ? '.node:not(.is-mod)' : '.node.wraps');
       hot?.classList.add('drop');
     }
   }
@@ -731,7 +750,7 @@ export class Editor {
       }
     } else if (d.type === 'link') {
       const t = document.elementFromPoint(e.clientX, e.clientY),
-        dt = this.dropAt(e.clientX, e.clientY, d.sig),
+        dt = this.dropAt(e.clientX, e.clientY, d.sig, d.src),
         inP = dt?.port || t?.closest('.port.in'),
         nodeEl = dt?.nodeEl || t?.closest('.node');
       if (d.sig) {
@@ -761,10 +780,15 @@ export class Editor {
           if (note) this.cb.toast?.(note, 5000);
         } else this.cb.toast?.(this.graph.whyNot(d.src.id, dst.id, +inP.dataset.slot));
       } else if (!nodeEl && d.moved) this.openAddMenu(e.clientX, e.clientY, d.src);
-      else if (d.detached) {
-        this.drawCables();
-        this.refreshAll();
-        this.cb.commit('Disconnect');
+      else if (nodeEl && this.wrapOnto(d.src, this.graph.nodes.get(+nodeEl.dataset.id))) return;
+      else {
+        // dropped on a node with no port for it: this used to do nothing and say nothing
+        if (nodeEl && +nodeEl.dataset.id !== d.src.id) this.cb.toast?.('That node has no input to connect to.');
+        if (d.detached) {
+          this.drawCables();
+          this.refreshAll();
+          this.cb.commit('Disconnect');
+        }
       }
     }
   }
@@ -840,6 +864,7 @@ export class Editor {
       inP = ports.find(p => dst.inputs[+p.dataset.slot] == null && !this.graph.whyNot(src.id, dst.id, +p.dataset.slot)) || ports[0];
     }
     if (!inP) {
+      if (this.wrapOnto(src, dst)) return;
       this.cb.toast?.('That node has no inputs.');
       return;
     }

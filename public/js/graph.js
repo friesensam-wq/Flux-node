@@ -307,6 +307,31 @@ export class Graph {
       return 'That port takes 3D objects or a picture, not particles. Wire the particles into Render particles first, then this.';
     return null;
   }
+  // A shape (Box, Circle, Text 3D...) has no port of its own, but a picture dropped on one has an obvious
+  // meaning: wear it. That takes a Material holding both, which the editor puts in (see wrapOnto).
+  canWrap(src, dst) {
+    const a = this.nodes.get(src),
+      b = this.nodes.get(dst);
+    if (!a || !b || src === dst || isMod(a) || b.inputs.length || !isGeoDef(NODE_TYPES[b.type])) return false;
+    return !isGeoDef(NODE_TYPES[a.type]) && !makesParticles(a.type);
+  }
+  // Put the picture on the shape. A Material already dressing the shape takes the picture; otherwise a new one
+  // goes in, and everything the shape fed is fed by the Material instead - except anything the picture itself
+  // is made from, which keeps the bare shape, since feeding that from the Material would be a loop.
+  wrapOnto(src, dst, at) {
+    if (!this.canWrap(src, dst)) return null;
+    const fed = [...this.nodes.values()].filter(n => n.inputs.includes(dst) && !this.reaches(src, n.id));
+    let mat = fed.find(n => n.type === 'g3mat' && n.inputs[0] === dst);
+    const added = !mat;
+    if (added) {
+      mat = this.add('g3mat', at);
+      for (const n of fed) n.inputs = n.inputs.map(s => (s === dst ? mat.id : s));
+      mat.inputs[0] = dst;
+    }
+    mat.inputs[1] = src;
+    mat.params.pic = true;
+    return { mat, added, shown: [...this.nodes.values()].some(n => n.inputs.includes(mat.id)) };
+  }
   connect(src, dst, slot) {
     if (this.whyNot(src, dst, slot)) return false;
     this.nodes.get(dst).inputs[slot] = src;
