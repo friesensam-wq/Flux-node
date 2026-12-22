@@ -452,7 +452,9 @@ function drawSong(ctx, H, s, P, cam, t) {
   if (!g?.pts.length || !(P.song > 0)) return;
   const stay = Math.max(0.5, P.stay),
     N = 9,
-    lines = Array.from({ length: N }, () => []),
+    // near, middle and far strands are kept apart: near ones are thicker and brighter, which is what makes it read as solid
+    D = 4,
+    lines = Array.from({ length: N * D }, () => []),
     cool = hexRGB(P.webcol),
     warm = hexRGB(P.knotcol);
   for (const q of g.pts) {
@@ -466,7 +468,9 @@ function drawSong(ctx, H, s, P, cam, t) {
       if (o.gone) continue;
       const h = Math.max(q.heat, o.heat) * 0.6 + Math.min(q.heat, o.heat) * 0.4,
         e = Math.min(q.a, o.a) * (0.2 + 0.8 * h);
-      if (e > 0.02) lines[Math.min(N - 1, Math.floor(e * N))].push(q.v, o.v);
+      if (e <= 0.02) continue;
+      const near = cam.flat ? 0.6 : clamp(((q.v[2] + o.v[2]) / 2 / (cam.zoom || 1) - 0.76) / 0.6);
+      lines[Math.min(N - 1, Math.floor(e * N)) * D + Math.min(D - 1, Math.floor(near * D))].push(q.v, o.v);
     }
   ctx.globalCompositeOperation = 'lighter';
   const css = (k, al) => {
@@ -475,9 +479,10 @@ function drawSong(ctx, H, s, P, cam, t) {
   };
   lines.forEach((L, i) => {
     if (!L.length) return;
-    const k = (i + 0.5) / N;
-    ctx.lineWidth = Math.max(0.75, H / 1500) * (1 + k * 0.5);
-    ctx.strokeStyle = css(k, clamp((0.24 + 0.5 * k) * P.song));
+    const k = (Math.floor(i / D) + 0.5) / N,
+      near = (i % D) / (D - 1);
+    ctx.lineWidth = Math.max(0.75, H / 1500) * (1 + k * 0.5) * (0.7 + near * 1.3);
+    ctx.strokeStyle = css(k, clamp((0.24 + 0.5 * k) * P.song * (0.4 + near * 1.6)));
     ctx.beginPath();
     for (let j = 0; j < L.length; j += 2) {
       ctx.moveTo(L[j][0], L[j][1]);
@@ -630,10 +635,12 @@ function cameraFor(W, H, P, t, jump = null) {
     sy0 = Math.sin(yaw),
     ct = Math.cos(tilt),
     st = Math.sin(tilt),
-    cam = 1.7;
+    // closer in, so near and far differ more
+    cam = song ? 1.25 : 1.7;
   return {
     flat: false,
     asp,
+    zoom,
     at: (X, Y, Z) => {
       const x1 = X * cy0 + Z * sy0,
         z1 = -X * sy0 + Z * cy0,
@@ -1462,7 +1469,7 @@ void main(){
     R('rays', 'White beams between notes', 0, 1, 0.75),
     S('links', 'Lines between boxes', ['None', 'In the order heard', 'Each to its nearest'], 0),
     G('Camera'),
-    R('turn3d', 'Turn in 3D', 0, 1, 0.3),
+    R('turn3d', 'Turn in 3D', 0, 1, 0.5),
     R('cut3d', 'Camera jumps on loud sounds', 0, 1, 0.7),
     R('depth3d', '3D depth', 0, 1, 1),
     W(R('space3d', 'Show the 3D space', 0, 1, 0.35), P => P.turn3d > 0),
