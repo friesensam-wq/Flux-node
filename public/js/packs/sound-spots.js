@@ -142,17 +142,30 @@ function spawnSpot(s, P, snd, level, t, since) {
     // the note that started its burst, for when a burst shares one colour
     bp: s.burst.pitch,
   };
+  if (pt && s.ear) {
+    sp.kind = s.ear.kind;
+    sp.r0 = sp.r;
+    sp.r *= KIND_SIZE[sp.kind];
+  }
   s.spots.push(sp);
   if (pt) echoBoxes(s, P, sp, t);
   if (s.spots.length > P.max) s.spots.splice(0, s.spots.length - P.max);
   return sp;
 }
 
+// how big each kind of sound's box is: a held whistle fills the space, a tick is a speck
+const KIND_SIZE = [0.6, 1, 2.1, 0.85, 1.1];
+
 // A target whose sound is still going: it glides with the pitch and stays fresh.
-function carryOn(sp, snd, level, t, dt, P) {
+function carryOn(sp, snd, level, t, dt, P, kind) {
   // in the shape of the song a box marks one moment: it stays there and cools while the note moves on
   if (sp.pt) {
     sp.heard = t;
+    // it only turns out to be a whistle once it has been held
+    if (kind === WHISTLE && sp.r0) {
+      sp.kind = WHISTLE;
+      sp.r += (sp.r0 * KIND_SIZE[WHISTLE] - sp.r) * Math.min(1, dt * 14);
+    }
     return;
   }
   const k = Math.min(1, dt * 7);
@@ -224,7 +237,9 @@ function stepVoices(s, P, a, snd, t, dt) {
   s.tokens = Math.min(4, (s.tokens ?? 4) + dt * 5 * P.busy);
   s.voicesHeard = peaks.length;
   for (const pk of peaks) {
-    if (pk.level < P.thr) continue;
+    if (pk.level < P.thr || (s.ear && pk.db < s.ear.gate)) continue;
+    // a buzz is drawn by the web it knits, with only the odd box on it
+    if (s.ear?.kind === BUZZ && t - (s.lastSpawn ?? -9) < 0.35) continue;
     let best = null,
       bd = 0.04 + 0.12 * follow;
     for (const sp of s.spots) {
@@ -238,7 +253,7 @@ function stepVoices(s, P, a, snd, t, dt) {
     // still the same sound: keep its target (for a while, then a long note drops a fresh one)
     if (best && t - best.born < hold) {
       used.add(best);
-      if (follow > 0) carryOn(best, pk, pk.level, t, dt, P);
+      if (follow > 0) carryOn(best, pk, pk.level, t, dt, P, s.ear?.kind);
       else best.heard = t;
       continue;
     }
@@ -279,7 +294,7 @@ export function stepSpots(s, P, snd, t, a = null) {
       t - cur.heard < 0.25 &&
       t - cur.born < 0.5 + 4 * follow &&
       Math.abs(snd.pitch - cur.pitch) < 0.05 + 0.15 * follow;
-    if (held) carryOn(cur, snd, level, t, dt, P);
+    if (held) carryOn(cur, snd, level, t, dt, P, s.ear?.kind);
     else if (level > P.thr && ((onset && since > 0.14) || since > gap)) spawnSpot(s, P, snd, level, t, since);
   }
   for (const sp of s.spots) {
@@ -324,13 +339,70 @@ const drop = q => {
   q.links = [];
 };
 
+// What kind of sound is going on, by ear: a short tick, an ordinary chirp, a held clean whistle, a fast trill, or a rough
+// buzz. Also keeps how loud the song has been lately, so what lies far under it (wind, traffic, other birds a long way
+// off) can be left out and the picture goes still when the singer pauses.
+export const TICK = 0,
+  CHIRP = 1,
+  WHISTLE = 2,
+  TRILL = 3,
+  BUZZ = 4;
+function hearKind(s, P, a, snd, t) {
+  let h = s.ear;
+  if (!h || t < h.t)
+    h = s.ear = { t, pk: -60, swing: 0, on: 0, hz: snd.hz, last: snd.hz, still: 0, quiet: 0, kind: CHIRP, wide: 0, open: true };
+  const dt = Math.min(0.1, t - h.t);
+  h.t = t;
+  let top = 0,
+    at = snd.i0;
+  for (let i = snd.i0; i <= snd.i1; i++)
+    if (a.f[i] > top) {
+      top = a.f[i];
+      at = i;
+    }
+  const db = -100 + (70 * top) / 255;
+  h.pk = Math.max(db, h.pk - dt * 1.6, -78);
+  // Ignore the background: at 0 everything counts, at 1 only sounds nearly as loud as the loudest
+  h.gate = P.calm > 0 ? h.pk - (44 - 34 * P.calm) : -200;
+  h.open = db > h.gate;
+  h.quiet = h.open ? 0 : h.quiet + dt;
+  // how much of the range is loud at once: a buzz fills it, a whistle is a line
+  h.loud = [];
+  for (let i = snd.i0; i <= snd.i1; i++) if (a.f[i] > top - 40) h.loud.push(i);
+  const n = h.loud.length;
+  h.wide += ((n * a.binHz) / 1000 - h.wide) * Math.min(1, dt * 22);
+  // how long it has kept to one pitch
+  const hz = at * a.binHz;
+  h.still = h.open && Math.abs(Math.log2(hz / h.hz)) < 0.05 ? h.still + dt : 0;
+  // a trill swings between low and high over and over and never drops out; a scatter of quick clicks does
+  const k = Math.min(1, dt * 6);
+  h.swing += (Math.min(1, Math.abs(Math.log2(hz / h.last))) - h.swing) * k;
+  h.on += ((db > h.pk - 27 ? 1 : 0) - h.on) * k;
+  h.last = hz;
+  h.hz += (hz - h.hz) * Math.min(1, dt * 25);
+  // the click at the front of any note is broad for an instant: a buzz has to last
+  h.rough = h.open && h.wide > 1.25 ? (h.rough || 0) + dt : 0;
+  if (h.open)
+    h.kind =
+      h.rough > 0.06
+        ? BUZZ
+        : h.still > 0.09 && h.wide < 0.75
+          ? WHISTLE
+          : h.on > 0.86 && h.swing > 0.32
+            ? TRILL
+            : db < h.pk - 9
+              ? TICK
+              : CHIRP;
+  return h;
+}
+
 // Add a point for one sound: across is its tone (how spread out it is, and whether it is rising or falling), up is
 // its pitch by ear (each octave the same height), towards you is how loud it is. It is strung to the point before it
 // and to the few that sound most like it, and warms the points round it so the part being sung lights up.
-function addSongPoint(g, snd, level, slope, t) {
+function addSongPoint(g, snd, level, slope, t, kind = CHIRP) {
   const n = ++g.n,
     raw = [(snd.spread || 0) * 2.2 + slope, Math.log2(Math.max(50, snd.hz)), level],
-    q = { n, raw, hz: snd.hz, born: t, heat: 1, links: [], boxed: -9 };
+    q = { n, raw, hz: snd.hz, born: t, heat: 1, links: [], boxed: -9, kind };
   const here = songAt(g, q),
     near = [];
   for (const o of g.pts) {
@@ -340,7 +412,7 @@ function addSongPoint(g, snd, level, slope, t) {
     if (t - o.born > 0.1) near.push([d, o]);
   }
   near.sort((a, b) => a[0] - b[0]);
-  for (let i = 0; i < Math.min(5, near.length); i++) if (i < 2 || near[i][0] < 0.3) q.links.push(near[i][1]);
+  for (let i = 0; i < Math.min(5, near.length); i++) if (i < 2 || near[i][0] < (kind === BUZZ ? 0.5 : 0.3)) q.links.push(near[i][1]);
   // now and then a strand right through the shape, which is what makes it a web and not a thread
   if (near.length > 8 && hash(n * 3.3) < 0.16) q.links.push(near[Math.floor(hash(n * 8.7) * near.length)][1]);
   const last = g.pts[g.pts.length - 1];
@@ -353,8 +425,10 @@ function addSongPoint(g, snd, level, slope, t) {
 export function stepSong(s, P, a, snd, t) {
   if (!inSong(P)) {
     s.song = null;
+    s.ear = null;
     return;
   }
+  const ear = hearKind(s, P, a, snd, t);
   let g = s.song;
   if (!g || t < g.t) g = s.song = { pts: [], n: 0, t, tick: -9, pitch: snd.pitch, lo: [0, 11, 0], hi: [0.5, 13, 1], mid: [0.5, 0.5, 0.5] };
   const dt = Math.min(0.5, t - g.t);
@@ -365,8 +439,25 @@ export function stepSong(s, P, a, snd, t) {
   if (t - g.tick > 1 / 45) {
     g.tick = t;
     const bed = s.bf && s.bf.length === a.f.length ? s.bf : (g.zero ||= new Float32Array(a.f.length));
-    for (const pk of peaksOf(a, snd, bed, Math.min(2, P.voices | 0), P.gain))
-      if (pk.level > P.thr) addSongPoint(g, { ...pk, spread: snd.spread }, pk.level, slope, t);
+    if (ear.open && ear.kind === BUZZ) {
+      // a rough sound is lots of pitches at once: a handful of points all over it, knitted into a dense ball
+      for (let i = 0; i < 8; i++) {
+        const k = g.n + i * 0.37,
+          b = ear.loud[Math.floor(hash(k * 1.9) * ear.loud.length)];
+        const v = a.f[b] / 255;
+        if (v - bed[b] < 0.05) continue;
+        addSongPoint(
+          g,
+          { hz: b * a.binHz, spread: 0.3 + 0.12 * hash(k * 5.1) },
+          clamp((v - bed[b]) * P.gain) * (0.55 + 0.45 * hash(k * 7.7)),
+          0,
+          t,
+          BUZZ,
+        );
+      }
+    } else if (ear.open)
+      for (const pk of peaksOf(a, snd, bed, Math.min(2, P.voices | 0), P.gain))
+        if (pk.level > P.thr && pk.db > ear.gate) addSongPoint(g, { ...pk, spread: snd.spread }, pk.level, slope, t, ear.kind);
   }
   const stay = Math.max(0.5, P.stay);
   g.pts = g.pts.filter(q => {
@@ -411,7 +502,7 @@ function songPointFor(s, P, snd, level, t) {
       best = g.pts[i];
     }
   }
-  best = best || addSongPoint(g, snd, level, 0, t);
+  best = best || addSongPoint(g, snd, level, 0, t, s.ear?.kind);
   best.boxed = t;
   return best;
 }
@@ -419,7 +510,7 @@ function songPointFor(s, P, snd, level, t) {
 // A sound like one heard before boxes that one again too, with the seconds since it was sung.
 function echoBoxes(s, P, sp, t) {
   const g = s.song,
-    want = P.echo | 0;
+    want = sp.kind === TICK || sp.kind === BUZZ ? 0 : P.echo | 0;
   if (!want) return;
   const here = songAt(g, sp.pt);
   g.pts
@@ -454,9 +545,12 @@ function drawSong(ctx, H, s, P, cam, t) {
     N = 9,
     // near, middle and far strands are kept apart: near ones are thicker and brighter, which is what makes it read as solid
     D = 4,
-    lines = Array.from({ length: N * D }, () => []),
-    cool = hexRGB(P.webcol),
-    warm = hexRGB(P.knotcol);
+    // and by what sang them: a buzz in the web's own colour, a trill in the singing colour, single notes pale
+    T = 3,
+    lines = Array.from({ length: N * D * T }, () => []),
+    web = hexRGB(P.webcol),
+    warm = hexRGB(P.knotcol),
+    tints = [web, mix(web, warm, 0.75), mix(web, [0.72, 0.72, 0.78], 0.7)];
   for (const q of g.pts) {
     const w = songWorld(s, q, cam.asp, P);
     q.v = cam.at(w[0], w[1], w[2]);
@@ -470,19 +564,21 @@ function drawSong(ctx, H, s, P, cam, t) {
         e = Math.min(q.a, o.a) * (0.2 + 0.8 * h);
       if (e <= 0.02) continue;
       const near = cam.flat ? 0.6 : clamp(((q.v[2] + o.v[2]) / 2 / (cam.zoom || 1) - 0.76) / 0.6);
-      lines[Math.min(N - 1, Math.floor(e * N)) * D + Math.min(D - 1, Math.floor(near * D))].push(q.v, o.v);
+      const tint = !P.kindcol || q.kind === BUZZ ? 0 : q.kind === TRILL ? 1 : 2;
+      lines[(Math.min(N - 1, Math.floor(e * N)) * D + Math.min(D - 1, Math.floor(near * D))) * T + tint].push(q.v, o.v);
     }
   ctx.globalCompositeOperation = 'lighter';
-  const css = (k, al) => {
+  const css = (k, al, cool) => {
     const c = k < 0.6 ? mix(cool, warm, k / 0.6) : mix(warm, [1, 0.94, 0.96], (k - 0.6) / 0.4);
     return `rgba(${c.map(v => Math.round(v * 255)).join(',')},${al})`;
   };
   lines.forEach((L, i) => {
     if (!L.length) return;
-    const k = (Math.floor(i / D) + 0.5) / N,
-      near = (i % D) / (D - 1);
+    const b = Math.floor(i / T),
+      k = (Math.floor(b / D) + 0.5) / N,
+      near = (b % D) / (D - 1);
     ctx.lineWidth = Math.max(0.75, H / 1500) * (1 + k * 0.5) * (0.7 + near * 1.3);
-    ctx.strokeStyle = css(k, clamp((0.24 + 0.5 * k) * P.song * (0.4 + near * 1.6)));
+    ctx.strokeStyle = css(k, clamp((0.24 + 0.5 * k) * P.song * (0.4 + near * 1.6)), tints[i % T]);
     ctx.beginPath();
     for (let j = 0; j < L.length; j += 2) {
       ctx.moveTo(L[j][0], L[j][1]);
@@ -490,6 +586,14 @@ function drawSong(ctx, H, s, P, cam, t) {
     }
     ctx.stroke();
   });
+  // the knots of a buzz or a trill glow where its strands meet
+  if (P.kindcol)
+    for (const q of g.pts) {
+      if (q.kind !== BUZZ && q.kind !== TRILL) continue;
+      const r = Math.max(0.8, H * 0.0016 * q.v[2]);
+      ctx.fillStyle = rgba(P.knotcol, clamp((0.25 + 0.75 * q.heat) * q.a * Math.min(1, P.song * 2)));
+      ctx.fillRect(q.v[0] - r, q.v[1] - r, r * 2, r * 2);
+    }
   ctx.globalCompositeOperation = 'source-over';
 }
 
@@ -556,11 +660,38 @@ const COOL = [
   [0.74, [158, 92, 246]],
   [1, [74, 150, 255]],
 ];
-function coolColour(k) {
+// each kind of sound cools its own way: ticks to amber, whistles to violet then cyan, trills to green then teal
+const COOL_KIND = {
+  [TICK]: [
+    [0, [255, 255, 255]],
+    [0.08, [255, 240, 170]],
+    [0.3, [255, 190, 60]],
+    [0.65, [255, 130, 40]],
+    [1, [150, 96, 60]],
+  ],
+  [WHISTLE]: [
+    [0, [255, 255, 255]],
+    [0.1, [250, 220, 255]],
+    [0.25, [226, 76, 255]],
+    [0.5, [170, 120, 255]],
+    [0.72, [64, 210, 255]],
+    [1, [40, 140, 190]],
+  ],
+  [TRILL]: [
+    [0, [255, 255, 255]],
+    [0.12, [255, 250, 205]],
+    [0.26, [200, 255, 170]],
+    [0.45, [45, 255, 120]],
+    [0.75, [30, 214, 150]],
+    [1, [44, 140, 160]],
+  ],
+};
+function coolColour(k, kind) {
+  const C = COOL_KIND[kind] || COOL;
   let i = 1;
-  while (i < COOL.length - 1 && k > COOL[i][0]) i++;
-  const [k0, c0] = COOL[i - 1],
-    [k1, c1] = COOL[i],
+  while (i < C.length - 1 && k > C[i][0]) i++;
+  const [k0, c0] = C[i - 1],
+    [k1, c1] = C[i],
     m = clamp((k - k0) / (k1 - k0));
   return (
     '#' +
@@ -608,7 +739,11 @@ function noteColour(p) {
   );
 }
 const colourOf = (sp, P) =>
-  P.agecol ? coolColour(sp.age / sp.life) : P.pcolor ? noteColour((P.burstcol ? sp.bp : sp.pitch) ?? 0.5) : P.color;
+  P.agecol
+    ? coolColour(sp.age / sp.life, P.kindcol ? sp.kind : undefined)
+    : P.pcolor
+      ? noteColour((P.burstcol ? sp.bp : sp.pitch) ?? 0.5)
+      : P.color;
 // fades in over a few hundredths of a second, holds, then eases out
 const fadeOf = sp => {
   const k = clamp(1 - sp.age / sp.life);
@@ -1332,7 +1467,12 @@ export function stepCamera(s, P, t) {
     dt = cam.last === undefined || t < cam.last ? 0 : Math.min(0.5, t - cam.last);
   cam.last = t;
   if (t < cam.at) cam.at = -9;
-  if (P.cut3d > 0 && P.turn3d > 0 && s.loudSpawn > P.thr * 1.4 && t - cam.at > 1.1) {
+  // round the song it glides, and only moves off when the bird starts up again after a breath, or holds a loud whistle
+  const h = inSong(P) ? s.ear : null,
+    back = h && h.open && cam.rest > 0.35,
+    due = h ? (back || h.kind === WHISTLE) && t - cam.at > 2.2 : t - cam.at > 1.1;
+  if (h) cam.rest = h.open ? 0 : h.quiet;
+  if (P.cut3d > 0 && P.turn3d > 0 && s.loudSpawn > P.thr * 1.4 && due) {
     cam.n++;
     if (hash(cam.n * 7.7 + 0.3) < P.cut3d) {
       cam.at = t;
@@ -1343,7 +1483,7 @@ export function stepCamera(s, P, t) {
       cam.tz = 0.85 + 0.45 * hash(cam.n * 6.7);
     }
   }
-  const k = Math.min(1, dt * 12);
+  const k = Math.min(1, dt * (h ? 5 : 12));
   cam.yaw += (cam.ty - cam.yaw) * k;
   cam.tilt += (cam.tt - cam.tilt) * k;
   cam.roll = (cam.roll || 0) + ((cam.tr || 0) - (cam.roll || 0)) * k;
@@ -1360,6 +1500,8 @@ const FLAT = {
   linger: 1.4,
   max: 10,
   agecol: false,
+  kindcol: false,
+  calm: 0,
   label: 1,
   links: 1,
   line: 1.2,
@@ -1428,6 +1570,7 @@ void main(){
     S('src', 'Sound from', ['Demo bird song', 'Demo beat', 'Microphone', 'The video’s own sound'], 0),
     R('gain', 'Sensitivity', 0.2, 6, 1.5),
     R('thr', 'Ignore sounds quieter than', 0.02, 0.8, 0.12),
+    W(R('calm', 'Ignore the background', 0, 1, 0.7), { land: 2 }),
     R('lo', 'Lowest pitch', 200, 8000, 1500, 50, ' Hz'),
     R('hi', 'Highest pitch', 1000, 16000, 9000, 50, ' Hz'),
     R('voices', 'Sounds followed at once', 1, 6, 3, 1),
@@ -1457,19 +1600,20 @@ void main(){
     W(R('dots', 'Dots per spot', 1, 14, 7, 1), { boxes: 0 }),
     G('Colour'),
     B('agecol', 'Flash white, cool to red then blue', true),
+    W(B('kindcol', 'Each kind of sound has its own colour', true), P => P.agecol && (P.land | 0) === 2),
     W(B('pcolor', 'Colour follows pitch', false), { agecol: false }),
     W(B('burstcol', 'A burst shares one colour', false), P => !P.agecol && P.pcolor),
     W(C('color', 'Box colour', '#ffffff'), P => !P.agecol && !P.pcolor),
     R('glow', 'Glow', 0, 2, 0.5),
     G('Web made by the sound'),
-    W(R('song', 'Web brightness', 0, 2, 0.4), { land: 2 }),
+    W(R('song', 'Web brightness', 0, 2, 0.6), { land: 2 }),
     W(R('stay', 'Web stays for', 1, 20, 8, 0.5, ' s'), { land: 2 }),
     W(C('webcol', 'Web colour', '#4a35ff'), P => (P.land | 0) === 2 || P.web > 0),
     W(C('knotcol', 'Colour where it is singing', '#ff2f6e'), P => (P.land | 0) === 2 || P.web > 0),
     R('rays', 'White beams between notes', 0, 1, 0.75),
     S('links', 'Lines between boxes', ['None', 'In the order heard', 'Each to its nearest'], 0),
     G('Camera'),
-    R('turn3d', 'Turn in 3D', 0, 1, 0.5),
+    R('turn3d', 'Turn in 3D', 0, 1, 0.3),
     R('cut3d', 'Camera jumps on loud sounds', 0, 1, 0.7),
     R('depth3d', '3D depth', 0, 1, 1),
     W(R('space3d', 'Show the 3D space', 0, 1, 0.35), P => P.turn3d > 0),

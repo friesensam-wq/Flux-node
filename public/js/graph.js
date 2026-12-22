@@ -172,6 +172,8 @@ const OLD_DEFAULTS = {
       song: 0,
       echo: 0,
       agecol: false,
+      kindcol: false,
+      calm: 0,
       busy: 1,
       follow: 0.7,
       size: 0.4,

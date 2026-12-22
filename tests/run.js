@@ -3468,9 +3468,65 @@ async function page(b, url, opts = {}) {
       ok(song.again > 0, 'a sound heard before is boxed again with the seconds since');
       ok(song.left === 0, 'points that have faded are let go of');
       ok(
-        song.v8.join() === '1,0,false,10' && song.v9.join() === '2,0.4,true,30',
+        song.v8.join() === '1,0,false,10' && song.v9.join() === '2,0.6,true,30',
         `a project saved before opens as it was made (${song.v8.join()} / ${song.v9.join()})`,
       );
+      // each kind of sound is told apart, and what lies far under the song is left out
+      const ear = await p.evaluate(async () => {
+        const I = await import('./js/inputs.js'),
+          S = await import('./js/packs/sound-spots.js');
+        const def = S.SOUND_SPOT_NODES.find(d => d.type === 'soundspots'),
+          P = Object.fromEntries(def.params.filter(q => q.k).map(q => [q.k, q.v])),
+          rate = 32000;
+        let seed = 1;
+        const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1;
+        // half a second of silence, then the sound
+        const hear = (make, dur = 0.8) => {
+          const pcm = new Float32Array(rate * 2),
+            s = {},
+            a = { f: new Uint8Array(512), td: new Uint8Array(1024), rms: 0, binHz: rate / 1024 },
+            got = {};
+          for (let i = 0; i < rate * dur; i++) pcm[i + rate / 2] = make(i / rate);
+          for (let t = 0.1; t < 0.5 + dur; t += 1 / 30) {
+            I.spectrumOf(pcm, Math.round(t * rate), a);
+            const snd = S.listen(a, P.lo, P.hi);
+            S.stepSong(s, P, a, snd, t);
+            S.stepSpots(s, P, snd, t, a);
+            if (t > 0.8 && s.ear.open) got[s.ear.kind] = (got[s.ear.kind] || 0) + 1;
+          }
+          const most = Object.entries(got).sort((x, y) => y[1] - x[1])[0];
+          return { kind: most ? +most[0] : -1, pts: s.song.pts.length, low: s.song.pts.filter(q => q.hz < 3000).length };
+        };
+        let ph = 0,
+          b1 = 0,
+          b2 = 0;
+        const buzz = () => {
+          // noise through a resonance at 5 kHz
+          const y = 0.06 * rnd() + 1.0 * b1 - 0.82 * b2;
+          b2 = b1;
+          b1 = y;
+          return y;
+        };
+        const trill = t => {
+          const f = 6000 - 2700 * ((t % 0.09) / 0.09);
+          ph += (2 * Math.PI * f) / rate;
+          return 0.3 * Math.sin(ph);
+        };
+        const tone = (f, g) => t => g * Math.sin(2 * Math.PI * f * t);
+        return {
+          names: [S.WHISTLE, S.BUZZ, S.TRILL],
+          whistle: hear(tone(4700, 0.3)),
+          buzz: hear(buzz),
+          trill: hear(trill),
+          far: hear(t => tone(5000, 0.3)(t) + tone(2200, 0.003)(t)),
+        };
+      });
+      ok(
+        ear.whistle.kind === ear.names[0] && ear.buzz.kind === ear.names[1] && ear.trill.kind === ear.names[2],
+        `a whistle, a buzz and a trill are told apart (${ear.whistle.kind}, ${ear.buzz.kind}, ${ear.trill.kind})`,
+      );
+      ok(ear.buzz.pts > ear.whistle.pts * 1.5, `a buzz knits a denser web than a whistle (${ear.buzz.pts} points to ${ear.whistle.pts})`);
+      ok(ear.far.pts > 5 && ear.far.low === 0, `a sound far under the song is left out (${ear.far.low} of ${ear.far.pts})`);
       // the node itself: renders, says why when it hears nothing, and older projects keep the bare spots
       const seen = await p.evaluate(async () => {
         const f = window.__flux,
