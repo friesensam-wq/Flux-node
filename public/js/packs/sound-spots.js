@@ -423,7 +423,7 @@ function addSongPoint(g, snd, level, slope, t, kind = CHIRP) {
 }
 
 export function stepSong(s, P, a, snd, t) {
-  if (!inSong(P)) {
+  if (!hears(P)) {
     s.song = null;
     s.ear = null;
     return;
@@ -908,6 +908,267 @@ function pickFeature(s, P, n, prev, cl, snd) {
   return best;
 }
 
+// ---------------------------------------------------------------- boxes round what is bright in the picture
+// Blob tracking on the picture itself, played by the sound: a box wraps each bright thing exactly, follows it, and keeps
+// its number as it moves. How many show is up to the sound: a bang brings them all out, and they thin out as it dies.
+const onBright = P => (P.land | 0) === 3;
+const webBehind = P => inSong(P) || (onBright(P) && P.song > 0);
+// whether the node has to work out what kind of sound it is hearing
+const hears = P => inSong(P) || (onBright(P) && (P.song > 0 || (P.agecol && P.kindcol)));
+const BROWS = 216;
+
+// The separate bright patches in a small picture (w x h, brightness 0..1, bottom row first), biggest first, each
+// { x0, y0, x1, y1 (0..1, down), n }. A patch has to stand out from what is round it, so a glowing sky is not one, but
+// the sparks in it are. want is how bright counts, 0..1.
+export function brightPatches(L, w, h, want) {
+  const n = w * h,
+    sum = new Float64Array((w + 1) * (h + 1)),
+    on = new Uint8Array(n),
+    r = Math.max(4, Math.round(h / 9)),
+    floor = 0.2 + 0.6 * want,
+    clear = 0.08 + 0.24 * want;
+  for (let y = 0; y < h; y++)
+    for (let x = 0, row = 0; x < w; x++) {
+      row += L[y * w + x];
+      sum[(y + 1) * (w + 1) + x + 1] = sum[y * (w + 1) + x + 1] + row;
+    }
+  for (let y = 0; y < h; y++) {
+    const a = Math.max(0, y - r),
+      b = Math.min(h, y + r + 1);
+    for (let x = 0; x < w; x++) {
+      const v = L[y * w + x];
+      if (v < floor) continue;
+      const c = Math.max(0, x - r),
+        d = Math.min(w, x + r + 1),
+        mean = (sum[b * (w + 1) + d] - sum[a * (w + 1) + d] - sum[b * (w + 1) + c] + sum[a * (w + 1) + c]) / ((b - a) * (d - c));
+      if (v - mean > clear) on[y * w + x] = 1;
+    }
+  }
+  // join up what touches, or is only a dark dot or two apart
+  const out = [],
+    stack = [];
+  for (let i = 0; i < n; i++) {
+    if (on[i] !== 1) continue;
+    let x0 = w,
+      y0 = h,
+      x1 = 0,
+      y1 = 0,
+      count = 0;
+    on[i] = 2;
+    stack.push(i);
+    while (stack.length) {
+      const j = stack.pop(),
+        x = j % w,
+        y = (j - x) / w;
+      count++;
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      if (y > y1) y1 = y;
+      for (let yy = Math.max(0, y - 2); yy <= Math.min(h - 1, y + 2); yy++)
+        for (let xx = Math.max(0, x - 2); xx <= Math.min(w - 1, x + 2); xx++) {
+          const k = yy * w + xx;
+          if (on[k] === 1) {
+            on[k] = 2;
+            stack.push(k);
+          }
+        }
+    }
+    // a single dot is grain, and something as big as the frame is the light, not a thing in it
+    if (count < 2 || (x1 - x0) * (y1 - y0) > n * 0.5) continue;
+    out.push({ x0: (x0 - 1) / w, x1: (x1 + 2) / w, y0: 1 - (y1 + 2) / h, y1: 1 - (y0 - 1) / h, n: count });
+  }
+  return out.sort((p, q) => q.n - p.n);
+}
+
+export function stepBright(s, c, P, snd, t) {
+  const pic = c.ins[0];
+  if (!onBright(P) || !pic?.tex) {
+    s.bright = null;
+    return;
+  }
+  let b = s.bright;
+  if (!b || t < b.t) b = s.bright = { t, list: [], n: 0, hit: 0, pk: 0.15, hold: b?.hold || {} };
+  const dt = Math.min(0.2, t - b.t);
+  b.t = t;
+  // the bang: up at once, dying away over a second or so, judged against the loudest lately
+  const lev = Math.max(0, snd.loud - P.thr * 0.4) * P.gain;
+  b.pk = Math.max(lev, b.pk - dt * 0.04, 0.08);
+  const now = clamp((lev / b.pk) ** 1.4);
+  b.fresh = now > b.hit + 0.25;
+  if (b.fresh) b.hitAt = t;
+  b.hit = Math.max(now, b.hit - dt / Math.max(0.2, P.linger));
+  const gh = BROWS,
+    gw = Math.max(48, Math.round((BROWS * c.out.w) / c.out.h)),
+    px = c.eng.readSmallLater(pic, gw, gh, b.hold, t);
+  if (b.hold.fresh) {
+    const L = b.L?.length === gw * gh ? b.L : (b.L = new Float32Array(gw * gh));
+    for (let i = 0; i < L.length; i++) {
+      const R = px[i * 4],
+        G = px[i * 4 + 1],
+        B = px[i * 4 + 2];
+      // half how light it is, half its strongest colour, so a red spark counts as much as a white one
+      L[i] = (0.15 * R + 0.29 * G + 0.06 * B + 0.5 * Math.max(R, G, B)) / 255;
+    }
+    const found = brightPatches(L, gw, gh, P.bright).slice(0, P.max | 0),
+      used = new Set();
+    for (const q of b.list) q.on = false;
+    for (const f of found) {
+      const cx = (f.x0 + f.x1) / 2,
+        cy = (f.y0 + f.y1) / 2;
+      let best = null,
+        bd = 0.07 + 0.3 * Math.max(f.x1 - f.x0, f.y1 - f.y0);
+      for (const q of b.list) {
+        if (used.has(q)) continue;
+        const d = Math.hypot((q.x0 + q.x1) / 2 - cx, (q.y0 + q.y1) / 2 - cy);
+        if (d < bd) {
+          bd = d;
+          best = q;
+        }
+      }
+      if (!best) b.list.push((best = { id: ++b.n, x0: f.x0, x1: f.x1, y0: f.y0, y1: f.y1, a: 0, born: t }));
+      used.add(best);
+      best.on = true;
+      best.to = f;
+      best.size = f.n;
+    }
+  }
+  // the biggest come out first, and the quieter it gets the fewer stay
+  const live = b.list.filter(q => q.on).sort((p, q) => q.size - p.size),
+    show = Math.ceil(live.length * (1 - P.hear + P.hear * b.hit));
+  const rank = new Map(live.map((q, i) => [q, i]));
+  const k = Math.min(1, dt * 22);
+  for (const q of b.list) {
+    for (const e of ['x0', 'x1', 'y0', 'y1']) q[e] += (q.to[e] - q[e]) * k;
+    const want = q.on && rank.get(q) < show ? 1 : 0;
+    if (want && q.a < 0.05) {
+      q.lit = t;
+      q.kind = s.ear?.kind;
+    }
+    q.a += (want - q.a) * Math.min(1, dt * (want ? 30 : 24));
+  }
+  b.list = b.list.filter(q => q.on || q.a > 0.03);
+}
+
+// Curved lines from each box to the next couple, bowed one way then the other. pts: { id, cx, cy, a, hex }.
+function drawArcs(ctx, H, P, pts) {
+  if (!(P.arcs > 0) || pts.length < 2) return;
+  ctx.lineWidth = Math.max(0.8, (P.line * H) / 2600);
+  pts.forEach((u, i) => {
+    for (let j = 1; j <= 2; j++) {
+      const v = pts[(i + j) % pts.length],
+        dx = v.cx - u.cx,
+        dy = v.cy - u.cy,
+        bow = (hash(u.id * 3.7 + v.id) > 0.5 ? 1 : -1) * (0.3 + 0.25 * hash(u.id * 1.3 + j));
+      if (v === u || hash(u.id * 5.9 + j * 2.3) > P.arcs) continue;
+      ctx.strokeStyle = rgba(u.hex, 0.55 * Math.min(u.a, v.a));
+      ctx.beginPath();
+      ctx.moveTo(u.cx, u.cy);
+      ctx.bezierCurveTo(
+        u.cx + dx * 0.2 - dy * bow,
+        u.cy + dy * 0.2 + dx * bow,
+        u.cx + dx * 0.8 - dy * bow,
+        u.cy + dy * 0.8 + dx * bow,
+        v.cx,
+        v.cy,
+      );
+      ctx.stroke();
+    }
+  });
+}
+
+function drawBright(ctx, W, H, s, P, t, snd) {
+  const b = s.bright;
+  if (!b) return;
+  const grow = 0.7 + P.size,
+    fs = Math.max(8, P.txt * H * 0.6),
+    at = b.list
+      .filter(q => q.a > 0.03)
+      .map(q => {
+        const cx = ((q.x0 + q.x1) / 2) * W,
+          cy = ((q.y0 + q.y1) / 2) * H,
+          hw = Math.max(((q.x1 - q.x0) / 2) * W * grow, H * 0.007),
+          hh = Math.max(((q.y1 - q.y0) / 2) * H * grow, H * 0.007),
+          age = clamp((t - (q.lit ?? q.born)) / Math.max(0.2, P.linger));
+        const hex = P.agecol ? coolColour(age, P.kindcol ? q.kind : undefined) : P.pcolor ? noteColour(1 - cy / H) : P.color;
+        return { q, cx, cy, hex, box: [cx - hw, cy - hh, cx + hw, cy + hh], age };
+      })
+      .sort((u, v) => u.q.id - v.q.id);
+  drawArcs(
+    ctx,
+    H,
+    P,
+    at.map(o => ({ id: o.q.id, cx: o.cx, cy: o.cy, a: o.q.a, hex: o.hex })),
+  );
+  const bare = { ...P, label: 0 },
+    lab = P.label | 0,
+    // positions are written on a frame 1080 wide, whatever size it is drawn
+    px = 1080 / W;
+  for (const o of at) {
+    const [x0, y0] = o.box;
+    // a new one, and all of them on a bang, are drawn a touch heavier for a moment
+    if ((P.boxes | 0) > 0)
+      drawTarget(
+        ctx,
+        W,
+        H,
+        { ...bare, line: P.line * (1 + 0.8 * clamp(1 - (t - (b.hitAt ?? -9)) / 0.15)) },
+        { seed: o.q.id },
+        o.box,
+        o.hex,
+        o.q.a,
+      );
+    if (!lab) continue;
+    const txt =
+      lab === 6
+        ? `${Math.max(0, Math.round(x0 * px))}.${Math.max(0, Math.round(y0 * px))}`
+        : lab === 5
+          ? (t - (o.q.lit ?? o.q.born)).toFixed(2)
+          : lab === 3
+            ? String(o.q.id)
+            : lab === 4
+              ? `${Math.round(snd?.db ?? -100)} dB`
+              : `${fmtHz(snd?.hz || 0)} ${noteOf(snd?.hz || 0)}`;
+    ctx.font = font(fs);
+    ctx.textBaseline = 'alphabetic';
+    ctx.textAlign = 'right';
+    ctx.fillStyle = rgba(o.hex, 0.95 * o.q.a);
+    const tw = ctx.measureText(txt).width;
+    ctx.fillText(txt, Math.max(tw + 2, x0 + fs * 0.1), Math.max(fs, y0 - fs * 0.3));
+    ctx.textAlign = 'left';
+  }
+}
+
+// Where the boxes are, as a small picture, so the footage can be shown at full strength inside them and dimmed outside.
+function boxMask(c, s, W, H, P) {
+  const cv = s.mcv || (s.mcv = document.createElement('canvas')),
+    on = s.bright && P.inside > 0,
+    w = on ? Math.round(W / 2) : 2,
+    h = on ? Math.round(H / 2) : 2;
+  if (!on && s.mtex && s.moff) return s.mtex;
+  s.moff = !on;
+  if (cv.width !== w || cv.height !== h) {
+    cv.width = w;
+    cv.height = h;
+  }
+  const ctx = cv.getContext('2d');
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, w, h);
+  if (on) {
+    ctx.globalCompositeOperation = 'lighten';
+    const grow = 0.7 + P.size;
+    for (const q of s.bright.list) {
+      const v = Math.round(255 * clamp(q.a)),
+        hw = Math.max(((q.x1 - q.x0) / 2) * w * grow, h * 0.007),
+        hh = Math.max(((q.y1 - q.y0) / 2) * h * grow, h * 0.007);
+      ctx.fillStyle = `rgb(${v},${v},${v})`;
+      ctx.fillRect(((q.x0 + q.x1) / 2) * w - hw, ((q.y0 + q.y1) / 2) * h - hh, hw * 2, hh * 2);
+    }
+  }
+  return (s.mtex = c.eng.upload(s.mtex, cv));
+}
+
 // The web: each point strung to its nearest few, the strands in one colour and the knots where they meet in another,
 // all adding up so the thick of the subject glows; and a few long pale lines right across the frame between points
 // far apart, the way a tracker's guide lines run off past the picture.
@@ -1282,7 +1543,8 @@ export const WHY = {
   paused: 'The video is paused.',
   tap: 'Tap Use the video’s sound to listen to it.',
   silent: 'Hearing only silence from this video. It may have no sound: try Microphone.',
-  quiet: 'Listening… nothing loud enough yet. Turn up Sensitivity or lower Sound needed.',
+  quiet: 'Listening… nothing loud enough yet. Turn up Sensitivity, or lower Ignore sounds quieter than.',
+  nopic: 'Plug a picture or video into Sound spots, and it boxes what is bright in it.',
 };
 
 // The readout along the bottom: the spectrum inside the pitch range, a marker on the pitch it hears, a level meter
@@ -1356,8 +1618,10 @@ export function drawSpots(ctx, W, H, s, P, t = 0, a = null, snd = null, route = 
   if (inSong(P)) {
     drawRoom(ctx, H, cam, P);
     drawSong(ctx, H, s, P, cam, t);
-  } else if (!cam.flat) drawSpace(ctx, H, cam, P, lo, hi, P.color);
+  } else if (onBright(P)) drawSong(ctx, H, s, P, cam, t);
+  else if (!cam.flat) drawSpace(ctx, H, cam, P, lo, hi, P.color);
   drawWeb(ctx, W, H, s, P, cam, t);
+  drawBright(ctx, W, H, s, P, t, snd);
   // far targets first, so the near ones land on top
   const placed = s.spots
     .map(sp => {
@@ -1398,6 +1662,20 @@ export function drawSpots(ctx, W, H, s, P, t = 0, a = null, snd = null, route = 
       }
     }
   }
+  drawArcs(
+    ctx,
+    H,
+    P,
+    placed
+      .map(o => ({
+        id: o.sp.seed,
+        cx: o.v[0],
+        cy: o.v[1],
+        a: o.sp.pt ? clamp((1 - o.sp.age / o.sp.life) * 1.9) : clamp(fadeOf(o.sp) * 1.15),
+        hex: o.hex,
+      }))
+      .sort((u, v) => u.id - v.id),
+  );
   ctx.globalCompositeOperation = 'lighter';
   // a box marks the sound by itself: the spot of light is only for when there is no box
   if (!(P.boxes | 0)) for (const o of placed) drawSpot(ctx, H, cam, o.sp, o.X, o.Y, o.Z, o.v, o.hex, P);
@@ -1492,6 +1770,7 @@ export function stepCamera(s, P, t) {
 
 // The settings this node had before the sound made its own web, for the Quick looks that still work that way.
 const FLAT = {
+  arcs: 0,
   busy: 1,
   follow: 0.7,
   song: 0,
@@ -1527,15 +1806,16 @@ add({
   optionalInput: true,
   inputNames: ['picture (optional)'],
   micSrc: 2,
-  desc: 'Turns sound into a 3D shape with tracking boxes on it. Every moment of the sound becomes a point placed by how it sounds (higher notes higher up, louder ones nearer), joined to the points that sound most like it, so a bird’s song builds its own glowing web. A box jumps onto each new note, flashes white, then cools to red, orange and blue, with the seconds since that sound was last heard. Set Sound from to your microphone or your video’s sound. For boxes on a picture, plug one in and choose On the picture under Boxes sit. For plain spots to feed Plexus lines or Wire lattice 3D, use the Just the spots quick look.',
+  desc: 'Turns sound into a 3D shape with tracking boxes on it. Every moment of the sound becomes a point placed by how it sounds (higher notes higher up, louder ones nearer), joined to the points that sound most like it, so a bird’s song builds its own glowing web. A box jumps onto each new note, flashes white, then cools to red, orange and blue, with the seconds since that sound was last heard. Set Sound from to your microphone or your video’s sound. For boxes on a picture, plug one in and choose On the picture under Boxes sit, or Round what is bright to wrap a box round every light, spark or flame and let the bangs bring them out. The Fireworks video and Bird song video quick looks set it up like each clip, and every difference between them is its own setting on the Style tab. For plain spots to feed Plexus lines or Wire lattice 3D, use the Just the spots quick look.',
   actions: [
     { id: 'mic', label: 'Enable microphone' },
     { id: 'footsound', label: 'Use the video’s sound (Media node)' },
   ],
   frags: {
     main: `uniform sampler2D uOv;
+uniform sampler2D uBox;
 void main(){
-  vec3 c=vec3(0.); if(uHas.x>.5) c=T0(vUv)*p_dim;
+  vec3 c=vec3(0.); if(uHas.x>.5) c=T0(vUv)*mix(p_dim,p_inside,texture(uBox,vUv).r);
   vec4 ov=texture(uOv,vUv);
   // a soft glow round the spots, lines and writing
   vec3 glo=vec3(0.); float r=.0035*p_glow;
@@ -1547,7 +1827,27 @@ void main(){
   // a Quick look changes how it looks, never what it listens to
   keepOnPreset: ['src', 'gain'],
   presets: [
-    { n: 'Bird song in 3D', p: {} },
+    { n: 'Bird song video', p: {} },
+    {
+      // blob tracking on the footage, played by its sound: plug in a video with bright things in it
+      n: 'Fireworks video',
+      p: {
+        ...FLAT,
+        land: 3,
+        lo: 200,
+        hi: 8000,
+        size: 0.4,
+        max: 45,
+        arcs: 0.6,
+        linger: 1.4,
+        label: 6,
+        line: 1.6,
+        txt: 0.016,
+        hud: false,
+        glow: 0.15,
+        dim: 0.4,
+      },
+    },
     { n: 'Voice or music in 3D', p: { lo: 200, hi: 6000, busy: 1.2, stay: 6, webcol: '#1f8bff', knotcol: '#5cffd1' } },
     { n: 'White on black', p: { agecol: false, color: '#ffffff', webcol: '#8a8f9c', knotcol: '#ffffff' } },
     { n: 'Sound tracker', p: { ...FLAT, land: 0, song: 0 } },
@@ -1566,65 +1866,84 @@ void main(){
     },
   ],
   params: [
+    // each way the bird clip and the fireworks clip differ, one setting apiece, so they can be mixed
+    G('Style'),
+    S(
+      'land',
+      'Boxes sit',
+      ['By pitch', 'On the picture plugged in', 'On the web the sound makes', 'Round what is bright in the picture'],
+      2,
+    ),
+    W(R('song', 'Glowing web made by the sound', 0, 2, 0.6), P => (P.land | 0) >= 2),
+    W(B('kindcol', 'Each kind of sound has its own colour', true), P => P.agecol && (P.land | 0) >= 2),
+    R('arcs', 'Curved lines between boxes', 0, 1, 0),
+    S(
+      'label',
+      'Number on each box',
+      [
+        'None',
+        'Number, pitch and loudness',
+        'Pitch (Hz and note)',
+        'Number',
+        'Loudness (dB)',
+        'Seconds since that sound',
+        'Where it is in the picture',
+      ],
+      5,
+    ),
+    R('dim', 'Show picture behind', 0, 1, 0),
+    W(R('inside', 'Picture inside the boxes', 0, 2, 1.25), { land: 3 }),
+    W(R('bright', 'How bright counts', 0, 1, 0.45), { land: 3 }),
+    W(R('hear', 'Loud sounds bring boxes out', 0, 1, 0.45), { land: 3 }),
     G('Listen'),
     S('src', 'Sound from', ['Demo bird song', 'Demo beat', 'Microphone', 'The video’s own sound'], 0),
     R('gain', 'Sensitivity', 0.2, 6, 1.5),
     R('thr', 'Ignore sounds quieter than', 0.02, 0.8, 0.12),
-    W(R('calm', 'Ignore the background', 0, 1, 0.7), { land: 2 }),
+    W(R('calm', 'Ignore the background', 0, 1, 0.7), P => hears(P)),
     R('lo', 'Lowest pitch', 200, 8000, 1500, 50, ' Hz'),
     R('hi', 'Highest pitch', 1000, 16000, 9000, 50, ' Hz'),
     R('voices', 'Sounds followed at once', 1, 6, 3, 1),
     G('Boxes'),
-    S('land', 'Boxes sit', ['By pitch', 'On the picture plugged in', 'On the web the sound makes'], 2),
     S(
       'boxes',
       'Box style',
       ['None', 'Outline with label tab', 'Corner brackets', 'Crosshair and brackets', 'Thin outline', 'Blob tracking'],
       5,
     ),
-    S(
-      'label',
-      'Number on each box',
-      ['None', 'Number, pitch and loudness', 'Pitch (Hz and note)', 'Number', 'Loudness (dB)', 'Seconds since that sound'],
-      5,
-    ),
     R('size', 'Box size', 0.1, 3, 0.3),
-    R('busy', 'How often a box appears', 0.2, 3, 2),
+    W(R('busy', 'How often a box appears', 0.2, 3, 2), P => !onBright(P)),
     R('linger', 'Boxes stay for', 0.2, 4, 2, 0.05, ' s'),
-    R('max', 'Most boxes at once', 1, 30, 30, 1),
+    R('max', 'Most boxes at once', 1, 60, 30, 1),
     W(R('echo', 'Box earlier sounds like it too', 0, 6, 2, 1), { land: 2 }),
-    R('follow', 'Follow a held note', 0, 1, 0.2),
-    W(R('pitchy', 'Pitch sets height', 0, 1, 0.8), P => (P.land | 0) !== 2),
-    W(R('jump', 'Jump sideways', 0, 1, 1), P => (P.land | 0) !== 2),
-    W(R('cluster', 'A burst keeps together', 0, 1, 0), P => (P.land | 0) !== 2),
+    W(R('follow', 'Follow a held note', 0, 1, 0.2), P => !onBright(P)),
+    W(R('pitchy', 'Pitch sets height', 0, 1, 0.8), P => (P.land | 0) < 2),
+    W(R('jump', 'Jump sideways', 0, 1, 1), P => (P.land | 0) < 2),
+    W(R('cluster', 'A burst keeps together', 0, 1, 0), P => (P.land | 0) < 2),
     W(R('dots', 'Dots per spot', 1, 14, 7, 1), { boxes: 0 }),
     G('Colour'),
     B('agecol', 'Flash white, cool to red then blue', true),
-    W(B('kindcol', 'Each kind of sound has its own colour', true), P => P.agecol && (P.land | 0) === 2),
     W(B('pcolor', 'Colour follows pitch', false), { agecol: false }),
     W(B('burstcol', 'A burst shares one colour', false), P => !P.agecol && P.pcolor),
     W(C('color', 'Box colour', '#ffffff'), P => !P.agecol && !P.pcolor),
     R('glow', 'Glow', 0, 2, 0.5),
     G('Web made by the sound'),
-    W(R('song', 'Web brightness', 0, 2, 0.6), { land: 2 }),
-    W(R('stay', 'Web stays for', 1, 20, 8, 0.5, ' s'), { land: 2 }),
-    W(C('webcol', 'Web colour', '#4a35ff'), P => (P.land | 0) === 2 || P.web > 0),
-    W(C('knotcol', 'Colour where it is singing', '#ff2f6e'), P => (P.land | 0) === 2 || P.web > 0),
-    R('rays', 'White beams between notes', 0, 1, 0.75),
-    S('links', 'Lines between boxes', ['None', 'In the order heard', 'Each to its nearest'], 0),
+    W(R('stay', 'Web stays for', 1, 20, 8, 0.5, ' s'), P => webBehind(P)),
+    W(C('webcol', 'Web colour', '#4a35ff'), P => webBehind(P) || P.web > 0),
+    W(C('knotcol', 'Colour where it is singing', '#ff2f6e'), P => webBehind(P) || P.web > 0),
+    W(R('rays', 'White beams between notes', 0, 1, 0.75), P => !onBright(P)),
+    W(S('links', 'Lines between boxes', ['None', 'In the order heard', 'Each to its nearest'], 0), P => !onBright(P)),
     G('Camera'),
-    R('turn3d', 'Turn in 3D', 0, 1, 0.3),
-    R('cut3d', 'Camera jumps on loud sounds', 0, 1, 0.7),
-    R('depth3d', '3D depth', 0, 1, 1),
-    W(R('space3d', 'Show the 3D space', 0, 1, 0.35), P => P.turn3d > 0),
-    W(R('back3d', 'Older sounds drift back', 0, 1, 0), P => (P.land | 0) !== 2 && P.turn3d > 0),
-    W(B('cubes', 'Boxes are cubes in 3D', false), P => P.turn3d > 0 && P.boxes > 0 && (P.boxes | 0) !== 5),
+    W(R('turn3d', 'Turn in 3D', 0, 1, 0.3), P => !onBright(P) || P.song > 0),
+    W(R('cut3d', 'Camera jumps on loud sounds', 0, 1, 0.7), P => !onBright(P) || P.song > 0),
+    W(R('depth3d', '3D depth', 0, 1, 1), P => !onBright(P) || P.song > 0),
+    W(R('space3d', 'Show the 3D space', 0, 1, 0.35), P => P.turn3d > 0 && !onBright(P)),
+    W(R('back3d', 'Older sounds drift back', 0, 1, 0), P => (P.land | 0) < 2 && P.turn3d > 0),
+    W(B('cubes', 'Boxes are cubes in 3D', false), P => P.turn3d > 0 && !onBright(P) && P.boxes > 0 && (P.boxes | 0) !== 5),
     G('Text and lines'),
     B('hud', 'Sound meter along the bottom', false),
     W(R('txt', 'Text size', 0.006, 0.04, 0.022, 0.001), P => P.label > 0 || P.hud),
     R('line', 'Line weight', 0.5, 4, 2.2, 0.1),
-    G('Picture plugged in'),
-    R('dim', 'Show picture behind', 0, 1, 0),
+    G('Picture as a web'),
     R('web', 'Picture as a 3D web', 0, 1, 0),
     W(R('chords', 'Long guide lines', 0, 1, 0.5), P => P.web > 0),
   ],
@@ -1639,17 +1958,25 @@ void main(){
       snd = listen(a, P.lo, Math.max(P.hi, P.lo + 500));
     stepFeatures(s, c, P);
     stepSong(s, P, a, snd, c.t);
-    stepSpots(s, P, snd, c.t, a);
+    stepBright(s, c, P, snd, c.t);
+    // round what is bright the boxes belong to the picture, and only say so when there is no picture to find them in
+    if (onBright(P)) s.spots = [];
+    else stepSpots(s, P, snd, c.t, a);
     stepCamera(s, P, c.t);
     // say why nothing is happening, rather than leave a black frame: what the sound source reports, or, when sound
     // is arriving, that none of it is loud enough, or that a video heard through the browser is pure silence
     const dt = s.whyT === undefined ? 0 : Math.max(0, Math.min(0.5, c.t - s.whyT));
     s.whyT = c.t;
-    s.quietFor = s.spots.length || !a.live ? 0 : (s.quietFor || 0) + dt;
+    s.quietFor = s.spots.length || (onBright(P) && s.bright?.hit > 0.1) || !a.live ? 0 : (s.quietFor || 0) + dt;
     s.zeroFor = a.route === 'browser' && a.live && a.rms === 0 ? (s.zeroFor || 0) + dt : 0;
-    const why = a.why || (s.zeroFor > 3 ? 'silent' : a.route !== 'demo' && s.quietFor > 2.5 ? 'quiet' : '');
+    const why =
+      onBright(P) && !c.ins[0]?.tex
+        ? 'nopic'
+        : onBright(P) && P.hear < 0.01
+          ? ''
+          : a.why || (s.zeroFor > 3 ? 'silent' : a.route !== 'demo' && s.quietFor > 2.5 ? 'quiet' : '');
     drawSpots(ctx, W, H, s, P, c.t, a, snd, kind === 'bird' || kind === 'beat' ? kind : a.route, why);
     s.tex = c.eng.upload(s.tex, s.cv);
-    c.run('main', c.out, {}, { uOv: s.tex });
+    c.run('main', c.out, {}, { uOv: s.tex, uBox: boxMask(c, s, W, H, P) });
   },
 });

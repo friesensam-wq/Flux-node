@@ -3273,6 +3273,37 @@ async function page(b, url, opts = {}) {
       // the file itself (which a phone allows when it will not let the page listen to a playing video).
       console.log('Sound spots: blob tracking for sound');
       const p = await page(b, url, { viewport: { width: 1280, height: 800 } });
+      // round what is bright in the picture: a box fits each bright thing, a glow is not one, and a bang brings more out
+      const br = await p.evaluate(async () => {
+        const S = await import('./js/packs/sound-spots.js'),
+          w = 120,
+          h = 216,
+          L = new Float32Array(w * h);
+        for (let y = 0; y < h; y++)
+          for (let x = 0; x < w; x++) {
+            L[y * w + x] = 0.45 * Math.exp(-(((x - 60) / 50) ** 2) - ((y - 110) / 60) ** 2);
+            if (x >= 20 && x < 26 && y >= 150 && y < 170) L[y * w + x] = 1;
+            if (x >= 80 && x < 90 && y >= 40 && y < 44) L[y * w + x] = 0.9;
+          }
+        const f = S.brightPatches(L, w, h, 0.45),
+          px = new Uint8Array(w * h * 4);
+        for (let k = 0; k < 9; k++)
+          for (let y = 0; y < 5; y++)
+            for (let x = 0; x < 5; x++) px.fill(255, ((20 + k * 20 + y) * w + 30 + x) * 4, ((20 + k * 20 + y) * w + 31 + x) * 4);
+        const P = { land: 3, thr: 0.12, gain: 1, linger: 1, bright: 0.45, max: 30, hear: 1 },
+          c = { ins: [{ tex: 1 }], out: { w, h }, eng: { readSmallLater: (a, b, d, hold) => ((hold.fresh = true), px) } },
+          s = {},
+          shown = () => s.bright.list.filter(q => q.a > 0.5).length;
+        for (let i = 0; i < 6; i++) S.stepBright(s, c, P, { loud: 0.9 }, i / 30);
+        const loud = shown();
+        for (let i = 6; i < 60; i++) S.stepBright(s, c, P, { loud: 0 }, i / 30);
+        return { f: f.map(q => [q.x0 * w, q.x1 * w, (1 - q.y1) * h, (1 - q.y0) * h].map(Math.round)), loud, quiet: shown() };
+      });
+      ok(
+        JSON.stringify(br.f) === '[[19,27,149,171],[79,91,39,45]]',
+        `a box fits each bright thing in the picture, and a soft glow gets none (${JSON.stringify(br.f)})`,
+      );
+      ok(br.loud === 9 && br.quiet === 0, `a bang brings the boxes out, and they go as it dies away (${br.loud} then ${br.quiet})`);
       const r = await p.evaluate(async () => {
         const I = await import('./js/inputs.js'),
           S = await import('./js/packs/sound-spots.js');
