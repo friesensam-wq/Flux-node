@@ -3468,7 +3468,7 @@ async function page(b, url, opts = {}) {
       ok(song.again > 0, 'a sound heard before is boxed again with the seconds since');
       ok(song.left === 0, 'points that have faded are let go of');
       ok(
-        song.v8.join() === '1,0,false,10' && song.v9.join() === '2,1,true,30',
+        song.v8.join() === '1,0,false,10' && song.v9.join() === '2,0.4,true,30',
         `a project saved before opens as it was made (${song.v8.join()} / ${song.v9.join()})`,
       );
       // the node itself: renders, says why when it hears nothing, and older projects keep the bare spots

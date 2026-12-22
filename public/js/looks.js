@@ -1027,6 +1027,7 @@ const defs = [
           song: 0,
           echo: 0,
           agecol: false,
+          line: 1.2,
           rays: 0,
           busy: 1,
         },

@@ -179,6 +179,7 @@ const OLD_DEFAULTS = {
       max: 10,
       label: 1,
       links: 1,
+      line: 1.2,
       hud: true,
       txt: 0.012,
       glow: 0.35,
