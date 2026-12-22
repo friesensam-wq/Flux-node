@@ -979,7 +979,12 @@ export class Runner {
       if (!core.has(id) && this.fno & 1 && this.res.has(id)) continue;
       const n = nodes.get(id),
         def = NODE_TYPES[n.type];
-      const ins = inp(n).map(s => (s != null ? this.res.get(s) || null : null));
+      // inside a Block, a port fed by a Block input that has nothing plugged in counts as empty
+      const ins = inp(n).map(s => {
+        const from = s != null ? nodes.get(s) : null;
+        if (from?.type === 'blockin' && def.cat !== 'out' && !this.app.blockIns?.[from.params.slot | 0]) return null;
+        return s != null ? this.res.get(s) || null : null;
+      });
       if (!ins[0] && def.inputs >= 1 && !def.optionalInput && !['out', 'src'].includes(def.cat) && !isSigDef(def) && !n.bypass) {
         if (!this.demoRT || this.demoRT.w !== W || this.demoRT.h !== H) {
           eng.free(this.demoRT);

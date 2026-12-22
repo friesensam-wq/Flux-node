@@ -2269,6 +2269,40 @@ async function page(b, url, opts = {}) {
       ok(ui.pubs > 3 && ui.published, 'any setting inside can be published from its ⊞ button');
       ok(ui.stillInside && ui.undone, 'undo works inside a Block without leaving it');
       ok(ui.out, 'Done goes back to the main graph');
+      // a node packed with nothing plugged in still takes what is plugged into the Block afterwards
+      const late = await p.evaluate(async () => {
+        const f = window.__flux,
+          g = f.graph,
+          B = await import('./js/packs/blocks.js');
+        for (const id of [...g.nodes.keys()]) g.remove(id);
+        const src = g.add('media', { x: 0 }),
+          inv = g.add('kaleido', { x: 250 }),
+          o = g.add('output', { x: 500 });
+        g.connect(inv.id, o.id, 0);
+        const { W, H } = g.size();
+        const shot = () => {
+          for (let i = 0; i < 3; i++) f.runner.frame(1 / 30, new Set());
+          const d = f.eng.snapshot(f.runner.res.get(g.output().id), W, H).data;
+          let a = [];
+          for (let i = 0; i < d.length; i += 4 * 53) a.push(d[i] + d[i + 1] + d[i + 2]);
+          return a;
+        };
+        const gap = (x, y) => x.reduce((t, v, i) => t + Math.abs(v - y[i]), 0) / x.length / 3;
+        f.runner.paused = true;
+        const alone = shot();
+        g.connect(src.id, inv.id, 0);
+        const wired = shot();
+        g.disconnect(inv.id, 0);
+        const blk = B.packChain(g, inv.id).node;
+        const emptyBlock = shot();
+        g.connect(src.id, blk.id, 0);
+        const fedBlock = shot();
+        return { fed: gap(fedBlock, wired), empty: gap(emptyBlock, alone), moved: gap(wired, alone) };
+      });
+      ok(
+        late.moved > 3 && late.fed < 2 && late.empty < late.moved / 10,
+        `a video plugged into a Block made from an unwired node reaches it (${late.fed.toFixed(1)}, ${late.empty.toFixed(1)}, ${late.moved.toFixed(1)})`,
+      );
       ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
       await p.ctx.close();
     }

@@ -344,6 +344,13 @@ filePick.addEventListener('change', async () => {
     const name = await inputs.loadFile(n.id, f);
     n.params.src = 1;
     editor.renderInspector();
+    // an upright phone video in a wide project sits small between black bars, so the first one turns it upright
+    const el = inputs.media.get(n.id)?.el,
+      upright = inputs.media.size === 1 && graph.aspect > 1 && (el?.videoHeight || el?.height) > (el?.videoWidth || el?.width) * 1.2;
+    if (upright) {
+      graph.cfg.aspect = '9:16';
+      syncConfigUI();
+    }
     const kept = await keepFile(n, { kind: 'media', name: f.name, blob: f });
     commit();
     // Give the browser a moment to start the clip on its own, then say plainly if it would not. On a
@@ -352,11 +359,13 @@ filePick.addEventListener('change', async () => {
     await new Promise(r => setTimeout(r, 350));
     const stalled = inputs.stalledVideo();
     toast(
-      stalled
-        ? `Loaded ${name}. Tap the screen to start it — your phone is holding videos still (Low Power Mode does this).`
-        : kept
-          ? `Loaded ${name}. It's kept on this device, so it's still here after a reload.`
-          : `Loaded ${name}. It was too big to keep, so load it again after a reload.`,
+      upright && !stalled
+        ? `Loaded ${name}. Your project is now 9:16 to fit it. You can change that at the top of Output.`
+        : stalled
+          ? `Loaded ${name}. Tap the screen to start it — your phone is holding videos still (Low Power Mode does this).`
+          : kept
+            ? `Loaded ${name}. It's kept on this device, so it's still here after a reload.`
+            : `Loaded ${name}. It was too big to keep, so load it again after a reload.`,
       stalled ? 4200 : undefined,
     );
   } catch (e) {

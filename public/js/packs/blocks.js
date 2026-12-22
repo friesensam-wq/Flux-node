@@ -158,6 +158,14 @@ export function packChain(g, id) {
   const ext = [];
   for (const mid of set) for (const s of g.nodes.get(mid).inputs) if (s != null && !set.has(s) && !ext.includes(s)) ext.push(s);
   if (ext.length > 2) return { msg: 'That chain takes in more than two pictures from outside, and a Block has two inputs.' };
+  // picture ports with nothing plugged in get the Block's spare inputs, the last node's first. Without this a
+  // Block made from an unwired node showed two inputs that led nowhere, and a video plugged in did nothing.
+  const spare = [];
+  for (const mid of [id, ...[...set].filter(m => m !== id)]) {
+    const n = g.nodes.get(mid);
+    for (let i = 0; i < (NODE_TYPES[n.type].inputs || 0); i++)
+      if (n.inputs[i] == null && ext.length + spare.length < 2) spare.push({ mid, i });
+  }
   // signals: the ones driving packed nodes, with the signal tools feeding them
   const sig = new Set();
   const addSig = sid => {
@@ -183,6 +191,13 @@ export function packChain(g, id) {
   let next = Math.max(...nodes.map(j => j.id)) + 1;
   const ins = ext.map((s, i) => ({ id: next++, type: 'blockin', x: 0, y: i * 220, params: { slot: i }, inputs: [], mods: [] }));
   for (const j of nodes) j.inputs = (j.inputs || []).map(s => (s == null ? null : inside.has(s) ? s : (ins[ext.indexOf(s)]?.id ?? null)));
+  for (const { mid, i } of spare) {
+    const bi = { id: next++, type: 'blockin', x: 0, y: ins.length * 220, params: { slot: ins.length }, inputs: [], mods: [] };
+    ins.push(bi);
+    const j = nodes.find(q => q.id === mid);
+    while (j.inputs.length < i) j.inputs.push(null);
+    j.inputs[i] = bi.id;
+  }
   const out = { id: next++, type: 'output', x: Math.max(...nodes.map(j => j.x)) + 300, y: head.y - y0, inputs: [id], mods: [] };
   // these nodes come from the live graph, so they are already in today's form: marked as older, a setting that
   // changed meaning since (Particle studio's Size, say) would be converted a second time
