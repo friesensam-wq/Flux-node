@@ -99,6 +99,8 @@ export class Inputs {
     this._a = { level: 0, bass: 0, mid: 0, high: 0, beat: 0 };
     this._aT = -1;
     this._avgBass = 0.2;
+    this.face = { present: false, x: 0.5, y: 0.5, turn: 0.5, nod: 0.5, tilt: 0.5 };
+    this.faceOn = false;
     this.hand = { x: 0.5, y: 0.5, pinch: 0, spread: 0.5, present: false };
     this.handOn = false;
     this._hl = null;
@@ -119,7 +121,7 @@ export class Inputs {
   playVideos() {
     let started = 0;
     for (const m of this.media.values()) {
-      if (m.kind !== 'video' || !m.el.paused) continue;
+      if (m.kind !== 'video' || !m.el.paused || m.held) continue;
       const p = m.el.play();
       started++;
       if (p && p.catch) p.catch(() => {});
@@ -129,7 +131,7 @@ export class Inputs {
 
   // Is a loaded video sitting still when it should be running? Checked after a load and on a tap.
   stalledVideo() {
-    for (const m of this.media.values()) if (m.kind === 'video' && m.el.paused) return m;
+    for (const m of this.media.values()) if (m.kind === 'video' && m.el.paused && !m.held) return m;
     return null;
   }
 
@@ -739,6 +741,31 @@ export class Inputs {
       try {
         await tr.applyConstraints({ width: { ideal: w }, height: { ideal: hh }, frameRate: { ideal: 30 } });
       } catch {}
+    }
+  }
+  // the face in the camera (see packs/face-track.js); a Face tracking node fills this in too when this is off
+  async startFace() {
+    if (this._fLoading) return;
+    this._fLoading = true;
+    try {
+      if (!this.cameraOn) await this.startCamera(this.facing);
+      const { makeFace, readFace } = await import('./packs/face-track.js');
+      this._fl ||= await makeFace(1);
+      this._readFace = readFace;
+      this.faceOn = true;
+      this.onChange();
+    } finally {
+      this._fLoading = false;
+    }
+  }
+  updateFace(now) {
+    const v = this.video;
+    if (!this.faceOn || v.readyState < 2 || now - (this._fT || 0) < 40) return;
+    this._fT = now;
+    try {
+      this._readFace(this.face, this._fl.lm.detectForVideo(v, now), v.videoWidth / v.videoHeight || 1, this.facing === 'user');
+    } catch {
+      /* no frame yet */
     }
   }
   async startHand() {

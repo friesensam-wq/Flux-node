@@ -155,6 +155,9 @@ export class Editor {
     this.openCats = new Set();
     this.view = { x: 60, y: 120, k: 1 };
     this.sel = null;
+    // several nodes picked at once (with the Select button, or Shift)
+    this.many = new Set();
+    this.picking = false;
     this.els = new Map();
     this.scopes = new Map();
     this.pointers = new Map();
@@ -272,6 +275,7 @@ export class Editor {
     this.scopes.clear();
     for (const n of this.graph.nodes.values()) this.buildNode(n);
     if (this.sel != null && !this.graph.nodes.has(this.sel)) this.sel = null;
+    for (const id of this.many) if (!this.graph.nodes.has(id)) this.many.delete(id);
     this.drawCables();
     this.refreshAll();
     this.renderInspector();
@@ -337,6 +341,7 @@ export class Editor {
     if (!el) return;
     const def = NODE_TYPES[n.type];
     el.classList.toggle('sel', this.sel === n.id);
+    el.classList.toggle('many', this.many.has(n.id));
     el.classList.toggle('bypassed', !!n.bypass);
     el.classList.toggle('viewing', this.graph.viewId === n.id);
     el.querySelector('.n-title').textContent = n.name || def.label;
@@ -574,7 +579,36 @@ export class Editor {
       }
       return;
     }
+    if (nodeEl && (this.picking || e.shiftKey)) {
+      // picking several: a tap adds a node or takes it out again (decided on the way up, so a drag moves them all)
+      const n = this.graph.nodes.get(+nodeEl.dataset.id),
+        fresh = !this.many.has(n.id);
+      if (fresh) this.pickMany([...this.many, n.id]);
+      this.drag = {
+        type: 'node',
+        n,
+        group: true,
+        fresh,
+        sx: e.clientX,
+        sy: e.clientY,
+        ox: n.x,
+        oy: n.y,
+        moved: false,
+        from: this.manyAt(),
+      };
+      return;
+    }
+    if (nodeEl && this.many.size > 1 && this.many.has(+nodeEl.dataset.id)) {
+      const n = this.graph.nodes.get(+nodeEl.dataset.id);
+      this.drag = { type: 'node', n, sx: e.clientX, sy: e.clientY, ox: n.x, oy: n.y, moved: false, from: this.manyAt() };
+      return;
+    }
+    if (!nodeEl && (this.picking || e.shiftKey)) {
+      this.drag = { type: 'box', sx: e.clientX, sy: e.clientY, had: [...this.many], moved: false };
+      return;
+    }
     if (nodeEl) {
+      if (this.many.size) this.pickMany([]);
       const n = this.graph.nodes.get(+nodeEl.dataset.id);
       // One tap or click picks a node out, to drag or wire it; two in quick succession on the same node open its
       // settings. Counted here rather than from the browser's double-click, which a phone does not reliably send,
@@ -745,9 +779,18 @@ export class Editor {
       if (d.moved) {
         d.n.x = d.ox + dx;
         d.n.y = d.oy + dy;
+        if (d.from)
+          for (const [m, x, y] of d.from) {
+            m.x = x + dx;
+            m.y = y + dy;
+            this.moveNode(m);
+          }
         this.moveNode(d.n);
         this.drawCables();
       }
+    } else if (d.type === 'box') {
+      if (Math.abs(e.clientX - d.sx) + Math.abs(e.clientY - d.sy) > 6) d.moved = true;
+      if (d.moved) this.boxPick(d, e.clientX, e.clientY);
     } else if (d.type === 'link') {
       if (d.sx != null && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 10 && !d.moved) return;
       d.moved = true;
@@ -781,10 +824,22 @@ export class Editor {
       this.arm(d.src, d.port);
       return;
     }
+    if (d.type === 'box') {
+      this.boxEl?.remove();
+      this.boxEl = null;
+      if (!d.moved) this.pickMany([]);
+      return;
+    }
     if (d.type === 'pan') {
-      if (!d.moved) this.select(null);
+      if (!d.moved) (this.many.size && this.pickMany([]), this.select(null));
     } else if (d.type === 'node') {
+      if (!d.moved && d.group && !d.fresh) this.pickMany([...this.many].filter(id => id !== d.n.id));
       if (d.moved) {
+        for (const [m] of d.from || []) {
+          m.x = Math.round(m.x / 10) * 10;
+          m.y = Math.round(m.y / 10) * 10;
+          this.moveNode(m);
+        }
         d.n.x = Math.round(d.n.x / 10) * 10;
         d.n.y = Math.round(d.n.y / 10) * 10;
         this.moveNode(d.n);
@@ -948,6 +1003,106 @@ export class Editor {
     this.drawCables();
     this.renderInspector();
     this.cb.onSelect?.(id, !!this.settingsOpen);
+  }
+  // ---------- several nodes at once ----------
+  manyAt() {
+    return [...this.many]
+      .map(id => this.graph.nodes.get(id))
+      .filter(Boolean)
+      .map(n => [n, n.x, n.y]);
+  }
+  pickMany(ids) {
+    this.many = new Set(ids.filter(id => this.graph.nodes.has(id)));
+    this.refreshAll();
+    this.cb.onMany?.(this.many.size, this.picking);
+  }
+  setPicking(on) {
+    this.picking = on;
+    if (on) this.closeSettings();
+    this.pickMany(on && this.sel != null ? [this.sel] : []);
+  }
+  boxPick(d, x, y) {
+    const r = this.pane.getBoundingClientRect();
+    if (!this.boxEl) this.pane.append((this.boxEl = h('div', { class: 'many-box' })));
+    const L = Math.min(d.sx, x),
+      T = Math.min(d.sy, y),
+      W = Math.abs(x - d.sx),
+      H = Math.abs(y - d.sy);
+    Object.assign(this.boxEl.style, { left: L - r.left + 'px', top: T - r.top + 'px', width: W + 'px', height: H + 'px' });
+    const a = this.toWorld(L, T),
+      b = this.toWorld(L + W, T + H),
+      hit = [...this.graph.nodes.values()].filter(n => n.x < b.x && n.x + NODE_W > a.x && n.y < b.y && n.y + this.nodeH(n) > a.y);
+    this.pickMany([...d.had, ...hit.map(n => n.id)]);
+  }
+  // The picked nodes as text that can be put back in this project or another one: the wires between them come along,
+  // the wires to anything else do not. The Output stays where it is, since a project has just one.
+  copyMany() {
+    const ids = new Set([...(this.many.size ? this.many : [this.sel])].filter(id => this.graph.nodes.has(id)));
+    const nodes = this.graph.toJSON().nodes.filter(n => ids.has(n.id) && n.type !== 'output');
+    if (!nodes.length) return null;
+    return JSON.stringify({ spectra: 'nodes', v: this.graph.toJSON().v, files: this.graph.cfg.files || {}, nodes });
+  }
+  // Put copied nodes in. keepOuter: a duplicate in the same project keeps the wires coming in from outside the group.
+  pasteMany(text, keepOuter = false) {
+    let from;
+    try {
+      from = JSON.parse(text);
+    } catch {
+      return 0;
+    }
+    if (from?.spectra !== 'nodes' || !Array.isArray(from.nodes) || !from.nodes.length) return 0;
+    const g = this.graph,
+      part = g.constructor.from({ v: from.v, nodes: from.nodes }),
+      map = new Map(),
+      raw = new Map(from.nodes.map(n => [n.id, n]));
+    const ns = [...part.nodes.values()].filter(n => raw.has(n.id));
+    let dx = 60,
+      dy = 60;
+    if (!keepOuter) {
+      // in the middle of what is on the screen
+      const c = this.toWorld(this.paneRect.x + this.paneRect.w / 2, this.paneRect.y + this.paneRect.h / 2),
+        xs = ns.map(n => n.x),
+        ys = ns.map(n => n.y);
+      dx = c.x - (Math.min(...xs) + Math.max(...xs) + NODE_W) / 2;
+      dy = c.y - (Math.min(...ys) + Math.max(...ys) + 120) / 2;
+    }
+    for (const n of ns) {
+      const c = g.add(n.type, { x: Math.round((n.x + dx) / 10) * 10, y: Math.round((n.y + dy) / 10) * 10, params: n.params, name: n.name });
+      for (const k of ['bypass', 'fx', 'com', 'exprs', 'block', '_inner']) if (n[k] !== undefined) c[k] = n[k];
+      if (n.inputs.length > c.inputs.length) c.inputs = n.inputs.map(() => null);
+      map.set(n.id, c);
+      const file = from.files?.[n.id];
+      if (typeof file === 'string') g.cfg.files = { ...(g.cfg.files || {}), [c.id]: file };
+    }
+    for (const n of ns) {
+      const c = map.get(n.id),
+        r = raw.get(n.id);
+      (r.inputs || []).forEach((s, i) => {
+        const to = map.get(s)?.id ?? (keepOuter && g.nodes.has(s) ? s : null);
+        if (to != null) g.connect(to, c.id, i, r.from?.[i] | 0);
+      });
+      for (const m of r.mods || []) {
+        const src = map.get(m.src)?.id ?? (keepOuter && g.nodes.has(m.src) ? m.src : null),
+          b = src != null && g.bind(c.id, m.p, src, m.amt);
+        if (b && m.mode === 'add') b.mode = 'add';
+        else if (b) delete b.mode;
+      }
+    }
+    this.sync();
+    this.pickMany([...map.values()].map(n => n.id));
+    this.cb.commit(keepOuter ? 'Duplicate' : 'Paste');
+    this.cb.onPaste?.([...map.values()]);
+    return map.size;
+  }
+  deleteMany() {
+    const ids = [...this.many].filter(id => this.graph.nodes.get(id)?.type !== 'output');
+    for (const id of ids) this.graph.remove(id);
+    if (ids.includes(this.sel)) this.sel = null;
+    this.sync();
+    this.pickMany([]);
+    this.cb.commit('Delete');
+    this.cb.onView?.();
+    return ids.length;
   }
   openSettings(id) {
     this.settingsOpen = true;
@@ -1728,6 +1883,7 @@ export class Editor {
     return b;
   }
   deleteSel() {
+    if (this.many.size) return void this.deleteMany();
     const n = this.graph.nodes.get(this.sel);
     if (!n || n.type === 'output') return;
     this.graph.remove(n.id);

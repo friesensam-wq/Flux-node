@@ -45,7 +45,7 @@ void main(){ vec3 o=outsideCol(); o=mix(o,vec3(luma(o)),p_mono)*p_dim; float m=b
 const REMOTE_OBJECTS =
   'https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite';
 let VISION = null;
-async function vision() {
+export async function vision() {
   if (!VISION) {
     const v = await import('../vendor/mediapipe/vision_bundle.mjs');
     VISION = { v, files: await v.FilesetResolver.forVisionTasks(url('../vendor/mediapipe/wasm')) };

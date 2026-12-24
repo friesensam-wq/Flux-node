@@ -138,6 +138,14 @@ link that opens live for anyone. Everything runs on the device with WebGL 2; not
   All three share `js/fields.js` (picture analysis, point tracking, markers, automatic detail for slower devices).
 - **AXIOM** (`js/packs/axiom-3d.js`): a machine that keeps taking itself apart, as a Look of 27 separate nodes.
 
+- **My projects.** Every project you change is kept on the device by itself, with a picture. Open, rename, copy or delete them from the project menu.
+- **Find a Look.** Each Look has a picture, and the list can be searched or narrowed to a kind.
+- **Several nodes at once.** Press Select (or hold Shift), pick nodes or drag a box, then move, copy, paste, duplicate or delete them. Paste works between projects.
+- **Video controls.** Play, speed, start and end points, and stepping through your own clips.
+- **Live panel and second screen.** Your own sliders, buttons and pads over the picture, and the picture alone on a projector.
+- **Face tracking, Fall & collide, Cut & combine 3D, Particle code.** A mesh and signals from a face, objects that pile up, one shape cut out of another, and your own code on every particle.
+- **Home screen.** Add it to the home screen and it opens without a connection.
+
 ## Run it
 
 It's a static site with no build step. The website is the `public/` folder: serve it with any static server and open `index.html`:

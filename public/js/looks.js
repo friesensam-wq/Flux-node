@@ -1,6 +1,6 @@
 // Starter graphs. Each is a ready-made chain you can pull apart. The first five are built from the reference clips.
 import { NODE_LIST, NODE_TYPES } from './nodes.js';
-import { isSigDef } from './kit.js';
+import { isGeoDef, isSigDef } from './kit.js';
 
 const GX = 250,
   GY = 186;
@@ -1876,8 +1876,84 @@ defs.push({
   ],
 });
 
-export const LOOKS = defs.map(d => ({
+// Cutting, falling, faces and particle code
+defs.push(
+  {
+    name: 'Carved cube',
+    note: 'A metal cube with a glowing ball cut out of it. The ball swings from side to side and the hole follows. Open Cut & combine to join the shapes or keep only where they overlap.',
+    nodes: [
+      { k: 'bx', type: 'g3box', col: 0, row: 0, p: { w: 1.6, h: 1.6, d: 1.6 } },
+      { k: 'ma', type: 'g3mat', col: 1, row: 0, in: ['bx'], p: { kind: 0, col: '#cfd6e4', rough: 0.25, metal: 0.7 } },
+      { k: 'sp', type: 'g3sphere', col: 0, row: 1, p: { r: 1 } },
+      { k: 'tr', type: 'g3xform', col: 1, row: 1, in: ['sp'], bind: [['tx', 'lf', 0.12]] },
+      { k: 'lf', type: 'lfo', col: 0, row: 2, p: { rate: 0.12 } },
+      { k: 'cu', type: 'g3bool', col: 2, row: 0.5, in: ['ma', 'tr'], p: { mat: 2, col: '#ff4fb0', glow: 1.4 } },
+      { k: 'rn', type: 'g3render', col: 3, row: 0.5, in: ['cu'], p: { glow: 0.5, ao: 1, vig: 0.3 } },
+      { k: 'out', type: 'output', col: 4, row: 0.5, in: ['rn'] },
+    ],
+  },
+  {
+    name: 'Falling blocks',
+    note: 'Blocks and balls drop, knock into each other and pile up. Drag them about with a finger. Every beat makes the pile jump: change the Audio node to your microphone or a song of your own.',
+    nodes: [
+      { k: 'fa', type: 'g3fall', col: 1, row: 0, p: { walls: true, room: 0.95, drop: 0.5, kick: 3 }, bind: [['jump', 'au', 1]] },
+      { k: 'au', type: 'audio', col: 0, row: 1, p: { band: 4 } },
+      { k: 'rn', type: 'g3render', col: 2, row: 0, in: ['fa'], p: { ao: 1, vig: 0.3 } },
+      { k: 'out', type: 'output', col: 3, row: 0, in: ['rn'] },
+    ],
+  },
+  {
+    name: 'Face mesh',
+    note: 'A mesh that sticks to a face, shown on a marble bust. Load a video of yourself in Footage, or put a Camera node in its place: the mesh follows you and glows when you open your mouth. It all stays on your device.',
+    nodes: [
+      { k: 'ca', type: 'media', col: 0, row: 0, p: { scene: 3 } },
+      { k: 'fc', type: 'facemesh', col: 1, row: 0, in: ['ca'], p: { dim: 0.45, box: true }, bind: [['glow', 'si', 1]] },
+      { k: 'si', type: 'facesig', col: 1, row: 1.2 },
+      { k: 'bl', type: 'bloom', col: 2, row: 0, in: ['fc'] },
+      { k: 'out', type: 'output', col: 3, row: 0, in: ['bl'] },
+    ],
+  },
+  {
+    name: 'Coded whirlpool',
+    note: 'Particles following a few lines of your own code. Open Particle code, change a number and watch, or pick another ready-made one from its list.',
+    nodes: [
+      { k: 'co', type: 'popcode', col: 0, row: 0 },
+      { k: 'bl', type: 'bloom', col: 1, row: 0, in: ['co'] },
+      { k: 'out', type: 'output', col: 2, row: 0, in: ['bl'] },
+    ],
+  },
+);
+
+// What kind of look each one is, from the nodes it is made of, for the buttons over the list.
+export const LOOK_KINDS = ['Particles', '3D', 'Tracking', 'Glitch', 'Sound', 'Lines and light', 'Colour'];
+const kindsOf = d => {
+  const T = d.nodes.map(n => n.type),
+    cats = T.map(t => NODE_TYPES[t]?.cat || ''),
+    has = re => T.some(t => re.test(t));
+  return [
+    (cats.some(c => /^pop/.test(c)) || has(/partic|popcode|dust|sparkle|emit|glitter|points|swarm|spark/)) && 'Particles',
+    (cats.some(c => c === 'd3' || c === 'geo' || isGeoDef({ cat: c })) || has(/3d$/)) && '3D',
+    (cats.includes('detect') || has(/vision|face|hud|track|motionbox/)) && 'Tracking',
+    cats.includes('glitch') && 'Glitch',
+    has(/audio|sound|beat|spectrum|song/) && 'Sound',
+    has(/line|wire|lattice|laser|edge|ray|streak|bloom$/) && 'Lines and light',
+    has(/color|colour|grade|thermal|ramp|lookup|duotone|tint|mono/) && 'Colour',
+  ].filter(Boolean);
+};
+export const slugOf = name =>
+  name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+// two Looks may share a name: the second one's picture is numbered
+const picOf = (d, i) => {
+  const k = defs.slice(0, i).filter(q => q.name === d.name).length;
+  return `media/looks/${slugOf(d.name)}${k ? '-' + (k + 1) : ''}.webp`;
+};
+export const LOOKS = defs.map((d, i) => ({
   name: d.name,
+  kinds: kindsOf(d),
+  pic: picOf(d, i),
   note: d.note,
   chain: chain(d.nodes).filter(l => l !== 'Output'),
   build: make(d.nodes),

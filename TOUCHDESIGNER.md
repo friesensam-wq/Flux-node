@@ -36,7 +36,7 @@ in TouchDesigner's colours:
 | Global resolution, aspect | had it (project Quality and Shape) |
 | Node info (resolution, format, cook time) | ✅ shown at the foot of the Common page |
 | Timeline, tempo (BPM) | ⏳ |
-| Perform mode / Window COMP on a second screen | ⏳ |
+| Perform mode / Window COMP on a second screen | ✅ Second screen, in the project menu |
 
 ## TOPs
 
@@ -61,7 +61,7 @@ Null, Movie File Out (Record).
 | Select (a picture from anywhere, without a wire) | ✅ Select (by the node's name) |
 | Lookup with a .cube file, colour wheels | ✅ LUT (film looks), Colour wheels |
 | Texture 3D | ⏳ |
-| Face Track | ⏳ needs the face model added to the app |
+| Face Track | ✅ Face tracking, and Face as a signal |
 | NDI, Spout, Syphon, Video Stream, Web Render | — |
 
 ## CHOPs
@@ -101,7 +101,8 @@ Twist, Bend, Noise, Subdivide, Extrude, Sweep, Copy, Spring (Cloth, Rope), plus 
 | Text (3D letters) | ✅ Text 3D |
 | Trail (a moving shape leaves copies) | ✅ (shrinking, fading, or both) |
 | CHOP to SOP (a signal drawn as a line) | ✅ Signal line |
-| Resample, Boolean, Lattice, Skin | ⏳ |
+| Boolean | ✅ Cut & combine 3D |
+| Resample, Lattice, Skin | ⏳ |
 
 ## POPs
 
@@ -109,7 +110,7 @@ Spectra's particles follow TouchDesigner's Particle and Force POPs (emitters, fo
 
 | Missing POP | Status |
 |---|---|
-| GLSL POP (your own code on every particle) | ⏳ |
+| GLSL POP (your own code on every particle) | ✅ Particle code |
 | Analyze POP (count, average position as signals) | ⏳ |
 | Quantize, Relax, Line Resample, Histogram | ⏳ |
 
@@ -138,7 +139,7 @@ Had: Base / Container (Block), Geometry (Transform 3D, 3D instancing), Camera, L
 
 | Missing COMP | Status |
 |---|---|
-| Window (output on a second screen or projector) | ⏳ |
+| Window (output on a second screen or projector) | ✅ Second screen |
 | Replicator | ⏳ |
-| Bullet Solver (rigid bodies) | ⏳ |
-| UI panels (sliders, buttons, XY pad) | ⏳ (Knob and Button signals cover part of it) |
+| Bullet Solver (rigid bodies) | ✅ Fall & collide |
+| UI panels (sliders, buttons, XY pad) | ✅ Live panel, in the project menu |

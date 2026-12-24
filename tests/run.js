@@ -2672,6 +2672,246 @@ async function page(b, url, opts = {}) {
       ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
       await p.ctx.close();
     }
+    if (!only || only === 'basics') {
+      console.log('Projects, finding looks, several nodes, video controls');
+      const p = await page(b, url, { viewport: { width: 1280, height: 800 } });
+      const r = await p.evaluate(async () => {
+        const f = window.__flux,
+          g = f.graph,
+          ed = f.editor,
+          $ = q => document.querySelector(q),
+          W = ms => new Promise(r => setTimeout(r, ms)),
+          P = await import('./js/projects.js'),
+          looks = [...document.querySelectorAll('.look')],
+          up = () => looks.filter(e => !e.hidden).length,
+          out = {};
+        g.size = () => ({ W: 160, H: 90 });
+        for (const x of await P.allProjects()) await P.dropProject(x.id);
+        $('#looks-q').value = 'zzzz';
+        $('#looks-q').dispatchEvent(new Event('input'));
+        out.none = up() + ',' + !$('#looks-none').hidden;
+        $('#looks-q').value = 'glitch';
+        $('#looks-q').dispatchEvent(new Event('input'));
+        out.some = up();
+        $('#looks-q').value = '';
+        $('#looks-q').dispatchEvent(new Event('input'));
+        out.all = up() === looks.length;
+        const pics = (await import('./js/looks.js')).LOOKS.map(l => l.pic);
+        out.pics = (await Promise.all(pics.map(async u => ((await fetch(u, { method: 'HEAD' })).ok ? null : u)))).filter(Boolean);
+        // looking at a Look leaves nothing behind; changing it does
+        looks[3].click();
+        await W(600);
+        out.kept0 = (await P.allProjects()).length;
+        g.add('blur', { x: 0, y: 300 });
+        ed.sync();
+        ed.cb.commit();
+        await W(600);
+        const first = g.cfg.proj,
+          size = g.nodes.size;
+        looks[8].click();
+        await W(500);
+        const list = await P.allProjects();
+        out.kept1 = list.length + ',' + (list[0]?.id === first) + ',' + !!list[0]?.pic + ',' + (g.cfg.proj !== first);
+        $('#project').click();
+        [...document.querySelectorAll('#menu .menu-item')].find(x => /My projects/.test(x.textContent)).click();
+        await W(400);
+        $('.proj-open').click();
+        await W(600);
+        out.opened = g.cfg.proj === first && g.nodes.size === size;
+        // several nodes: copy keeps the wires inside the group, delete leaves the Output
+        const wires = () => [...g.nodes.values()].reduce((a, n) => a + n.inputs.filter(s => s != null).length, 0);
+        const w0 = wires();
+        ed.pickMany([...g.nodes.keys()]);
+        ed.pasteMany(ed.copyMany());
+        const inner = JSON.parse(ed.copyMany()).nodes.reduce((a, n) => a + n.inputs.filter(s => s != null).length, 0);
+        out.pasted = g.nodes.size === size * 2 - 1 && wires() === w0 + inner && ed.many.size === size - 1;
+        ed.pickMany([...g.nodes.keys()]);
+        ed.deleteMany();
+        out.deleted = g.nodes.size === 1 && !!g.output();
+        // video: speed, trim, stepping by hand
+        const I = f.runner.app.inputs,
+          m = g.add('media', { params: { src: 1 } });
+        g.connect(m.id, g.output().id, 0);
+        ed.sync();
+        await I.loadFile(m.id, new File([await (await fetch('media/leaves.mp4')).blob()], 'a.mp4', { type: 'video/mp4' }));
+        const v = I.media.get(m.id).el;
+        m.params.vrate = 2;
+        await W(700);
+        out.rate = v.playbackRate;
+        Object.assign(m.params, { vrate: 1, vin: 50, vout: 70 });
+        await W(900);
+        let lo = 99,
+          hi = 0;
+        for (let i = 0; i < 30; i++) {
+          await W(60);
+          lo = Math.min(lo, v.currentTime);
+          hi = Math.max(hi, v.currentTime);
+        }
+        out.trim = lo > v.duration * 0.49 && hi < v.duration * 0.78;
+        Object.assign(m.params, { vplay: false, vpos: 50 });
+        await W(700);
+        I.playVideos();
+        out.held = v.paused && Math.abs(v.currentTime - v.duration * 0.6) < 0.1;
+        for (const x of await P.allProjects()) await P.dropProject(x.id);
+        return out;
+      });
+      ok(r.none === '0,true' && r.some > 5 && r.all, `looks can be searched (${r.some} match “glitch”)`);
+      ok(!r.pics.length, 'every look has its picture' + (r.pics.length ? ': ' + r.pics.slice(0, 3).join(', ') : ''));
+      ok(r.kept0 === 0 && r.kept1 === '1,true,true,true', `a project is kept once it is changed, with a picture (${r.kept0} / ${r.kept1})`);
+      ok(r.opened, 'My projects opens it again as it was');
+      ok(r.pasted && r.deleted, 'several nodes copy with the wires between them, and delete together without the Output');
+      ok(
+        r.rate === 2 && r.trim && r.held,
+        `a clip can be sped up, trimmed and stepped through (${JSON.stringify([r.rate, r.trim, r.held])})`,
+      );
+      ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
+      await p.ctx.close();
+    }
+    if (!only || only === 'solid') {
+      console.log('Cut & combine, falling objects, face tracking, particle code, live panel, second screen');
+      const p = await page(b, url, { viewport: { width: 1100, height: 700 } });
+      const r = await p.evaluate(async () => {
+        const f = window.__flux,
+          g = f.graph,
+          ed = f.editor,
+          W = ms => new Promise(r => setTimeout(r, ms)),
+          out = {},
+          clear = () => [...g.nodes.keys()].forEach(k => g.remove(k)),
+          st = n => f.runner.states.get(n.id);
+        g.size = () => ({ W: 160, H: 90 });
+        const real = f.runner.frame.bind(f.runner);
+        // Cut & combine: a cube and a ball, so the volumes are known
+        const vol = ms => {
+          let v = 0;
+          for (const m of ms)
+            if (m)
+              for (let i = 0; i < m.idx.length; i += 3) {
+                const [a, b, c] = [0, 1, 2].map(k => m.pos.subarray(m.idx[i + k] * 3, m.idx[i + k] * 3 + 3));
+                v += (a[0] * (b[1] * c[2] - b[2] * c[1]) + a[1] * (b[2] * c[0] - b[0] * c[2]) + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6;
+              }
+          return Math.abs(v);
+        };
+        out.vol = [];
+        for (const op of [0, 1, 2]) {
+          clear();
+          const n = g.add('g3bool', { params: { op } });
+          g.connect(n.id, g.add('output', { x: 400 }).id, 0);
+          ed.sync();
+          real(0.02, new Set());
+          out.vol.push(vol([...st(n).ma, ...st(n).mb]));
+        }
+        // falling: at rest on the floor, not through it, not inside each other
+        clear();
+        f.runner.frame = () => null;
+        const n = g.add('g3fall', { params: { walls: true, room: 1.4 } });
+        g.connect(n.id, g.add('output', { x: 400 }).id, 0);
+        ed.sync();
+        for (let i = 0; i < 260; i++) real(1 / 30, new Set());
+        const L = st(n).L,
+          floor = st(n).lo[1] - n.params.drop;
+        out.n = L.length;
+        out.low = Math.min(...L.map(b => b.p[1])) - floor;
+        out.high = Math.max(...L.map(b => b.p[1])) - floor;
+        out.speed = L.reduce((a, b) => a + Math.hypot(...b.v), 0) / L.length;
+        let near = 9;
+        for (const a of L)
+          for (const b of L) if (a !== b) near = Math.min(near, Math.hypot(a.p[0] - b.p[0], a.p[1] - b.p[1], a.p[2] - b.p[2]));
+        out.near = near;
+        n.params.jump = 1;
+        for (let i = 0; i < 4; i++) real(1 / 30, new Set());
+        out.jump = L.reduce((a, b) => a + b.v[1], 0) / L.length;
+        // particle code: runs, keeps going through a mistake, and names the line
+        clear();
+        const c = g.add('popcode');
+        g.connect(c.id, g.add('output', { x: 400 }).id, 0);
+        ed.sync();
+        const { shaderStatus } = await import('./js/packs/shader-code.js'),
+          { POP_TEMPLATES } = await import('./js/packs/pop-code.js');
+        out.code = [];
+        for (const t of POP_TEMPLATES) {
+          c.params.code = t.code;
+          real(0.03, new Set());
+          out.code.push(shaderStatus.get(c)?.ok);
+        }
+        c.params.code = 'void particle() {\n  vel += oops;\n}';
+        real(0.03, new Set());
+        const s = shaderStatus.get(c);
+        out.bad = [s.ok, s.running, s.errors[0]?.line];
+        // the face model loads, and an empty picture has no face
+        clear();
+        const fm = g.add('facemesh'),
+          pl = g.add('media');
+        g.connect(pl.id, fm.id, 0);
+        g.connect(fm.id, g.add('output', { x: 400 }).id, 0);
+        ed.sync();
+        const t0 = Date.now();
+        while (Date.now() - t0 < 30000 && !st(fm)?.faces && !st(fm)?.err) {
+          real(0.03, new Set());
+          await W(100);
+        }
+        out.face = [!st(fm)?.err, Array.isArray(st(fm)?.faces)];
+        f.runner.frame = real;
+        // the live panel: a slider sweeps the setting it is given, end to end
+        clear();
+        const bl = g.add('blur');
+        g.connect(bl.id, g.add('output', { x: 400 }).id, 0);
+        ed.sync();
+        const menu = t => {
+          document.querySelector('#project').click();
+          [...document.querySelectorAll('#menu .menu-item')].find(x => x.textContent.includes(t)).click();
+        };
+        menu('Live panel');
+        [...document.querySelectorAll('.pf-bar .chip')].find(x => x.textContent.includes('Slider')).click();
+        const sel = document.querySelector('.is-slider select'),
+          op = [...sel.options].find(o => o.value.startsWith(bl.id + '|'));
+        sel.value = op.value;
+        sel.dispatchEvent(new Event('change'));
+        const kn = [...g.nodes.values()].find(x => x.type === 'knob'),
+          { NODE_TYPES } = await import('./js/nodes.js'),
+          key = op.value.split('|')[1],
+          q = NODE_TYPES.blur.params.find(x => x.k === key),
+          at = async v => {
+            kn.params.value = v;
+            await W(250);
+            return f.runner.effective(bl, NODE_TYPES.blur)[key];
+          };
+        const pxk = q.unit === 'px' ? f.runner.pxK || 1 : 1;
+        out.sweep = [Math.abs((await at(0)) / pxk - q.min) < 1e-3, Math.abs((await at(1)) / pxk - q.max) < 1e-3];
+        document.querySelector('.pf-bar [aria-label="Close the panel"]').click();
+        out.closed = document.querySelector('#perform').hidden;
+        return out;
+      });
+      const [cut, joined, both] = r.vol,
+        cube = 1.5 ** 3;
+      ok(
+        Math.abs(cut + both - cube) < 0.05 && both > 2 && joined > cube,
+        `a ball cut out of a cube leaves the right amount (${r.vol.map(v => v.toFixed(2))})`,
+      );
+      ok(
+        r.n === 28 && r.low > 0.15 && r.high < 1.6 && r.near > 0.3 && r.speed < 0.3,
+        `objects fall, pile up and stay apart (${[r.low, r.high, r.near, r.speed].map(v => v.toFixed(2))})`,
+      );
+      ok(r.jump > 1, `a beat makes the pile jump (${r.jump.toFixed(1)})`);
+      ok(
+        r.code.every(Boolean) && !r.bad[0] && r.bad[1] && r.bad[2] === 2,
+        `particle code runs, and a mistake is shown on its line (${JSON.stringify([r.code, r.bad])})`,
+      );
+      ok(r.face.every(Boolean), 'the face model loads and looks at the picture');
+      ok(r.sweep.every(Boolean) && r.closed, 'a live panel slider sweeps the setting it is given from end to end');
+      const [w] = await Promise.all([
+        p.ctx.waitForEvent('page'),
+        p.evaluate(() => {
+          document.querySelector('#project').click();
+          [...document.querySelectorAll('#menu .menu-item')].find(x => x.textContent.includes('Second screen')).click();
+        }),
+      ]);
+      await p.waitForTimeout(800);
+      ok(await w.evaluate(() => document.querySelector('canvas')?.width > 300), 'the picture opens on a second screen');
+      // the face model's own start-up notes go to console.error; they are not faults
+      const errs = p.errs.filter(e => !/^(W\d{4} |INFO: )/.test(e));
+      ok(errs.length === 0, 'no console errors' + (errs.length ? ': ' + errs.slice(0, 3).join(' | ') : ''));
+      await p.ctx.close();
+    }
     if (!only || only === 'record') {
       console.log('Recording');
       const p = await page(b, url, { viewport: { width: 1280, height: 800 } });

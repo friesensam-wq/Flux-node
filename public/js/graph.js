@@ -491,6 +491,9 @@ export class Graph {
     if (json.cfg && ASPECTS[json.cfg.aspect]) g.cfg.aspect = json.cfg.aspect;
     if (json.cfg && [360, 540, 720, 1080, 1440, 2160].includes(json.cfg.height)) g.cfg.height = json.cfg.height;
     if (json.cfg && typeof json.cfg.finger === 'string') g.cfg.finger = json.cfg.finger;
+    // which of My projects this is, and what it is called
+    if (typeof json.cfg?.proj === 'string' && json.cfg.proj.length < 40) g.cfg.proj = json.cfg.proj;
+    if (typeof json.cfg?.title === 'string') g.cfg.title = json.cfg.title.slice(0, 60);
     if (json.cfg?.files && typeof json.cfg.files === 'object') {
       const f = {};
       for (const [k, v] of Object.entries(json.cfg.files)) if (/^\d+$/.test(k) && typeof v === 'string' && v.length < 40) f[k] = v;

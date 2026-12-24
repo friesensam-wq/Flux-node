@@ -358,6 +358,12 @@ body.fs .shared-bar{display:none}
 
 </style>
 <link rel="stylesheet" href="orbit.css">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Spectra">
 
 <canvas id="gl" aria-hidden="true"></canvas>
 
@@ -388,8 +394,10 @@ body.fs .shared-bar{display:none}
       <div class="graph-tools" role="group" aria-label="Graph view">
         <button class="icon-btn" id="zoom-out" aria-label="Zoom out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
         <button class="icon-btn" id="zoom-in" aria-label="Zoom in"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+        <button class="icon-btn" id="pick-many" aria-label="Select several nodes" aria-pressed="false" title="Select several nodes"><svg viewBox="0 0 24 24" aria-hidden="true"><path stroke-dasharray="3 3" d="M4 4h16v16H4z"/><path d="m8 12 3 3 5-6"/></svg></button>
         <button class="icon-btn" id="zoom-fit" aria-label="Fit graph to view"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5"/></svg></button>
       </div>
+      <div class="many-bar" id="many-bar" role="toolbar" aria-label="Selected nodes" hidden><b id="many-n"></b><button class="chip" id="many-all">All</button><button class="chip" id="many-copy">Copy</button><button class="chip" id="many-paste">Paste</button><button class="chip" id="many-dup">Duplicate</button><button class="chip" id="many-del">Delete</button><button class="chip" id="many-done">Done</button></div>
       <p class="graph-hint">Drag a round port to connect. Double-click empty space to add a node.</p>
       <button class="fab" id="fab-add" aria-label="Add node"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Add node</span></button>
       <div class="empty" id="empty" hidden><h2>Nothing here yet</h2><p>Start from a look, or double-click to add your first node.</p><button class="btn primary" id="empty-looks">Browse looks</button></div>
@@ -424,6 +432,7 @@ body.fs .shared-bar{display:none}
   </nav>
 </div>
 
+<section class="perform" id="perform" aria-label="Live panel" hidden></section>
 <div id="menu" class="menu" hidden></div>
 <div class="shared-bar" id="shared-bar" role="region" aria-label="Shared effect" hidden>
   <span class="sb-text"><b>A shared effect</b><small>Try it and change it. Your own project is safe until you keep this one.</small></span>
@@ -440,7 +449,16 @@ body.fs .shared-bar{display:none}
 <dialog id="looks" aria-labelledby="looks-title">
   <div class="dlg-head"><h2 id="looks-title">Looks</h2><button class="icon-btn" id="looks-close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
   <p class="dlg-sub">Each look is a normal graph. Load one, then pull it apart. The first five are rebuilt from your reference clips, one effect per node.</p>
+  <div class="look-find"><input type="search" id="looks-q" placeholder="Search looks" aria-label="Search looks" autocomplete="off"><div class="look-chips" id="looks-chips" role="group" aria-label="Kinds of look"></div></div>
   <div class="looks-grid" id="looks-grid"></div>
+  <p class="menu-empty" id="looks-none" hidden>No look matches that. Try another word.</p>
+</dialog>
+
+<dialog id="projects" aria-labelledby="projects-title">
+  <div class="dlg-head"><h2 id="projects-title">My projects</h2><button class="icon-btn" id="projects-close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
+  <p class="dlg-sub">Every project you change is kept here by itself, on this device only.</p>
+  <button class="btn primary" id="projects-new">New project</button>
+  <div class="looks-grid proj-grid" id="projects-grid"></div>
 </dialog>
 
 <dialog id="help" aria-labelledby="help-title">

@@ -262,7 +262,7 @@ ${paramDecls(def)}
 ${extra}
 `;
 }
-function opFrag(def, body, extra) {
+export function opFrag(def, body, extra) {
   const affect = def.params.some(p => p.k === 'affect') ? AFFECT_GLSL : '';
   return `${head(def, extra)}
 ${body}
@@ -499,7 +499,7 @@ const OP_FRAGS = {};
 export function runOp(c, O, s, P = c.P) {
   const dt = stepDt(c) * timeScale(s);
   const { write } = nextSet(c, s.rows);
-  const frag = (OP_FRAGS[O.key] = OP_FRAGS[O.key] || opFrag(O.def, O.body, O.extra || ''));
+  const frag = O.frag || (OP_FRAGS[O.key] = OP_FRAGS[O.key] || opFrag(O.def, O.body, O.extra || ''));
   const u = {
     ...uniformsOf(O.def, P),
     ...(O.uniforms ? O.uniforms(c, P, s, dt) : {}),

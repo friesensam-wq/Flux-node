@@ -52,6 +52,38 @@ export function showVideo(c, v) {
   return true;
 }
 
+// Speed, trim and stepping through a clip by hand. A clip looping by itself is left to the browser, which does it
+// without a gap; a trimmed one is sent back to its start from here.
+function steer(m, P) {
+  const el = m.el,
+    d = el.duration;
+  if (!(d > 0) || !Number.isFinite(d)) return;
+  const a = Math.min(P.vin / 100, 0.99) * d,
+    b = Math.max(a + 0.08, (P.vout / 100) * d),
+    whole = P.vin <= 0 && P.vout >= 100;
+  if (el.playbackRate !== P.vrate) el.playbackRate = P.vrate;
+  el.loop = whole && P.vend < 0.5;
+  if (!P.vplay) {
+    m.held = true;
+    if (!el.paused) el.pause();
+    const t = Math.min(a + ((b - a) * P.vpos) / 100, d - 0.04);
+    if (!el.seeking && Math.abs(el.currentTime - t) > 0.02) el.currentTime = t;
+    return;
+  }
+  const over = el.ended || (!whole && el.currentTime >= b - 0.02);
+  if (over && P.vend > 0.5) {
+    m.held = true;
+    if (!el.paused) el.pause();
+    return;
+  }
+  if (!el.seeking && (over || el.currentTime < a - 0.1)) el.currentTime = a;
+  if (m.held) {
+    m.held = false;
+    if (P.vend > 0.5 && over) el.currentTime = a;
+    el.play().catch(() => {});
+  }
+}
+
 export function demoCanvas(c, scene, t) {
   // drawn at the frame's own size (up to 2560 on the long side), so the demo scenes are as sharp as the frame
   const s = c.state,
@@ -76,7 +108,20 @@ export const SOURCE_NODES = [
     optionalInput: true,
     inputNames: ['picture behind'],
     desc: 'Built-in demo scenes, or load your own image or video. Optionally plug a picture into the left port to show behind it when the footage does not fill the frame (set Fit to Show all). Particles plugged in there fly in front of it instead.',
-    params: [S('src', 'Source', ['Demo scene', 'My file'], 0), S('scene', 'Demo scene', SCENES, 0), ...fitParams(0)],
+    params: [
+      S('src', 'Source', ['Demo scene', 'My file'], 0),
+      S('scene', 'Demo scene', SCENES, 0),
+      ...fitParams(0),
+      ...[
+        { ...G('Video'), k: 'vgroup' },
+        B('vplay', 'Play', true),
+        R('vpos', 'Move through the clip', 0, 100, 0, 0.1, '%'),
+        R('vrate', 'Speed', 0.1, 4, 1, 0.05, '×'),
+        R('vin', 'Start at', 0, 100, 0, 0.1, '%'),
+        R('vout', 'End at', 0, 100, 100, 0.1, '%'),
+        S('vend', 'At the end', ['Start again', 'Stop on the last frame'], 0),
+      ].map(p => ({ ...p, when: P => P.src > 0.5 && P.isvid === true && (p.k !== 'vpos' || !P.vplay) })),
+    ],
     actions: [{ id: 'load', label: 'Load image or video…' }],
     frag: FIT,
     render(c) {
@@ -84,8 +129,10 @@ export const SOURCE_NODES = [
       if (c.P.src > 0.5 && m) {
         const el = m.el;
         if (m.kind === 'video') {
+          c.node.params.isvid = true; // its video settings show only for a video
+          steer(m, c.P);
           if (!showVideo(c, el)) c.run('main', c.out, { uMediaSize: [16, 9], uHasBg: behind(c) }, { uIn0: null, uIn1: c.ins[0]?.tex });
-        } else uploadFit(c, el, el.naturalWidth, el.naturalHeight, el);
+        } else ((c.node.params.isvid = false), uploadFit(c, el, el.naturalWidth, el.naturalHeight, el));
         return;
       }
       // a filmed demo scene goes up as it is, once its first frame is in. If the browser would not start it, the

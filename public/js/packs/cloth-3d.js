@@ -510,7 +510,7 @@ function ropeAir(b, o, t, h) {
 // ---------------------------------------------------------------- the finger
 // The finger on the screen as a point on a box's widest side: facing you when the box stands up, seen from above when
 // it lies flat (0..1 across the screen and 0..1 up it, over the box grown by half again each way).
-function fingerOn(c, box) {
+export function fingerOn(c, box) {
   const f = c.app?.inputs?.touch?.pts?.[0];
   return f ? fingerOnUV(box, clamp01(f.x), clamp01(1 - f.y)) : null;
 }

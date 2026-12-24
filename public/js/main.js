@@ -8,7 +8,9 @@ import { Graph, Runner, History, ASPECTS, innerOf } from './graph.js';
 import { Editor, NODE_W } from './editor.js';
 import { Inputs } from './inputs.js';
 import { playClips } from './demo.js';
-import { LOOKS, surprise } from './looks.js';
+import { LOOKS, LOOK_KINDS, surprise } from './looks.js';
+import { setupPanel, secondScreen } from './perform.js';
+import { putProject, getProject, dropProject, allProjects, ago } from './projects.js';
 import { NODE_TYPES } from './nodes.js';
 import { isSigDef } from './kit.js';
 import { packChain, unpackBlock, saveToLibrary } from './packs/blocks.js';
@@ -72,9 +74,90 @@ function persist() {
     } catch {
       /* storage full or blocked */
     }
+    keepProject();
   }, 250);
 }
+let panelReady = null;
+// ---------- my projects ----------
+// Every project has an id of its own (cfg.proj), so undoing back into another project goes back to that one's entry.
+// A project is kept from its first real change: trying out twenty Looks does not leave twenty projects behind.
+const born = new Map(); // id -> how the project looked when it began
+const looksLike = g => JSON.stringify((g.toJSON?.() || g).nodes.map(n => ({ ...n, x: 0, y: 0 })));
+function beginProject(g, title) {
+  g.cfg.proj = newKey();
+  g.cfg.title = title || 'Untitled';
+  born.set(g.cfg.proj, looksLike(g));
+}
+function shot() {
+  try {
+    const rt = runner.res.get(graph.output()?.id);
+    if (!rt?.tex) return null;
+    const w = 320,
+      hh = Math.round((w * rt.h) / rt.w),
+      cv = document.createElement('canvas');
+    cv.width = w;
+    cv.height = hh;
+    cv.getContext('2d').putImageData(eng.snapshot(rt, w, hh), 0, 0);
+    return cv.toDataURL('image/jpeg', 0.72);
+  } catch {
+    return null;
+  }
+}
+async function keepProject(always = false) {
+  const id = graph.cfg.proj;
+  if (!id || sharedView) return;
+  const json = graph.toJSON();
+  if (!always && born.get(id) === looksLike(json)) return;
+  born.delete(id);
+  const rec = { id, name: graph.cfg.title || 'Untitled', when: Date.now(), json: JSON.stringify(json), pic: shot() };
+  try {
+    await putProject(rec);
+  } catch {
+    /* storage unavailable: the project is still saved the ordinary way */
+  }
+}
+// leave the project that is open (it stays in My projects if it was changed) and show another
+function startProject(g, title) {
+  keepProject();
+  beginProject(g, title);
+  runner.freeAll();
+  replaceGraph(g);
+  editor.fit();
+  commit();
+}
+async function openProject(id) {
+  if (id === graph.cfg.proj) return;
+  await keepProject();
+  const rec = await getProject(id).catch(() => null);
+  if (!rec) return toast('That project could not be opened.');
+  const g = Graph.from(JSON.parse(rec.json));
+  g.cfg.proj = rec.id;
+  g.cfg.title = rec.name;
+  runner.freeAll();
+  // clips, scans and models belong to the project they were loaded in
+  for (const k of [...inputs.media.keys()]) inputs.media.get(k).el.pause?.();
+  inputs.media.clear();
+  SCANS.clear();
+  MODELS.clear();
+  replaceGraph(g);
+  history.reset(graph.toJSON());
+  editor.fit();
+  persist();
+  updateHistoryButtons();
+  restoreFiles();
+  toast(`Opened “${rec.name}”.`);
+}
+if (!graph.cfg.proj) {
+  beginProject(graph, 'My first project');
+  try {
+    if (localStorage.getItem(STORE)) born.delete(graph.cfg.proj); // one from before My projects: keep it as it is
+  } catch {
+    /* private mode */
+  }
+}
 function updateHistoryButtons() {
+  // undo, redo and opening another project change what the panel shows
+  if (panelReady) panelReady();
   $('#undo').disabled = !history.canUndo;
   $('#redo').disabled = !history.canRedo;
 }
@@ -172,29 +255,33 @@ const editor = new Editor({
             ? inputs.footOn
               ? 'Using the video’s sound'
               : a.label
-            : a.id === 'hand'
-              ? inputs.handOn
-                ? 'Hand tracking is on'
+            : a.id === 'face'
+              ? inputs.faceOn
+                ? 'Face tracking is on'
                 : a.label
-              : a.id === 'midi'
-                ? midi.on
-                  ? midi.devices.length
-                    ? 'MIDI: ' + midi.devices.join(', ').slice(0, 30)
-                    : 'MIDI on, no controller yet'
+              : a.id === 'hand'
+                ? inputs.handOn
+                  ? 'Hand tracking is on'
                   : a.label
-                : a.id === 'midilearn'
-                  ? midi.learn
-                    ? 'Listening… move a control'
+                : a.id === 'midi'
+                  ? midi.on
+                    ? midi.devices.length
+                      ? 'MIDI: ' + midi.devices.join(', ').slice(0, 30)
+                      : 'MIDI on, no controller yet'
                     : a.label
-                  : a.id === 'loadsong'
-                    ? inputs.songs.get(n.id)
-                      ? 'Replace: ' + inputs.songs.get(n.id).name.slice(0, 24)
+                  : a.id === 'midilearn'
+                    ? midi.learn
+                      ? 'Listening… move a control'
                       : a.label
-                    : a.id === 'load'
-                      ? inputs.media.get(n.id)
-                        ? 'Replace file: ' + inputs.media.get(n.id).name.slice(0, 22)
+                    : a.id === 'loadsong'
+                      ? inputs.songs.get(n.id)
+                        ? 'Replace: ' + inputs.songs.get(n.id).name.slice(0, 24)
                         : a.label
-                      : a.label),
+                      : a.id === 'load'
+                        ? inputs.media.get(n.id)
+                          ? 'Replace file: ' + inputs.media.get(n.id).name.slice(0, 22)
+                          : a.label
+                        : a.label),
   },
 });
 inputs.onChange = () => editor.renderInspector();
@@ -307,6 +394,7 @@ async function restoreFiles() {
     try {
       if (rec.kind === 'media') {
         await inputs.loadFile(n.id, new File([rec.blob], rec.name, { type: rec.blob.type }));
+        n.params.isvid = inputs.media.get(n.id)?.kind === 'video';
         count++;
       } else if (rec.kind === 'model') {
         MODELS.set(n.id, await parseModel(new File([rec.blob], rec.name)));
@@ -332,7 +420,13 @@ async function restoreFiles() {
     editor.renderInspector();
     toast(count === 1 ? 'Your saved file is back.' : `Your ${count} saved files are back.`, 1800);
   }
-  // files the kept-aside previous project uses stay too
+  // files any of My projects uses stay too. If they cannot be read, nothing is thrown away
+  try {
+    for (const p of await allProjects()) for (const k of Object.values(JSON.parse(p.json).cfg?.files || {})) used.add(k);
+  } catch {
+    return;
+  }
+  // and those of the kept-aside previous project
   try {
     const prev = JSON.parse(localStorage.getItem(PREV_STORE) || 'null');
     for (const k of Object.values(prev?.cfg?.files || {})) used.add(k);
@@ -359,6 +453,7 @@ filePick.addEventListener('change', async () => {
   toast('Loading ' + f.name + '…');
   try {
     const name = await inputs.loadFile(n.id, f);
+    n.params.isvid = inputs.media.get(n.id)?.kind === 'video';
     n.params.src = 1;
     editor.renderInspector();
     // an upright phone video in a wide project sits small between black bars, so the first one turns it upright
@@ -587,6 +682,10 @@ async function handleAction(n, id) {
     } else if (id === 'motion') {
       await inputs.startMotion();
       toast('Motion sensors are on. Tilt or shake your phone.');
+    } else if (id === 'face') {
+      toast('Loading the face model…');
+      await inputs.startFace();
+      toast('Face tracking is on. Look at the camera.');
     } else if (id === 'hand') {
       toast('Loading the hand model…');
       await inputs.startHand();
@@ -698,10 +797,7 @@ $('#surprise').addEventListener('click', () => {
   g.cfg = { ...graph.cfg };
   surprise(g, graph);
   g.cfg.files = Object.fromEntries(Object.entries(g.cfg.files || {}).filter(([id]) => g.nodes.has(+id)));
-  runner.freeAll();
-  replaceGraph(g);
-  editor.fit();
-  commit();
+  startProject(g, 'Surprise');
   toast('A fresh random chain. Press again for another, or tweak anything.');
 });
 $('#remix').addEventListener('click', () => {
@@ -738,12 +834,132 @@ LOOKS.forEach((L, i) => {
     g.cfg = { ...graph.cfg, files: {} };
     L.build(g);
     ensureOutputIn(g);
-    runner.freeAll();
-    replaceGraph(g);
-    editor.fit();
-    commit();
+    startProject(g, L.name);
   });
+  const pic = document.createElement('img');
+  pic.className = 'look-pic';
+  pic.loading = 'lazy';
+  pic.decoding = 'async';
+  pic.alt = '';
+  pic.src = L.pic;
+  pic.addEventListener('error', () => pic.remove());
+  b.prepend(pic);
+  L.el = b;
   looksGrid.append(b);
+});
+// find a look by its name, what it says, the nodes in it, or its kind
+let lookKind = '';
+function filterLooks() {
+  const words = $('#looks-q').value.toLowerCase().split(/\s+/).filter(Boolean);
+  let n = 0;
+  for (const L of LOOKS) {
+    const text = `${L.name} ${L.note} ${L.chain.join(' ')} ${L.kinds.join(' ')}`.toLowerCase(),
+      on = (!lookKind || L.kinds.includes(lookKind)) && words.every(w => text.includes(w));
+    L.el.hidden = !on;
+    n += on;
+  }
+  $('#looks-none').hidden = n > 0;
+  for (const c of $('#looks-chips').children) c.setAttribute('aria-pressed', String(c.dataset.kind === lookKind));
+}
+for (const k of ['', ...LOOK_KINDS]) {
+  const c = document.createElement('button');
+  c.className = 'chip';
+  c.type = 'button';
+  c.dataset.kind = k;
+  c.textContent = k || 'All';
+  c.addEventListener('click', () => {
+    lookKind = k;
+    filterLooks();
+  });
+  $('#looks-chips').append(c);
+}
+$('#looks-q').addEventListener('input', filterLooks);
+filterLooks();
+
+// ---------- my projects dialog ----------
+const projDlg = $('#projects');
+async function showProjects() {
+  await keepProject();
+  const list = await allProjects().catch(() => []),
+    grid = $('#projects-grid');
+  grid.replaceChildren(
+    ...list.map(p => {
+      const el = document.createElement('div');
+      el.className = 'proj' + (p.id === graph.cfg.proj ? ' here' : '');
+      el.innerHTML =
+        '<button class="proj-open" type="button"><img class="proj-pic" alt=""></button><input type="text" maxlength="60" aria-label="Project name" autocomplete="off"><small></small><div class="proj-tools"><button type="button">Copy</button><button type="button">Delete</button></div>';
+      const [openB, name, when, tools] = el.children,
+        [copyB, delB] = tools.children;
+      if (p.pic) openB.firstChild.src = p.pic;
+      openB.setAttribute('aria-label', 'Open ' + p.name);
+      name.value = p.name;
+      when.textContent = p.id === graph.cfg.proj ? 'Open now' : ago(p.when);
+      openB.addEventListener('click', () => {
+        projDlg.close();
+        openProject(p.id);
+      });
+      name.addEventListener('change', async () => {
+        p.name = name.value.trim() || 'Untitled';
+        name.value = p.name;
+        if (p.id === graph.cfg.proj) {
+          graph.cfg.title = p.name;
+          persist();
+        }
+        await putProject(p).catch(() => toast('The new name could not be saved.'));
+      });
+      copyB.addEventListener('click', async () => {
+        const j = JSON.parse(p.json),
+          id = newKey();
+        j.cfg = { ...j.cfg, proj: id, title: p.name + ' copy' };
+        await putProject({ ...p, id, name: p.name + ' copy', when: Date.now(), json: JSON.stringify(j) }).catch(() =>
+          toast('No room to copy it.'),
+        );
+        showProjects();
+      });
+      delB.addEventListener('click', async () => {
+        if (!delB.classList.contains('sure')) {
+          delB.classList.add('sure');
+          delB.textContent = 'Really delete?';
+          setTimeout(() => {
+            delB.classList.remove('sure');
+            delB.textContent = 'Delete';
+          }, 3500);
+          return;
+        }
+        await dropProject(p.id).catch(() => {});
+        if (p.id === graph.cfg.proj) {
+          const g = new Graph();
+          g.cfg = { ...graph.cfg, files: {} };
+          g.add('output', { x: 400, y: 100 });
+          beginProject(g);
+          runner.freeAll();
+          replaceGraph(g);
+          history.reset(graph.toJSON());
+          updateHistoryButtons();
+          editor.fit();
+          persist();
+        }
+        showProjects();
+      });
+      return el;
+    }),
+  );
+  if (!list.length) grid.textContent = 'Nothing here yet. Change something and your project appears by itself.';
+  if (!projDlg.open) projDlg.showModal();
+}
+function newProject() {
+  const g = new Graph();
+  g.cfg = { ...graph.cfg, files: {} };
+  g.add('output', { x: 400, y: 100 });
+  startProject(g);
+}
+$('#projects-close').addEventListener('click', () => projDlg.close());
+$('#projects-new').addEventListener('click', () => {
+  projDlg.close();
+  newProject();
+});
+projDlg.addEventListener('click', e => {
+  if (e.target === projDlg) projDlg.close();
 });
 function ensureOutputIn(g) {
   if (!g.output()) g.add('output', { x: 1400, y: 0 });
@@ -819,12 +1035,16 @@ $('#project').addEventListener('click', e => {
     });
     m.append(b);
   };
+  item('My projects', 'Open, rename or delete the projects on this device', showProjects);
+  item('New project', 'Start from an empty canvas. This one is kept', newProject);
+  item('Live panel', 'Your own sliders, buttons and pads for playing live', () => panel.set(true));
+  item('Second screen', 'The picture alone, for a projector or monitor', openScreen);
   item('Share link', 'A link that opens this effect live for anyone', openShareDialog);
   item('Export graph', 'Save this setup as a .json file', () =>
     download(new Blob([JSON.stringify(graph.toJSON(), null, 1)], { type: 'application/json' }), `spectra-graph-${stamp()}.json`),
   );
   item('Import graph', 'Load a .json file you exported', () => $('#graph-pick').click());
-  item('Clear graph', 'Start from an empty canvas', () => {
+  item('Clear graph', 'Empty this project. Undo brings it back', () => {
     const g = new Graph();
     g.cfg = { ...graph.cfg, files: {} };
     g.add('output', { x: 400, y: 100 });
@@ -860,10 +1080,8 @@ $('#graph-pick').addEventListener('change', async e => {
   try {
     const g = Graph.from(JSON.parse(await f.text()));
     if (g.nodes.size < 2) throw new Error('empty');
-    runner.freeAll();
-    replaceGraph(g);
-    editor.fit();
-    commit();
+    startProject(g, f.name.replace(/\.json$/i, ''));
+    keepProject(true);
     toast('Graph imported.');
   } catch {
     toast('That file isn’t a Spectra graph. Export one from the Project menu first.');
@@ -961,6 +1179,8 @@ $('#shared-keep').addEventListener('click', () => {
   sharedBar.hidden = true;
   document.body.classList.remove('shared');
   clearHash();
+  beginProject(graph, 'Shared effect');
+  born.clear();
   persist();
   toast('It’s yours now: change anything. Your previous project is under Project → Bring back previous project.', 5200);
 });
@@ -1008,6 +1228,26 @@ function setFs(on) {
   document.body.classList.toggle('fs', on);
   if (on) document.documentElement.requestFullscreen?.().catch(() => {});
   else if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+}
+// ---------- playing live ----------
+const panel = setupPanel({
+  box: $('#perform'),
+  graph: () => graph,
+  commit: () => commit(),
+  sync: () => editor.sync(),
+  press: n => NODE_TYPES.button.onAction(n, 'press'),
+});
+panelReady = () => panel.open && !document.activeElement?.closest?.('#perform input') && panel.draw();
+let screen2 = null;
+function openScreen() {
+  if (screen2 && !screen2.closed) return void screen2.win.focus();
+  // a phone has no second window: the picture fills the screen, and the phone's own mirroring sends it on
+  if (matchMedia('(pointer: coarse)').matches) {
+    setFs(true);
+    return toast('Only the picture is showing now. Turn on Screen Mirroring or casting on your phone to send it to a TV or projector.');
+  }
+  screen2 = secondScreen('Spectra');
+  if (!screen2) toast('The browser blocked the new window. Allow pop-ups for this page, then try again.');
 }
 $('#fs').addEventListener('click', () => setFs(!fs));
 $('#fs-exit').addEventListener('click', () => setFs(false));
@@ -1389,6 +1629,16 @@ document.addEventListener('keydown', e => {
     restore(e.shiftKey ? history.redo() : history.undo());
     return;
   }
+  if ((e.metaKey || e.ctrlKey) && !typing && !document.querySelector('dialog[open]')) {
+    const k = e.key.toLowerCase(),
+      act = { c: copyNodes, v: pasteNodes, d: dupNodes, a: pickAll }[k];
+    // Copy with nothing picked is left alone, so ordinary text can still be copied
+    if (act && !(k === 'c' && (String(getSelection()) || (!editor.many.size && editor.sel == null)))) {
+      e.preventDefault();
+      act();
+      return;
+    }
+  }
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'y' && !typing) {
     e.preventDefault();
     restore(history.redo());
@@ -1417,6 +1667,50 @@ $('#zoom-out').addEventListener('click', () => {
   editor.zoomAt(r.left + r.width / 2, r.top + r.height / 2, 1 / 1.2);
 });
 $('#zoom-fit').addEventListener('click', () => editor.fit());
+
+// ---------- several nodes at once ----------
+const CLIP = 'spectra-copied';
+editor.cb.onMany = (n, picking) => {
+  $('#many-bar').hidden = !picking && n < 2;
+  document.body.classList.toggle('picking', picking || n > 1);
+  $('#pick-many').setAttribute('aria-pressed', String(picking));
+  $('#many-n').textContent = n ? `${n} picked` : 'Tap nodes, or drag a box';
+  for (const id of ['#many-copy', '#many-dup', '#many-del']) $(id).disabled = !n;
+  $('#many-paste').disabled = !store.get(CLIP);
+};
+// a pasted clip, scan or model brings its own file along
+editor.cb.onPaste = ns => {
+  if (ns.some(n => graph.cfg.files?.[n.id])) restoreFiles();
+};
+function copyNodes() {
+  const t = editor.copyMany();
+  if (!t) return toast('Pick some nodes first. The Output stays where it is.');
+  store.set(CLIP, t);
+  editor.cb.onMany(editor.many.size, editor.picking);
+  toast('Copied. Paste works in any of your projects.');
+}
+function pasteNodes() {
+  const t = store.get(CLIP),
+    n = t ? editor.pasteMany(t) : 0;
+  toast(n ? `Pasted ${n} node${n === 1 ? '' : 's'}.` : 'Nothing copied yet.');
+}
+function dupNodes() {
+  const t = editor.copyMany();
+  if (t) editor.pasteMany(t, true);
+}
+function pickAll() {
+  editor.pickMany([...editor.graph.nodes.keys()]);
+}
+$('#pick-many').addEventListener('click', () => editor.setPicking(!editor.picking));
+$('#many-all').addEventListener('click', pickAll);
+$('#many-copy').addEventListener('click', copyNodes);
+$('#many-paste').addEventListener('click', pasteNodes);
+$('#many-dup').addEventListener('click', dupNodes);
+$('#many-del').addEventListener('click', () => {
+  const n = editor.deleteMany();
+  toast(n ? `Deleted ${n}. Undo brings them back.` : 'The Output can’t be deleted.');
+});
+$('#many-done').addEventListener('click', () => editor.setPicking(false));
 
 // ---------- loop ----------
 let last = performance.now(),
@@ -1510,6 +1804,7 @@ function frame(now) {
   last = now;
   governor(gap, now);
   inputs.updateHand(now);
+  inputs.updateFace(now);
   const pv = editor.previews(),
     vis = new Set(pv.map(p => p.id));
   // inside a Block, the main graph only needs to run that Block; it renders the nodes on screen inside it
@@ -1525,6 +1820,18 @@ function frame(now) {
   if (focus.length && sr) {
     const ig = editor.graph;
     if (ig.viewId != null && sr.res.get(ig.viewId)) viewRT = sr.res.get(ig.viewId);
+  }
+  if (screen2) {
+    if (screen2.closed) screen2 = null;
+    else if (viewRT) {
+      // drawn big across the page's own canvas first, copied to the other window, then the page is drawn as usual
+      const a = graph.aspect,
+        w = Math.min(innerWidth, innerHeight * a),
+        q = eng.dpr;
+      eng.beginScreen();
+      eng.blit(viewRT, { x: 0, y: 0, w, h: w / a }, { x: 0, y: 0, w: innerWidth, h: innerHeight }, a);
+      screen2.draw(eng.canvas, 0, 0, Math.round(w * q), Math.round((w / a) * q));
+    }
   }
   eng.beginScreen();
   const full = { x: 0, y: 0, w: innerWidth, h: innerHeight },
@@ -1581,6 +1888,19 @@ eng.canvas.addEventListener('webglcontextlost', e => {
   $('#fatal-reload').hidden = false;
 });
 $('#fatal-reload').addEventListener('click', () => location.reload());
+// Works from the home screen, and without a connection once it has been opened (see sw.js). Not inside a preview frame.
+if ('serviceWorker' in navigator && window.self === window.top && (location.protocol === 'https:' || location.search === '?sw'))
+  navigator.serviceWorker
+    .register('./sw.js')
+    .then(() => navigator.serviceWorker.ready)
+    .then(r =>
+      r.active?.postMessage({
+        keep: [location.origin + location.pathname, ...performance.getEntriesByType('resource').map(e => e.name)].filter(u =>
+          /^https?:/.test(u),
+        ),
+      }),
+    )
+    .catch(() => {});
 requestAnimationFrame(() => requestAnimationFrame(() => editor.fit()));
 window.addEventListener('resize', () => editor.measure());
 window.__flux = {
