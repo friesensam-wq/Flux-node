@@ -70,11 +70,14 @@ async function page(b, url, opts = {}) {
   const p = await ctx.newPage();
   p.errs = [];
   // ("OpenGL error checking is disabled" is logged by the test browser's GPU process the first time a text
-  // field takes focus; like the GPU stall notes it says nothing about the page)
+  // field takes focus; like the GPU stall notes it says nothing about the page. The face model prints its start-up
+  // notes, "W1224 ... file.cc:180]" and "INFO: Created TensorFlow", as errors too)
   p.on('console', m => {
     if (
       (m.type() === 'error' || m.type() === 'warning') &&
-      !/GPU stall|GL Driver|Failed to load resource|Automatic fallback to software|OpenGL error checking is disabled/.test(m.text())
+      !/GPU stall|GL Driver|Failed to load resource|Automatic fallback to software|OpenGL error checking is disabled|^W\d{4} [\d:. ]+\S+\.cc:\d+\]|^INFO: Created TensorFlow/.test(
+        m.text(),
+      )
     )
       p.errs.push(m.text().slice(0, 300));
   });
@@ -2907,9 +2910,7 @@ async function page(b, url, opts = {}) {
       ]);
       await p.waitForTimeout(800);
       ok(await w.evaluate(() => document.querySelector('canvas')?.width > 300), 'the picture opens on a second screen');
-      // the face model's own start-up notes go to console.error; they are not faults
-      const errs = p.errs.filter(e => !/^(W\d{4} |INFO: )/.test(e));
-      ok(errs.length === 0, 'no console errors' + (errs.length ? ': ' + errs.slice(0, 3).join(' | ') : ''));
+      ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
       await p.ctx.close();
     }
     if (!only || only === 'record') {
