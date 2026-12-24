@@ -1766,6 +1766,37 @@ defs.push(
   },
 );
 
+// The three nodes that rebuild any picture or video in 3D, each on the leaves clip
+for (const [name, type, p, note] of [
+  [
+    'Fractured Tides',
+    'fracturedtides',
+    {},
+    'Your video becomes a sea of hundreds of thousands of points that folds and breaks apart, with green tracking lines, red markers, a measuring box and live readings. Load your own clip in Footage. Try Fragmentation, Surface depth and the presets.',
+  ],
+  [
+    'Vector Bloom',
+    'vectorbloom',
+    {},
+    'Your video in pieces: squares and blocks that are small where there is detail, drifting off into black space and coming back exactly. Load your own clip in Footage. Try Fragmentation, Reconstruction and the Botanical spectrum preset.',
+  ],
+  [
+    'Spectral Embroidery',
+    'embroidery',
+    {},
+    'Your video sewn out of light: fine stitches follow every contour, loosen in slow waves and find their way back. Load your own clip in Footage. Try the Romantic and Long exposure presets, or turn the five layers up and down.',
+  ],
+])
+  defs.push({
+    name,
+    note,
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 4 } },
+      { k: 'n', type, col: 1, row: 0, in: ['m'], p },
+      { k: 'out', type: 'output', col: 2, row: 0, in: ['n'] },
+    ],
+  });
+
 // AXIOM: a machine, a circuit and a miniature city as one thing that keeps taking itself apart. Twenty-seven nodes,
 // each doing one step of it, so every step can be opened, changed or replaced.
 defs.push({

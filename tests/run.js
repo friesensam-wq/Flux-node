@@ -4963,6 +4963,222 @@ async function page(b, url, opts = {}) {
       ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
       await p.ctx.close();
     }
+
+    // the three big picture-to-3D nodes: one section each, so they can run side by side
+    const THREE = [
+      ['tides', 'fracturedtides', 'Fractured Tides', [1], [4, 5], { count: 10000 }],
+      ['vbloom', 'vectorbloom', 'Vector Bloom', [1, 2], [5, 6], { count: 3000, dots: 4000, levels: 4 }],
+      ['sew', 'embroidery', 'Spectral Embroidery', [1], [6, 7], { count: 12000 }],
+    ];
+    for (const [key, type, label, geoOuts, sigs, small] of THREE) {
+      if (only && only !== key) continue;
+      console.log(`${label}: draws any picture, every dot and every setting works`);
+      const p = await page(b, url, { viewport: { width: 900, height: 700 } });
+      const r = await p.evaluate(
+        async ({ type, geoOuts, sigs, small }) => {
+          const f = window.__flux,
+            { Graph } = await import('./js/graph.js'),
+            { NODE_TYPES } = await import('./js/nodes.js'),
+            { encodeGraph, decodeGraph } = await import('./js/share.js'),
+            g = f.graph,
+            out = { bad: [] };
+          window.requestAnimationFrame = () => 0;
+          await new Promise(r => setTimeout(r, 100));
+          for (const id of [...g.nodes.keys()]) g.remove(id);
+          g.cfg.height = 120;
+          const def = NODE_TYPES[type],
+            m = g.add('media', { params: { scene: 0 } }),
+            n = g.add(type, { params: { ...small } }),
+            o = g.add('output', { params: { grain: 0 } });
+          g.connect(m.id, n.id, 0);
+          g.connect(n.id, o.id, 0);
+          const { W, H } = g.size();
+          let t = 3;
+          const run = (k = 1) => {
+            f.runner.paused = false;
+            for (let i = 0; i < k; i++) {
+              f.runner.t = t += 1 / 30;
+              f.runner.frame(1 / 30, new Set());
+            }
+            for (const id of f.runner.errors) out.bad.push(g.nodes.get(id)?.type);
+          };
+          const look = id => {
+            const d = f.eng.snapshot(f.runner.res.get(id), W, H).data;
+            let lit = 0,
+              white = 0,
+              sum = 0;
+            for (let i = 0; i < d.length; i += 4) {
+              const v = d[i] + d[i + 1] + d[i + 2];
+              if (v > 30) lit++;
+              if (v > 740) white++;
+              sum += v;
+            }
+            const N = d.length / 4;
+            return { lit: lit / N, white: white / N, sum: sum / N, d };
+          };
+          run(6);
+          const first = look(n.id);
+          out.first = { lit: first.lit, white: first.white };
+          // it moves by itself, with a still picture going in
+          run(8);
+          const later = look(n.id);
+          let diff = 0;
+          for (let i = 0; i < first.d.length; i++) diff += Math.abs(first.d[i] - later.d[i]);
+          out.moves = diff / first.d.length;
+          // every other dot on the right gives something
+          out.outs = [];
+          const rn = g.add('g3render', { params: { bgmode: 0, bg: '#000000', floor: false, glow: 0, grain: 0 } });
+          g.connect(rn.id, o.id, 0);
+          run(2);
+          out.empty = look(o.id).lit;
+          for (let i = 1; i < def.outPorts.length; i++) {
+            const geo = geoOuts.includes(i);
+            if (geo) (g.connect(n.id, rn.id, 0, i), g.connect(rn.id, o.id, 0));
+            else g.connect(n.id, o.id, 0, i);
+            run(4);
+            out.outs.push([def.outPorts[i], +look(o.id).lit.toFixed(3)]);
+          }
+          g.remove(rn.id);
+          g.connect(n.id, o.id, 0);
+          // a signal in either signal dot changes the picture
+          out.sig = [];
+          for (const s of sigs) {
+            run(6);
+            const c = g.add('lfo', { params: {} }),
+              seen = [],
+              render = def.render;
+            const joined = !!g.connect(c.id, n.id, s);
+            def.render = q => (seen.push(q.sig(s)), render(q));
+            run(6);
+            def.render = render;
+            out.sig.push(joined && seen.length > 0 && seen.every(Number.isFinite) && new Set(seen).size > 1);
+            g.disconnect(n.id, s);
+            g.remove(c.id);
+          }
+          // saved, shared and copied, with its extra wires kept
+          const tap = g.add('blur', {});
+          g.connect(n.id, tap.id, 0, def.outPorts.length - 1);
+          const json = JSON.parse(JSON.stringify(g.toJSON())),
+            back = Graph.from(json).nodes.get(tap.id),
+            shared = Graph.from(await decodeGraph('#' + (await encodeGraph(json)))).nodes.get(tap.id);
+          out.saved = back.from?.[0] === def.outPorts.length - 1 && back.inputs[0] === n.id;
+          out.shared = shared.from?.[0] === def.outPorts.length - 1;
+          g.remove(tap.id);
+          const c = g.clone(n.id);
+          g.connect(c.id, o.id, 0);
+          run(3);
+          out.copy = look(c.id).lit;
+          g.remove(c.id);
+          g.connect(n.id, o.id, 0);
+          n.bypass = true;
+          run(1);
+          const by = look(o.id),
+            src = look(m.id);
+          out.bypass = Math.abs(by.sum - src.sum);
+          n.bypass = false;
+          // presets, then both ends of every setting
+          const base = { ...n.params };
+          for (const q of def.presets) {
+            Object.assign(n.params, base, q.p, small);
+            run(2);
+            if (look(n.id).lit < 0.002) out.bad.push('preset ' + q.n);
+          }
+          Object.assign(n.params, base);
+          g.cfg.height = 60;
+          for (const q of def.params) {
+            if (['count', 'dots'].includes(q.k)) continue;
+            const ends =
+              q.t === 'range' ? [q.min, q.max] : q.t === 'select' ? q.opts.map((_, i) => i) : q.t === 'bool' ? [false, true] : [];
+            for (const v of ends) {
+              n.params[q.k] = v;
+              const was = out.bad.length;
+              run(1);
+              if (out.bad.length > was) out.bad.push(`${q.k}=${v}`);
+            }
+            n.params[q.k] = base[q.k];
+          }
+          g.cfg.height = 120;
+          run(2);
+          out.after = look(n.id).lit;
+          g.connect(m.id, o.id, 0);
+          g.remove(n.id);
+          run(2);
+          out.gl = f.eng.gl.getError();
+          return out;
+        },
+        { type, geoOuts, sigs, small },
+      );
+      ok(
+        r.first.lit > 0.01 && r.first.white < 0.35,
+        `it draws the picture without burning it out (${r.first.lit.toFixed(2)} lit, ${r.first.white.toFixed(2)} white)`,
+      );
+      ok(r.moves > 0.05, `a still picture is alive (${r.moves.toFixed(2)})`);
+      ok(
+        r.empty < 0.001 && r.outs.every(q => q[1] > 0.001),
+        `every other output gives something (${r.outs.map(q => q.join(' ')).join(', ')})`,
+      );
+      ok(r.sig.every(Boolean), 'signals plug into sound and control, and arrive there');
+      ok(r.saved && r.shared, 'a wire from an extra output is kept in saves and in share links');
+      ok(r.copy > 0.01, 'a copy of it draws too');
+      ok(r.bypass < 1, 'switched off, the picture passes straight through');
+      ok(r.after > 0.005, 'it is fine after every setting has been to both ends');
+      ok(r.bad.length === 0, 'no setting or preset breaks it' + (r.bad.length ? ': ' + [...new Set(r.bad)].slice(0, 8) : ''));
+      ok(r.gl === 0, 'no graphics errors, also after deleting it');
+      ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
+      await p.ctx.close();
+    }
+
+    if (!only || only === 'axiom') {
+      console.log('AXIOM: the whole network draws, stays dark, and keeps rebuilding itself');
+      const p = await page(b, url, { viewport: { width: 900, height: 700 } });
+      const r = await p.evaluate(async () => {
+        const f = window.__flux,
+          { NODE_TYPES } = await import('./js/nodes.js'),
+          out = {};
+        window.requestAnimationFrame = () => 0;
+        await new Promise(r => setTimeout(r, 100));
+        const live = f.graph;
+        for (const id of [...live.nodes.keys()]) live.remove(id);
+        f.LOOKS.find(l => l.name.startsWith('AXIOM')).build(live);
+        out.nodes = live.nodes.size;
+        live.cfg.height = 180;
+        const o = [...live.nodes.values()].find(n => n.type === 'output'),
+          { W, H } = live.size(),
+          shot = t => {
+            f.runner.paused = false;
+            f.runner.t = t;
+            f.runner.frame(1 / 30, new Set());
+            f.runner.frame(1 / 30, new Set());
+            return f.eng.snapshot(f.runner.res.get(o.id), W, H).data;
+          };
+        const dark = d => {
+          let n = 0;
+          for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] < 90) n++;
+          return n / (d.length / 4);
+        };
+        const a = shot(4),
+          c = shot(16);
+        out.dark = [dark(a), dark(c)];
+        let diff = 0;
+        for (let i = 0; i < a.length; i++) diff += Math.abs(a[i] - c[i]);
+        out.diff = diff / a.length;
+        out.errors = [...f.runner.errors].map(id => live.nodes.get(id)?.type);
+        out.loose = [...live.nodes.values()]
+          .filter(n => (NODE_TYPES[n.type].inputs | 0) > 0 && n.inputs.every(s => s == null))
+          .map(n => n.type);
+        out.gl = f.eng.gl.getError();
+        return out;
+      });
+      ok(r.nodes >= 25, `it is built from separate nodes (${r.nodes})`);
+      ok(
+        r.dark.every(v => v > 0.55 && v < 0.998),
+        `mostly black, never empty (${r.dark.map(v => v.toFixed(2))})`,
+      );
+      ok(r.diff > 0.5, `it changes with time (${r.diff.toFixed(1)})`);
+      ok(r.gl === 0 && r.errors.length === 0, 'no graphics errors' + (r.errors.length ? ': ' + r.errors : ''));
+      ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
+      await p.ctx.close();
+    }
   } finally {
     await b.close();
     srv.close();

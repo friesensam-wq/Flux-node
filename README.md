@@ -127,6 +127,16 @@ link that opens live for anyone. Everything runs on the device with WebGL 2; not
     graphics chip on a 32, 48 or 64-cell grid, and Render 3D draws it by marching rays through the box, so solid
     things hide it and it hides solid things. Transform, the shape tools and the Cloner move and copy it like any
     other object. Looks: Campfire, Smoke past a ball, Gas ring.
+- **Three nodes that rebuild any picture or video in 3D**, each one node with several outputs (dots on its right) and
+  sound and control inputs that take a signal:
+  - **Fractured Tides** (`js/packs/tides-3d.js`): a sea of up to a million points that folds and breaks apart, with
+    tracked points, links, red markers, a measuring box, live readings and three analysis panels.
+  - **Vector Bloom** (`js/packs/bloom-3d.js`): squares and blocks, small where there is detail, that drift off and come
+    back exactly, with boxes, measuring lines and numbers taken from the real pieces.
+  - **Spectral Embroidery** (`js/packs/embroidery.js`): stitches and threads of light along every contour, moved by the
+    video's own movement, in five layers with trails.
+  All three share `js/fields.js` (picture analysis, point tracking, markers, automatic detail for slower devices).
+- **AXIOM** (`js/packs/axiom-3d.js`): a machine that keeps taking itself apart, as a Look of 27 separate nodes.
 
 ## Run it
 
@@ -154,7 +164,7 @@ empty, deploy command `npx wrangler deploy`, root directory `/`.
 ## Tests
 
 ```
-npm test             # or: node tests/run.js [nodes|hd|clone|cloth|smoke|mosh|pops|looks|signals|loops|shader|blocks|midi|share|record|touch|files|td|tdops]
+npm test             # or: node tests/run.js [nodes|hd|clone|cloth|smoke|mosh|pops|looks|signals|loops|shader|blocks|midi|share|record|touch|files|td|tdops|colour|song|script|melt|axiom|tides|vbloom|sew]
 ```
 
 Runs the site in headless Chromium (needs Playwright) and checks that:
@@ -182,6 +192,8 @@ Runs the site in headless Chromium (needs Playwright) and checks that:
 - Shader code compiles, reports errors on the right line and turns uniforms into controls;
 - Blocks pack without changing the picture, publish controls, save, nest and unpack;
 - MIDI in reads controllers and learns;
+- Fractured Tides, Vector Bloom and Spectral Embroidery draw, fill every output, take signals, copy, save, share and
+  survive every setting at both ends; AXIOM draws, stays dark and keeps changing;
 - share links come back exactly and never overwrite your own project;
 - recordings come out as real MP4 files and go to the share sheet on a phone;
 - a new project is 1080p, the quality is the frame's short side (an upright 1080p frame is 1080×1920), pixel settings keep

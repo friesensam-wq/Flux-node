@@ -59,6 +59,7 @@ Null, Movie File Out (Record).
 | Projection (equirectangular ⇄ fisheye ⇄ dome) | ✅ Projection (dome, little planet, look-around view, fisheye to panorama, cube cross) |
 | Screen Grab | ✅ Screen capture (asks the browser for a window, a tab or the screen; computers only) |
 | Select (a picture from anywhere, without a wire) | ✅ Select (by the node's name) |
+| Lookup with a .cube file, colour wheels | ✅ LUT (film looks), Colour wheels |
 | Texture 3D | ⏳ |
 | Face Track | ⏳ needs the face model added to the app |
 | NDI, Spout, Syphon, Video Stream, Web Render | — |
@@ -75,7 +76,7 @@ Spectra's signals carry one channel each; TouchDesigner's carry many.
 |---|---|
 | Keyboard In | ✅ Keyboard (held, toggle, pulse, count) |
 | Joystick (gamepad) | ✅ Gamepad (sticks, triggers, buttons) |
-| Audio File In | ⏳ |
+| Audio File In | ✅ your own song or sound file, for every node that listens |
 | Parameter (read another node's setting) | ✅ Parameter (by node and setting name) |
 | Panel / Button COMP (button, toggle) | ✅ Button (press in the settings or with a key) |
 | Trail (the last seconds drawn as a graph) | ✅ Trail graph (a picture) and Signal line (in 3D) |
@@ -125,8 +126,8 @@ Had: PBR, Phong, Constant, Wireframe, Point Sprite and glass are all Surfaces of
 | Missing DAT | Status |
 |---|---|
 | Table / Text DAT (a list of words or numbers) | ✅ Table (steps through rows on the beat, on a timer, at random, or by slider) |
-| Script DAT and Script CHOP (your own JavaScript) | ⏳ needs a safe sandbox first: a share link must never run someone else's code unasked |
-| Web Client DAT (fetch data from a web address) | ⏳ same reason, and it reaches outside the device |
+| Script DAT and Script CHOP (your own JavaScript) | ✅ Script (its own small language: it can only do sums and move sliders, so a shared project can't run harmful code) |
+| Web Client DAT (fetch data from a web address) | ⏳ it reaches outside the device |
 | WebSocket DAT, OSC In DAT | ⏳ |
 | Execute DATs, Folder, File In/Out, Serial, TCP/UDP | — |
 

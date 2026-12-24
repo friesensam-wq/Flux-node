@@ -1406,7 +1406,9 @@ add({
         const a = yaw0 - (t * P.orbit * Math.PI) / 180 + h(6) * 0.6 - 0.3,
           D = [Math.sin(a), 0.16 * (h(7) - 0.5), Math.cos(a)],
           s = mix(0.72, -0.3, u),
-          way = clearWay(n, a, D);
+          // it starts dead ahead, so the machine fills the shot, and slips over to the clear line on the way in
+          w = ease(Math.min(1, u * 2.2)),
+          way = clearWay(n, a, D).map(q => q * w);
         return {
           e: [0, 1, 2].map(q => T[q] + D[q] * d0 * s + way[q]),
           g: [0, 1, 2].map(q => T[q] + D[q] * d0 * (s - 0.5) + way[q] * 0.6),
