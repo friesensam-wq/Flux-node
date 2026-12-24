@@ -161,6 +161,8 @@ export class Engine {
       gl.activeTexture(gl.TEXTURE0 + unit);
       // a stack of pictures (see layers) goes to a sampler2DArray; everything else is a plain picture
       if (s[k]?.arr) gl.bindTexture(gl.TEXTURE_2D_ARRAY, s[k].arr);
+      else if (s[k]?.vol)
+        gl.bindTexture(gl.TEXTURE_3D, s[k].vol); // a block of colours (LUT)
       else gl.bindTexture(gl.TEXTURE_2D, s[k] || this.black);
       gl.uniform1i(l, unit++);
     }

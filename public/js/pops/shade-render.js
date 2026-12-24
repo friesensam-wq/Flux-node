@@ -209,14 +209,14 @@ const topUV = opDef({
 });
 
 // ================================================================================================ Render
-const VIEW = () => VIEW_PARAMS({ rx: 0, ry: 0, turn: 0, spin: 10, swing: 20, zoom: 0.85 });
-const BG_PARAMS = () => [
+export const VIEW = () => VIEW_PARAMS({ rx: 0, ry: 0, turn: 0, spin: 10, swing: 20, zoom: 0.85 });
+export const BG_PARAMS = () => [
   G('Background'),
   S('bg', 'Behind the particles', ['Black', 'The picture in the second port', 'A colour'], 0),
   C('bgc', 'Background colour', '#05060a'),
   R('dim', 'Picture brightness', 0, 1, 0.6),
 ];
-function background(c, P, depth = false) {
+export function background(c, P, depth = false) {
   const gl = c.eng.gl;
   if ((P.bg | 0) === 2) {
     const k = hexRGB(P.bgc);

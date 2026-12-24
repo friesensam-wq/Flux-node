@@ -1277,6 +1277,9 @@ const SOUND_NOTES = {
   paused: ['video paused · no sound', 'The video is paused, so there is no sound to follow.'],
   reading: ['reading the soundtrack…', 'The video’s soundtrack is being read from the file. The clones move as soon as it is ready.'],
   suspended: ['sound paused · tap the screen', 'The browser has paused sound until the page is tapped.'],
+  nosong: ['no audio file yet', 'Tap Load an audio file to choose one.'],
+  songtap: ['tap the screen to hear it', 'The browser needs a tap before it plays your audio file.'],
+  songpaused: ['audio file paused', 'The audio file is paused. Turn Play on in its Audio file node.'],
 };
 effector({
   type: 'g3effsound',
@@ -1286,6 +1289,7 @@ effector({
   actions: [
     { id: 'mic', label: 'Enable microphone' },
     { id: 'footsound', label: 'Use the video’s sound (Media node)' },
+    { id: 'loadsong', label: 'Load an audio file…' },
   ],
   notes: SOUND_NOTES,
   // a Quick look changes how the clones move, not what they listen to
@@ -1299,7 +1303,7 @@ effector({
   ],
   params: [
     G('Listens to'),
-    S('src', 'Sound from', ['Demo beat', 'Demo bird song', 'Microphone', 'The video’s own sound'], 0),
+    S('src', 'Sound from', ['Demo beat', 'Demo bird song', 'Microphone', 'The video’s own sound', 'My audio file'], 0),
     S(
       'map',
       'Each clone hears',
@@ -1329,7 +1333,7 @@ effector({
   moving: () => true,
   begin(c, P, info, dt) {
     const st = c.state,
-      a = c.app.inputs.audioFrame(['beat', 'bird', 'mic', 'foot'][P.src | 0], c.t),
+      a = c.app.inputs.audioFrame(['beat', 'bird', 'mic', 'foot', 'song'][P.src | 0], c.t, c.node.id),
       lo = Math.max(10, Math.min(P.lo, P.hi - 10)),
       hi = Math.max(lo + 10, P.hi);
     if (!st.lv || st.lv.length !== info.total) st.lv = new Float32Array(info.total);

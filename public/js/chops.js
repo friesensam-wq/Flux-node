@@ -27,20 +27,63 @@ export const CHOP_NODES = [
     inputs: 0,
     oneSided: true,
     micSrc: 2,
-    desc: 'The start of a sound chain, like Audio Device In or Audio Movie in TouchDesigner. Outputs how loud the sound is, and hands its full spectrum down the wire to Audio spectrum. Sound comes from a built-in bird song, a demo beat, your microphone, or the sound of the video in a Media node.',
+    desc: 'The start of a sound chain, like Audio Device In or Audio Movie in TouchDesigner. Outputs how loud the sound is, and hands its full spectrum down the wire to Audio spectrum. Sound comes from a built-in bird song, a demo beat, your microphone, the sound of the video in a Media node, or an audio file of your own.',
     params: [
-      S('src', 'Sound from', ['Demo bird song', 'Demo beat', 'Microphone', 'The video’s own sound'], 0),
+      S('src', 'Sound from', ['Demo bird song', 'Demo beat', 'Microphone', 'The video’s own sound', 'My audio file'], 0),
       R('gain', 'Gain', 0.2, 6, 1.5),
     ],
     actions: [
       { id: 'mic', label: 'Enable microphone' },
       { id: 'footsound', label: 'Use the video’s sound (Media node)' },
+      { id: 'loadsong', label: 'Load an audio file…' },
     ],
     evalMod(P, c) {
-      const kind = ['bird', 'beat', 'mic', 'foot'][P.src | 0];
-      const a = c.app.inputs.audioFrame(kind, c.t);
+      const kind = ['bird', 'beat', 'mic', 'foot', 'song'][P.src | 0];
+      const a = c.app.inputs.audioFrame(kind, c.t, c.node.id);
       c.state.stream = { kind: 'audio', f: a.f, binHz: a.binHz, gain: P.gain };
       return clamp(a.rms * 3.2 * P.gain);
+    },
+  },
+
+  // Your own music, like TouchDesigner's Audio File In. It plays out loud, sends the sound down the wire like Audio in
+  // does, and is also useful on its own: what comes out can be the loudness, the bass, the mids, the highs or the beat.
+  {
+    type: 'audiofile',
+    label: 'Audio file',
+    cat: 'mod',
+    shelf: 'chopdev',
+    inputs: 0,
+    oneSided: true,
+    desc: 'Load your own song or sound and let it drive the picture. It plays out loud and loops. Drop this node on any other node to move one of its sliders with the music, or wire it into Audio spectrum for finer control. Until you load a file it uses a demo beat. The file stays on this device. On an iPhone the side buttons set how loud it is.',
+    actions: [
+      { id: 'loadsong', label: 'Load an audio file…' },
+      { id: 'songstart', label: 'Back to the start', when: () => true },
+    ],
+    params: [
+      B('play', 'Play', true),
+      B('loop', 'Loop', true),
+      R('vol', 'Volume (0 = silent, still drives the picture)', 0, 1, 1),
+      R('speed', 'Speed', 0.25, 2, 1, 0.05, '×'),
+      S('meas', 'What comes out', ['Loudness', 'Bass', 'Mids', 'Highs', 'Beat'], 1),
+      R('gain', 'Gain', 0.2, 6, 1.2),
+      R('smooth', 'Smoothing', 0, 0.95, 0.3),
+    ],
+    evalMod(P, c) {
+      const inp = c.app.inputs,
+        m = inp.songs.get(c.node.id);
+      if (m) {
+        if (m.want !== P.play) ((m.want = P.play), (m.tried = 0));
+        if (m.el.loop !== P.loop) m.el.loop = m.loop = P.loop;
+        if (m.vol !== P.vol) m.vol = P.vol;
+        if (m.el.volume !== P.vol) m.el.volume = P.vol;
+        if (m.el.muted !== P.vol < 0.01) m.el.muted = P.vol < 0.01;
+        if (m.el.playbackRate !== P.speed) m.el.playbackRate = P.speed;
+      }
+      const a = inp.audioFrame(m ? 'song' : 'beat', c.t, c.node.id),
+        lv = inp.levelsOf(a, c.t),
+        v = clamp([lv.level, lv.bass, lv.mid, lv.high, lv.beat][P.meas | 0] * P.gain);
+      c.state.stream = { kind: 'audio', f: a.f, binHz: a.binHz, gain: P.gain };
+      return (c.state.v = ease(c.state.v ?? v, v, c.dt || 0.016, P.smooth * 0.4));
     },
   },
 

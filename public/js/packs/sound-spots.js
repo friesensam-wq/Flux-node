@@ -1533,12 +1533,16 @@ const ROUTES = {
   mic: 'MICROPHONE',
   file: 'VIDEO SOUNDTRACK',
   browser: 'VIDEO SOUND',
+  song: 'AUDIO FILE',
 };
 // Why nothing is being heard, in words. Shown in the middle of the frame, readout or not.
 export const WHY = {
   micoff: 'Microphone is off. Tap Enable microphone.',
   suspended: 'The phone has paused the sound. Tap anywhere to carry on.',
   novideo: 'No video loaded. Load one with sound into Footage.',
+  nosong: 'No audio file yet. Tap Load an audio file.',
+  songtap: 'Tap the screen to hear your audio file.',
+  songpaused: 'Your audio file is paused.',
   reading: 'Reading the video’s soundtrack…',
   paused: 'The video is paused.',
   tap: 'Tap Use the video’s sound to listen to it.',
@@ -1810,6 +1814,7 @@ add({
   actions: [
     { id: 'mic', label: 'Enable microphone' },
     { id: 'footsound', label: 'Use the video’s sound (Media node)' },
+    { id: 'loadsong', label: 'Load an audio file…' },
   ],
   frags: {
     main: `uniform sampler2D uOv;
@@ -1867,7 +1872,7 @@ void main(){
   ],
   params: [
     G('Listen'),
-    S('src', 'Sound from', ['Demo bird song', 'Demo beat', 'Microphone', 'The video’s own sound'], 0),
+    S('src', 'Sound from', ['Demo bird song', 'Demo beat', 'Microphone', 'The video’s own sound', 'My audio file'], 0),
     R('gain', 'Sensitivity', 0.2, 6, 1.5),
     R('thr', 'Ignore sounds quieter than', 0.02, 0.8, 0.12),
     W(R('calm', 'Ignore the background', 0, 1, 0.7), P => hears(P)),
@@ -1953,8 +1958,8 @@ void main(){
       W = c.out.w,
       H = c.out.h,
       ctx = canvasFor(c);
-    const kind = ['bird', 'beat', 'mic', 'foot'][P.src | 0] || 'bird';
-    const a = c.app.inputs.audioFrame(kind, c.t),
+    const kind = ['bird', 'beat', 'mic', 'foot', 'song'][P.src | 0] || 'bird';
+    const a = c.app.inputs.audioFrame(kind, c.t, c.node.id),
       snd = listen(a, P.lo, Math.max(P.hi, P.lo + 500));
     stepFeatures(s, c, P);
     stepSong(s, P, a, snd, c.t);

@@ -796,6 +796,12 @@ export class Runner {
     // a Block's published controls set the settings of the nodes inside it
     const ov = this.overrides?.get(node.id);
     if (ov) Object.assign(P, ov);
+    // settings a Script node is moving: script id -> node id -> values
+    if (this.driven?.size)
+      for (const m of this.driven.values()) {
+        const o = m.get(node.id);
+        if (o) Object.assign(P, o);
+      }
     // a formula typed into a slider sets it every frame; v is where the slider itself is set
     if (node.exprs) {
       const ev = this.ev;
@@ -868,6 +874,8 @@ export class Runner {
         }
       }
     this.ev = ev;
+    // a script that was taken away or switched off lets go of the sliders it was moving
+    if (this.driven?.size) for (const id of this.driven.keys()) if (!nodes.get(id) || nodes.get(id).bypass) this.driven.delete(id);
     // signals first, in wiring order: a signal that feeds another one is worked out before it
     const sigs = [],
       seenSig = new Set();
@@ -890,7 +898,7 @@ export class Runner {
       st.stream = undefined;
       // a signal tool that works on an incoming signal (Lag, Spring, Math...) but has none wired in has nothing to say:
       // leave the sliders it is wired to alone instead of dragging them to 0
-      if (def.inputs && def.type !== 'expression' && def.type !== 'timer' && !sins.some(x => x !== undefined)) {
+      if (def.inputs && !def.runsEmpty && def.type !== 'expression' && def.type !== 'timer' && !sins.some(x => x !== undefined)) {
         this.vals.delete(n.id);
         this.idle.add(n.id);
         continue;

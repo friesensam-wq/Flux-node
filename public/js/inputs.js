@@ -89,6 +89,8 @@ export class Inputs {
     this.cameraOn = false;
     this.facing = 'user';
     this.media = new Map();
+    this.held = false; // the whole app is paused, or its page is out of sight: no audio file plays
+    this.songs = new Map(); // audio files: node id -> { name, file, el, track, want }
     this.pointer = { x: 0.5, y: 0.5, speed: 0 };
     this.touch = { pts: [], hover: null };
     this.motion = { gx: 0, gy: 0, shake: 0 };
@@ -265,17 +267,21 @@ export class Inputs {
   }
 
   // One frame of sound for the Audio in signal: a 512-band spectrum (0..255 per band, like a Web Audio analyser) and its
-  // loudness. kind: 'bird' (built-in bird song), 'beat' (built-in beat), 'mic', or 'foot' (the sound of a loaded video).
+  // loudness. kind: 'bird' (built-in bird song), 'beat' (built-in beat), 'mic', 'foot' (the sound of a loaded video), or
+  // 'song' (an audio file; id is the node asking).
   //
   // Besides the numbers it says where the sound came from (a.route: 'demo', 'mic', 'file' for a soundtrack read
   // from the video file, 'browser' for one heard through the browser's analyser) and, when there is none, why not
-  // (a.why: 'micoff', 'suspended', 'novideo', 'reading', 'paused', 'tap'), so a node can say so instead of going
+  // (a.why: 'micoff', 'suspended', 'novideo', 'reading', 'paused', 'tap', 'nosong', 'songtap', 'songpaused'), so a node can say so instead of going
   // black.
-  audioFrame(kind, t) {
+  audioFrame(kind, t, id) {
     this._af = this._af || {};
-    let a = this._af[kind];
+    const song = kind === 'song' ? this.songFor(id) : null,
+      key = song ? 'song:' + song.url : kind;
+    let a = this._af[key];
+    if (song) song.asked = performance.now();
     if (!a)
-      a = this._af[kind] = {
+      a = this._af[key] = {
         f: new Uint8Array(512),
         td: new Uint8Array(1024),
         rms: 0,
@@ -313,6 +319,15 @@ export class Inputs {
       return a;
     };
     if (kind === 'mic') return this.mic ? read(this.mic.an, 'mic') : quiet('micoff');
+    if (kind === 'song') {
+      if (!song) return quiet('nosong');
+      a.route = 'song';
+      if (song.el.paused) return quiet(song.want && !this.held ? 'songtap' : 'songpaused');
+      spectrumOf(song.track.pcm, Math.floor(song.el.currentTime * song.track.rate), a);
+      a.binHz = song.track.rate / FFT_N;
+      a.live = true;
+      return a;
+    }
     if (kind === 'foot') {
       const m = this.firstVideo();
       if (!m) return quiet('novideo');
@@ -380,6 +395,78 @@ export class Inputs {
     a.live = true;
     return a;
   }
+  // ---------- your own audio file ----------
+  // The file plays through an ordinary audio element, and its numbers are read from the decoded sound at the moment
+  // being played (as with a video's soundtrack), so the picture stays in step and nothing needs the microphone.
+  async loadSong(id, file) {
+    this.dropSong(id);
+    const m = { kind: 'audio', name: file.name, file, want: true, vol: 1, loop: true, rate: 1, asked: performance.now(), tried: 0 };
+    m.url = URL.createObjectURL(file);
+    m.el = new Audio();
+    m.el.preload = 'auto';
+    m.el.loop = true;
+    m.el.src = m.url;
+    this.readTrack(m);
+    // inside the tap that chose the file: the best chance a phone gives to start the sound by itself
+    m.el.play().catch(() => {});
+    while (m.trackState === 'reading') await new Promise(r => setTimeout(r, 40));
+    if (!m.track) {
+      m.el.pause();
+      URL.revokeObjectURL(m.url);
+      throw new Error('That sound couldn’t be read. MP3, M4A and WAV files work.');
+    }
+    m.asked = performance.now();
+    m.len = m.track.pcm.length / m.track.rate;
+    this.songs.set(id, m);
+    this.onChange();
+    return m;
+  }
+  dropSong(id) {
+    const m = this.songs.get(id);
+    if (!m) return;
+    m.el.pause();
+    m.el.removeAttribute('src');
+    URL.revokeObjectURL(m.url);
+    this.songs.delete(id);
+  }
+  // the audio file a node listens to: its own, or else the last one loaded anywhere in the project
+  songFor(id) {
+    return this.songs.get(id) || [...this.songs.values()].pop() || null;
+  }
+  // play what should be playing (from a tap when the browser insists on one), and stop what no node listens to any more
+  playSongs(tap = false) {
+    const now = performance.now();
+    for (const m of this.songs.values()) {
+      const on = m.want && !this.held && now - m.asked < 900,
+        done = !m.loop && m.el.ended;
+      if (!on && !m.el.paused) m.el.pause();
+      else if (on && !done && m.el.paused && (tap || now - m.tried > 1500)) {
+        m.tried = now;
+        m.el.play().catch(() => {});
+      }
+    }
+  }
+  // bass, mids, highs and beats of any of the sounds above, each 0 to 1
+  levelsOf(a, t) {
+    const l = (a.lv = a.lv || { level: 0, bass: 0, mid: 0, high: 0, beat: 0, avg: 0.2, t: -1 });
+    if (l.t === t) return l;
+    l.t = t;
+    const avg = (lo, hi) => {
+      const i0 = Math.max(1, Math.floor(lo / a.binHz)),
+        i1 = Math.min(a.f.length - 1, Math.max(i0 + 1, Math.ceil(hi / a.binHz)));
+      let s = 0;
+      for (let i = i0; i < i1; i++) s += a.f[i];
+      return s / ((i1 - i0) * 255);
+    };
+    l.level = clamp(a.rms * 3);
+    l.bass = clamp((avg(30, 180) - 0.35) * 1.7);
+    l.mid = clamp((avg(300, 2400) - 0.25) * 1.9);
+    l.high = clamp((avg(4000, 12000) - 0.12) * 2.4);
+    l.beat = Math.max(l.beat * 0.88, l.bass > l.avg * 1.3 && l.bass > 0.25 ? 1 : 0);
+    l.avg += (l.bass - l.avg) * 0.05;
+    return l;
+  }
+
   firstVideo() {
     for (const m of this.media.values()) if (m.kind === 'video') return m;
     return null;

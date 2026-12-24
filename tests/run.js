@@ -8,7 +8,7 @@
 //  7. Blocks pack, run, publish controls, save, load and unpack,
 //  8. MIDI in reads controllers and learns, share links open safely, recordings come out as files.
 // Usage:  node tests/run.js            (needs Playwright with Chromium; no other setup)
-//         node tests/run.js nodes      (just one part: nodes, hd, clone, cloth, smoke, mosh, pops, looks, signals, loops, shader,
+//         node tests/run.js nodes      (just one part: nodes, hd, clone, cloth, smoke, mosh, colour, song, script, melt, pops, looks, signals, loops, shader,
 //                                       blocks, midi, share, record, touch or files)
 const http = require('http'),
   fs = require('fs'),
@@ -4422,6 +4422,551 @@ async function page(b, url, opts = {}) {
       ok(r.revolve, 'Revolve: turns its vase into a solid');
       ok(r.screen.lit && /Share/.test(r.screen.label), 'Screen capture: says how to start until something is shared');
       ok(r.errors.length === 0, 'no node failed' + (r.errors.length ? ': ' + r.errors.join(',') : ''));
+      ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
+      await p.ctx.close();
+    }
+
+    if (!only || only === 'colour') {
+      console.log('Colour wheels and LUTs: neutral changes nothing, files load, wheels turn under a finger');
+      const p = await page(b, url, { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+      const ids = await p.evaluate(() => {
+        const f = window.__flux,
+          g = f.graph;
+        for (const id of [...g.nodes.keys()]) g.remove(id);
+        g.cfg.height = 180;
+        const s = g.add('gradient', { x: 0, y: 40 }),
+          w = g.add('colourwheels', { x: 260, y: 40 }),
+          l = g.add('lut', { x: 520, y: 40 }),
+          o = g.add('output', { x: 780, y: 40, params: { grain: 0 } });
+        g.connect(s.id, w.id, 0);
+        g.connect(w.id, l.id, 0);
+        g.connect(l.id, o.id, 0);
+        f.editor.sync();
+        // one still frame of a node's picture, and how two of them differ
+        window.shot = id => {
+          const was = f.runner.paused;
+          f.runner.paused = true;
+          f.runner.t = 1;
+          f.runner.frame(1 / 30, new Set());
+          f.runner.paused = was;
+          const { W, H } = g.size();
+          return f.eng.snapshot(f.runner.res.get(id), W, H).data;
+        };
+        window.diff = (a, b) => {
+          let m = 0,
+            s = 0;
+          for (let i = 0; i < a.length; i++) if (i % 4 < 3) ((m = Math.max(m, Math.abs(a[i] - b[i]))), (s += Math.abs(a[i] - b[i])));
+          return { max: m, avg: s / (a.length * 0.75) };
+        };
+        return { s: s.id, w: w.id, l: l.id };
+      });
+      const cw = await p.evaluate(({ s, w }) => {
+        const g = window.__flux.graph,
+          P = g.nodes.get(w).params,
+          src = window.shot(s),
+          same = window.diff(src, window.shot(w));
+        P.gainx = 0.4;
+        const c = window.shot(w);
+        let r = 0,
+          b = 0;
+        for (let i = 0; i < c.length; i += 4) ((r += c[i] - src[i]), (b += c[i + 2] - src[i + 2]));
+        P.gainx = 0;
+        P.lift = 0.3;
+        const lifted = window.shot(w);
+        const dark = a => Math.min(...Array.from({ length: a.length / 4 }, (_, i) => a[i * 4] + a[i * 4 + 1] + a[i * 4 + 2]));
+        const up = dark(lifted) - dark(src);
+        P.lift = 0;
+        return { same, warm: r > b, up };
+      }, ids);
+      ok(cw.same.max <= 2, `neutral wheels leave the picture alone (${cw.same.max} levels at most)`);
+      ok(cw.warm, 'pushing the highlights wheel one way tints the picture that way');
+      ok(cw.up > 10, `raising the shadows lifts the darkest part (${cw.up})`);
+
+      const load = async (name, text) => {
+        await p.evaluate(id => window.__flux.editor.openSettings(id), ids.l);
+        const [fc] = await Promise.all([
+          p.waitForEvent('filechooser'),
+          p.evaluate(() => document.querySelector('button[data-action="loadlut"]').click()),
+        ]);
+        await fc.setFiles({ name, mimeType: 'application/octet-stream', buffer: Buffer.from(text) });
+        await p.waitForTimeout(500);
+      };
+      const cube = (n, f) => {
+        let t = `TITLE "test"\n# a comment\nLUT_3D_SIZE ${n}\nDOMAIN_MIN 0 0 0\nDOMAIN_MAX 1 1 1\n`;
+        for (let b = 0; b < n; b++)
+          for (let g = 0; g < n; g++) for (let r = 0; r < n; r++) t += f(r / (n - 1), g / (n - 1), b / (n - 1)).join(' ') + '\n';
+        return t;
+      };
+      const lutDiff = inv =>
+        p.evaluate(
+          ({ w, l, inv }) => {
+            const a = window.shot(w);
+            if (inv) for (let i = 0; i < a.length; i++) if (i % 4 < 3) a[i] = 255 - a[i];
+            return window.diff(a, window.shot(l));
+          },
+          { ...ids, inv },
+        );
+      await load(
+        'same.cube',
+        cube(9, (r, g, b) => [r, g, b]),
+      );
+      const same = await lutDiff(false);
+      ok(same.max <= 3, `a .cube file that changes nothing changes nothing (${same.max} levels at most)`);
+      await load(
+        'negative.cube',
+        cube(5, (r, g, b) => [1 - r, 1 - g, 1 - b]),
+      );
+      const neg = await lutDiff(true);
+      ok(neg.max <= 3, `a .cube file that makes a negative makes a negative (${neg.max} levels off at most)`);
+      await load('curve.cube', 'LUT_1D_SIZE 3\n1 1 1\n.5 .5 .5\n0 0 0\n');
+      const one = await lutDiff(true);
+      ok(one.max <= 3, `the one-line-per-step kind of .cube works too (${one.max})`);
+      await load('broken.cube', 'LUT_3D_SIZE 9\n0 0 0\nhello\n');
+      const said = await p.evaluate(() => document.body.innerText.match(/[^\n]*(\.cube|line \d+)[^\n]*/gi)?.join(' | ') || '');
+      ok(/line|numbers|cube/i.test(said), `a broken file is refused in plain words (${said.slice(0, 90)})`);
+      ok((await lutDiff(true)).max <= 3, 'and the look that was loaded before stays');
+      await p.waitForTimeout(700);
+      await p.reload();
+      await p.waitForSelector('.node');
+      await p.waitForTimeout(1500);
+      const back = await p.evaluate(id => window.__flux.graph.nodes.get(id)?.params.look, ids.l);
+      ok(
+        back !== undefined && (await p.evaluate(() => /saved file is back/.test(document.body.innerText))),
+        'the .cube file is still there after a reload',
+      );
+
+      await p.evaluate(id => window.__flux.editor.openSettings(id), ids.w);
+      await p.waitForTimeout(400);
+      const disc = p.locator('.wh-disc').first();
+      await disc.scrollIntoViewIfNeeded();
+      const r = await disc.boundingBox();
+      ok(r && r.width > 90, `the wheels are big enough for a thumb (${r && Math.round(r.width)} px)`);
+      const cx = r.x + r.width / 2,
+        cy = r.y + r.height / 2,
+        lift = () => p.evaluate(id => (({ liftx, lifty }) => [liftx, lifty])(window.__flux.graph.nodes.get(id).params), ids.w);
+      await p.mouse.move(cx, cy);
+      await p.mouse.down();
+      await p.mouse.move(cx + 25, cy - 20, { steps: 5 });
+      await p.mouse.up();
+      const moved = await lift();
+      ok(Math.hypot(...moved) > 0.1, `dragging a wheel moves its colour (${moved.map(v => v.toFixed(2))})`);
+      await p.waitForTimeout(500);
+      await p.mouse.dblclick(cx, cy);
+      await p.waitForTimeout(100);
+      const reset = await lift();
+      ok(Math.hypot(...reset) < 1e-6, 'a double tap puts it back to neutral');
+      ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
+      await p.ctx.close();
+    }
+
+    if (!only || only === 'song') {
+      console.log('Audio file: loads, plays, drives sliders, stops when it should, and comes back');
+      const p = await page(b, url, { viewport: { width: 900, height: 700 } });
+      // two seconds of one pitch, as a WAV file
+      const wav = hz => {
+        const rate = 22050,
+          n = rate * 2,
+          buf = Buffer.alloc(44 + n * 2);
+        buf.write('RIFF', 0);
+        buf.writeUInt32LE(36 + n * 2, 4);
+        buf.write('WAVEfmt ', 8);
+        buf.writeUInt32LE(16, 16);
+        buf.writeUInt16LE(1, 20);
+        buf.writeUInt16LE(1, 22);
+        buf.writeUInt32LE(rate, 24);
+        buf.writeUInt32LE(rate * 2, 28);
+        buf.writeUInt16LE(2, 32);
+        buf.writeUInt16LE(16, 34);
+        buf.write('data', 36);
+        buf.writeUInt32LE(n * 2, 40);
+        for (let i = 0; i < n; i++) buf.writeInt16LE(Math.round(Math.sin((i / rate) * hz * 2 * Math.PI) * 20000), 44 + i * 2);
+        return buf;
+      };
+      const ids = await p.evaluate(() => {
+        const f = window.__flux,
+          g = f.graph;
+        for (const id of [...g.nodes.keys()]) g.remove(id);
+        g.cfg.height = 180;
+        const a = g.add('audiofile', { x: 0, y: 40, params: { vol: 0 } }),
+          i = g.add('audioin', { x: 0, y: 240 }),
+          s = g.add('gradient', { x: 260, y: 40 }),
+          o = g.add('output', { x: 520, y: 40 });
+        g.connect(s.id, o.id, 0);
+        f.editor.sync();
+        return { a: a.id, i: i.id };
+      });
+      const load = async (id, file) => {
+        await p.evaluate(id => window.__flux.editor.openSettings(id), id);
+        const [fc] = await Promise.all([p.waitForEvent('filechooser'), p.click('button[data-action="loadsong"]')]);
+        await fc.setFiles(file);
+        await p
+          .waitForFunction(({ id, name }) => window.__flux.inputs.songs.get(id)?.name === name, { id, name: file.name }, { timeout: 15000 })
+          .catch(() => {});
+        await p.waitForTimeout(700);
+      };
+      const read = () =>
+        p.evaluate(({ a }) => {
+          const f = window.__flux,
+            m = f.inputs.songs.get(a),
+            fr = f.inputs.audioFrame('song', f.runner.t + Math.random() * 1e-6, a),
+            top = fr.f.indexOf(Math.max(...fr.f)) * fr.binHz;
+          return m && { paused: m.el.paused, ct: m.el.currentTime, muted: m.el.muted, top, rms: fr.rms, v: f.runner.vals.get(a) };
+        }, ids);
+      await load(ids.a, { name: 'low.wav', mimeType: 'audio/wav', buffer: wav(110) });
+      const lo = await read();
+      ok(lo && !lo.paused && lo.ct > 0, 'the file loads and plays');
+      ok(lo && lo.muted && lo.rms > 0.1, 'at volume 0 it is silent but still drives the picture');
+      ok(lo && Math.abs(lo.top - 110) < 60, `the loudest pitch is the one in the file (${lo && Math.round(lo.top)} Hz)`);
+      ok(lo && lo.v > 0.3, `a low note reads as bass (${lo && lo.v?.toFixed(2)})`);
+      await load(ids.a, { name: 'high.wav', mimeType: 'audio/wav', buffer: wav(6000) });
+      const hi = await read();
+      ok(
+        hi && Math.abs(hi.top - 6000) < 200 && hi.v < 0.1,
+        `another file takes its place, and a high note is not bass (${hi && hi.v?.toFixed(2)})`,
+      );
+      const shared = await p.evaluate(({ i }) => {
+        const n = window.__flux.graph.nodes.get(i);
+        n.params.src = window.__flux.editor.constructor && 4;
+        return true;
+      }, ids);
+      await p.waitForTimeout(300);
+      ok(shared && (await p.evaluate(({ i }) => window.__flux.runner.vals.get(i) > 0.1, ids)), 'Audio in can listen to the same file');
+      const songState = () => p.evaluate(({ a }) => window.__flux.inputs.songs.get(a)?.el.paused, ids);
+      await p.click('#pause');
+      await p.waitForTimeout(200);
+      const held = await songState();
+      await p.click('#pause');
+      await p.waitForTimeout(400);
+      ok(held === true && (await songState()) === false, 'Pause stops the music with the picture, and Play starts both');
+      await p.evaluate(({ a }) => (window.__flux.graph.nodes.get(a).params.play = false), ids);
+      await p.waitForTimeout(300);
+      ok((await songState()) === true, 'turning Play off on the node stops it');
+      await p.evaluate(({ a }) => (window.__flux.graph.nodes.get(a).params.play = true), ids);
+      await p.waitForTimeout(1800);
+      ok((await songState()) === false, 'and turning it on starts it again');
+      await p.evaluate(id => window.__flux.editor.openSettings(id), ids.a);
+      const [fc] = await Promise.all([p.waitForEvent('filechooser'), p.click('button[data-action="loadsong"]')]);
+      await fc.setFiles({ name: 'notes.mp3', mimeType: 'audio/mpeg', buffer: Buffer.from('this is not music') });
+      await p.waitForTimeout(1200);
+      ok(await p.evaluate(() => /couldn’t be read/.test(document.body.innerText)), 'a file that is not sound is refused in plain words');
+      await p.reload();
+      await p.waitForSelector('.node');
+      await p.waitForTimeout(1500);
+      await p.mouse.click(450, 500);
+      await p.waitForTimeout(700);
+      const again = await p.evaluate(({ a }) => window.__flux.inputs.songs.get(a)?.name, ids);
+      ok(again === 'high.wav', `the file is still there after a reload (${again})`);
+      const gone = await p.evaluate(async ({ a, i }) => {
+        const f = window.__flux,
+          m = f.inputs.songs.get(a);
+        f.graph.remove(a);
+        f.graph.remove(i);
+        f.editor.sync();
+        await new Promise(r => setTimeout(r, 1300));
+        return m?.el.paused;
+      }, ids);
+      ok(gone === true, 'taking the nodes away stops the music');
+      ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
+      await p.ctx.close();
+    }
+
+    if (!only || only === 'script') {
+      console.log('Script: the language, moving other nodes, mistakes by line, and nothing it can break');
+      const p = await page(b, url, { viewport: { width: 900, height: 700 } });
+      const lang = await p.evaluate(async () => {
+        const { compileScript, slidersOf } = await import('./js/script.js');
+        const go = (src, frames = 1, sig = {}) => {
+          const run = compileScript(src),
+            mem = Object.create(null);
+          let v,
+            t = 0;
+          const env = { time: 0, dt: 0.1, bpm: 120, ...sig };
+          const host = { vars: k => (Object.hasOwn(env, k) ? env[k] : undefined), calls: {} };
+          for (let i = 0; i < frames; i++) ((env.time = t), (v = run(mem, host, {})), (t += 0.1));
+          return v;
+        };
+        const err = src => {
+          try {
+            go(src);
+            return null;
+          } catch (e) {
+            return { line: e.line, msg: e.message };
+          }
+        };
+        return {
+          sum: go('out = 2 + 3 * 4 - 6 / 2'),
+          pow: go('out = -2 ^ 2 + 2 ^ 3 ^ 1'),
+          keep: go('keep n = 0\nn += 1\nout = n', 5),
+          loop: go('x = 0\nfor i = 1 to 10 { x += i }\nout = x'),
+          rep: go('x = 1\nrepeat 5 { x = x * 2 }\nout = x'),
+          brk: go('x = 0\nwhile true { x++\n if x >= 7 { break } }\nout = x'),
+          fn: go('fn fib(n) { if n < 2 { return n }\n return fib(n - 1) + fib(n - 2) }\nout = fib(10)'),
+          local: go('x = 1\nfn f(x) { x = 9\n return x }\nout = f(2) * 10 + x'),
+          tern: go('out = 3 > 2 and not (1 == 2) ? 5 : 6'),
+          elif: go('x = 2\nif x == 1 { out = 1 } else if x == 2 { out = 22 } else { out = 3 }'),
+          every: go('keep n = 0\nif every(0.5) { n += 1 }\nout = n', 21),
+          hit: go('keep n = 0\nif hit(sig, 0.5) { n += 1 }\nout = n', 4, {
+            get sig() {
+              return (window.__k = (window.__k || 0) + 1) % 2;
+            },
+          }),
+          col: go('out = colour(0, 1, 1)'),
+          div: go('out = 5 / 0'),
+          sliders: slidersOf('slider speed = 1 // 0, 4 "How fast"\nslider b = 3 // 9, 2'),
+          forever: err('x = 1\nwhile true { x += 1 }'),
+          self: err('fn f() { return f() }\nout = f()'),
+          typo: err('a = 1\n\nb = speeed * 2'),
+          brace: err('if 1 > 0 {\n out = 1'),
+          junk: err('out = 1\nout = 3 $ 4'),
+          one: err('x = 1\nif x = 1 { out = 2 }'),
+          outside: ['window', 'document', 'fetch("x")', 'eval("1")', 'constructor', '__proto__', 'this', 'localStorage'].map(
+            s => !!err('out = ' + s),
+          ),
+        };
+      });
+      ok(lang.sum === 11 && lang.pow === 4, `sums in the right order (${lang.sum}, ${lang.pow})`);
+      ok(lang.keep === 5 && lang.loop === 55 && lang.rep === 32 && lang.brk === 7, 'remembering, for, repeat, while and break');
+      ok(lang.fn === 55 && lang.local === 91, `functions, with names of their own (${lang.fn}, ${lang.local})`);
+      ok(lang.tern === 5 && lang.elif === 22, 'choices');
+      ok(lang.every === 4 && lang.hit === 2, `every() and hit() fire once each time (${lang.every}, ${lang.hit})`);
+      ok(lang.col === '#ff0000' && lang.div === 0, 'colours, and dividing by nothing is nothing');
+      ok(
+        lang.sliders.length === 2 && lang.sliders[0].label === 'How fast' && lang.sliders[0].max === 4 && lang.sliders[1].min === 2,
+        'slider lines become sliders',
+      );
+      ok(/never finishes/.test(lang.forever?.msg) && /never stops/.test(lang.self?.msg), 'a script that would never finish is stopped');
+      ok(
+        lang.typo?.line === 3 &&
+          lang.junk?.line === 2 &&
+          lang.one?.line === 2 &&
+          /==/.test(lang.one?.msg) &&
+          /closed/.test(lang.brace?.msg),
+        `mistakes are named by line (${lang.typo?.line}, ${lang.junk?.line}, ${lang.one?.line})`,
+      );
+      ok(lang.outside.every(Boolean), 'a script can’t reach the page, the network, storage or the browser’s own code');
+
+      const r = await p.evaluate(() => {
+        const f = window.__flux,
+          g = f.graph,
+          out = {};
+        for (const id of [...g.nodes.keys()]) g.remove(id);
+        g.cfg.height = 180;
+        const s = g.add('gradient', { x: 0, y: 40 }),
+          bl = g.add('bloom', { x: 260, y: 40 }),
+          o = g.add('output', { x: 520, y: 40 }),
+          sc = g.add('script', { x: 0, y: 240 });
+        g.connect(s.id, bl.id, 0);
+        g.connect(bl.id, o.id, 0);
+        f.editor.sync();
+        const frame = (n = 1) => {
+          for (let i = 0; i < n; i++) f.runner.frame(1 / 30, new Set());
+        };
+        const eff = (n, k) => f.runner.effective(n, f.editor.constructor.NODE_TYPES?.[n.type] || f.types?.[n.type] || {}, 180)[k];
+        const driven = () => f.runner.driven?.get(sc.id)?.get(bl.id);
+        frame(3);
+        out.starts = f.runner.vals.get(sc.id);
+        sc.params.code = 'set("Bloom glow", "Amount", 99)\nout = 0.25';
+        frame();
+        out.top = driven();
+        out.v = f.runner.vals.get(sc.id);
+        out.kept = bl.params.amount;
+        sc.params.code = 'set("Bloom glow", "Nonsense", 1)';
+        frame();
+        out.bad = f.editor.graph.nodes.get(sc.id) && [...document.querySelectorAll('.node.has-err')].length;
+        out.released = !driven();
+        f.editor.refreshAll?.();
+        out.bad = document.querySelectorAll('.node.has-err').length;
+        sc.params.code = 'set("Bloom glow", "Amount", 0.5)\nout = 1';
+        frame();
+        out.again = !!driven();
+        sc.bypass = true;
+        frame();
+        out.bypass = !driven();
+        sc.bypass = false;
+        frame();
+        g.remove(sc.id);
+        f.editor.sync();
+        frame();
+        out.removed = !driven();
+        void eff;
+        // every example runs
+        out.examples = [];
+        const T = g.add('script', { x: 0, y: 240 });
+        return { ...out, id: T.id };
+      });
+      ok(r.starts >= 0 && r.starts <= 1, `it runs as soon as it is added (${r.starts?.toFixed(2)})`);
+      ok(
+        r.top && Object.values(r.top)[0] < 99 && r.v === 0.25,
+        `set() moves another node’s slider, no further than it goes (${JSON.stringify(r.top)})`,
+      );
+      ok(r.kept !== undefined && r.kept !== Object.values(r.top || {})[0], 'the slider’s own setting is left as it was');
+      ok(r.released && r.bad === 1, 'a setting that isn’t there is a mistake shown on the node, and lets go of the slider');
+      ok(r.again && r.bypass && r.removed, 'switching the script off or deleting it lets go too');
+
+      const ex = await p.evaluate(async id => {
+        const f = window.__flux,
+          n = f.graph.nodes.get(id),
+          { SCRIPT_NODES, scriptStatus } = await import('./js/packs/script-node.js'),
+          res = [];
+        for (const t of SCRIPT_NODES[0].templates) {
+          n.params.code = t.code;
+          for (let i = 0; i < 4; i++) f.runner.frame(1 / 30, new Set());
+          const s = scriptStatus.get(n);
+          res.push([t.n, s.ok, s.errors[0]?.msg]);
+        }
+        f.editor.sync();
+        n.params.code = 'slider speed = 2 // 0, 4 "How fast"\nprint("hello", speed)\nout = speed / 4';
+        f.editor.openSettings(id);
+        await new Promise(r => setTimeout(r, 500));
+        return { res, text: document.querySelector('#inspector').innerText, v: f.runner.vals.get(id) };
+      }, r.id);
+      ok(
+        ex.res.every(e => e[1]),
+        'every example runs' + ex.res.filter(e => !e[1]).map(e => ` (${e[0]}: ${e[2]})`),
+      );
+      ok(/how fast/i.test(ex.text) && ex.v === 0.5, `a slider line puts a slider on the panel (${ex.v})`);
+      ok(/hello 2/.test(ex.text), 'print() shows under the script');
+      await p.fill('#inspector textarea', 'out = 1\nout = oops');
+      await p.waitForTimeout(900);
+      const msg = await p.evaluate(() => document.querySelector('.code-status')?.innerText);
+      ok(/2/.test(msg) && /oops/.test(msg), `a typing mistake is explained (${msg?.slice(0, 80)})`);
+      ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
+      await p.ctx.close();
+    }
+
+    if (!only || only === 'melt') {
+      console.log('Melting shapes and Blobs: shapes join, carve and light up; particles become liquid');
+      const p = await page(b, url, { viewport: { width: 900, height: 700 } });
+      const r = await p.evaluate(async () => {
+        const f = window.__flux,
+          g = f.graph,
+          out = {};
+        window.requestAnimationFrame = () => 0;
+        await new Promise(r => setTimeout(r, 100));
+        for (const id of [...g.nodes.keys()]) g.remove(id);
+        g.cfg.height = 120;
+        const m = g.add('meltshapes', {
+            params: {
+              aa: 0,
+              s1: 1,
+              s2: 1,
+              s3: 0,
+              s4: 0,
+              z1: 0.5,
+              z2: 0.5,
+              balls: 0,
+              move: 4,
+              spin: 0,
+              turn: 0,
+              elev: 0,
+              orbit: 0,
+              mat: 4,
+              apart: 0.95,
+              melt: 0,
+              bg1: '#000000',
+              bg2: '#000000',
+              c1: '#ff0000',
+              c2: '#0000ff',
+            },
+          }),
+          o = g.add('output', { params: { grain: 0 } });
+        g.connect(m.id, o.id, 0);
+        const { W, H } = g.size();
+        const shot = () => {
+          f.runner.paused = true;
+          f.runner.t = 1;
+          f.runner.frame(1 / 30, new Set());
+          return f.eng.snapshot(f.runner.res.get(m.id), W, H).data;
+        };
+        const at = (d, x, y) => {
+          const i = (Math.floor(y * H) * W + Math.floor(x * W)) * 4;
+          return [d[i], d[i + 1], d[i + 2]];
+        };
+        const lit = d => {
+          let n = 0;
+          for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] > 60) n++;
+          return n / (d.length / 4);
+        };
+        const apart = shot();
+        out.gap = at(apart, 0.5, 0.5);
+        out.apart = lit(apart);
+        m.params.melt = 0.9;
+        const joined = shot();
+        out.bridge = at(joined, 0.5, 0.5);
+        m.params.melt = 0;
+        m.params.how = 1;
+        m.params.apart = 0.5;
+        const carved = shot();
+        out.carved = lit(carved);
+        m.params.how = 0;
+        m.params.s2 = 0;
+        out.whole = lit(shot());
+        // every shape and every material draws something that is not flat
+        out.shapes = [];
+        for (let k = 1; k <= 10; k++) {
+          m.params.s1 = k;
+          out.shapes.push(lit(shot()));
+        }
+        m.params.s1 = 1;
+        m.params.bg1 = '#445566';
+        out.mats = [];
+        for (let k = 0; k < 6; k++) {
+          m.params.mat = k;
+          const d = shot(),
+            v = new Set();
+          for (let x = 0.4; x < 0.6; x += 0.01) v.add(at(d, x, 0.5).join());
+          out.mats.push(v.size);
+        }
+        g.remove(m.id);
+
+        const e = g.add('popemitprim', { params: { shape: 0, scale: 1, rate: 300, life: 4, speed: 0.1 } }),
+          s = g.add('popsystem', { params: { gravity: 0 } }),
+          bl = g.add('popblobs', { params: { bg: 2, bgc: '#000000', cmode: 1, col: '#ff2020', mat: 4 } });
+        g.connect(e.id, s.id, 0);
+        g.connect(s.id, bl.id, 0);
+        g.connect(bl.id, o.id, 0);
+        f.runner.paused = false;
+        for (let i = 0; i < 30; i++) f.runner.frame(1 / 30, new Set());
+        const blob = () => f.eng.snapshot(f.runner.res.get(bl.id), W, H).data;
+        const b1 = blob();
+        out.blob = lit(b1);
+        let red = 0,
+          blue = 0;
+        for (let i = 0; i < b1.length; i += 4) ((red += b1[i]), (blue += b1[i + 2]));
+        out.red = red > blue * 1.5;
+        bl.params.size = 0.25;
+        f.runner.frame(1 / 30, new Set());
+        out.bigger = lit(blob());
+        g.cfg.height = 240;
+        f.runner.frame(1 / 30, new Set());
+        g.cfg.height = 120;
+        f.runner.frame(1 / 30, new Set());
+        out.resized = lit(blob());
+        g.remove(bl.id);
+        f.runner.frame(1 / 30, new Set());
+        out.gl = f.eng.gl.getError();
+        out.errors = [...f.runner.errors].map(id => g.nodes.get(id)?.type);
+        return out;
+      });
+      ok(Math.max(...r.gap) < 30 && r.apart > 0.02, 'with no melting, two balls stand apart');
+      ok(Math.max(...r.bridge) > 60, `with melting, a neck joins them (${r.bridge})`);
+      ok(r.bridge[0] > 20 && r.bridge[2] > 20, 'and their two colours run together in it');
+      ok(
+        r.carved < r.whole * 0.9 && r.carved > 0.01,
+        `one shape can carve a bite out of another (${r.carved.toFixed(3)} of ${r.whole.toFixed(3)})`,
+      );
+      ok(
+        r.shapes.every(v => v > 0.01),
+        `all ten shapes draw (${r.shapes.map(v => v.toFixed(2))})`,
+      );
+      ok(
+        r.mats.every(n => n > 5),
+        `all six materials are shaded, not flat (${r.mats})`,
+      );
+      ok(r.blob > 0.02 && r.red, `particles become blobs in the colour asked for (${r.blob.toFixed(3)})`);
+      ok(r.bigger > r.blob * 1.3, `bigger drops cover more (${r.bigger.toFixed(3)})`);
+      ok(r.resized > 0.02, 'and they survive a change of size');
+      ok(r.gl === 0 && r.errors.length === 0, 'no graphics errors' + (r.errors.length ? ': ' + r.errors : ''));
       ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
       await p.ctx.close();
     }

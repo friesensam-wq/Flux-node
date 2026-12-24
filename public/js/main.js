@@ -1,5 +1,6 @@
 import { SCANS, parseScan, spacingOf } from './scan.js';
 import { MODELS, parseModel } from './geo/models.js';
+import { LUTS, parseCube } from './packs/colour-tools.js';
 import { putFile, getFile, delFile, allKeys, newKey } from './store.js';
 import { popStatus, popStatusVer } from './pops/core.js';
 import { Engine } from './engine.js';
@@ -89,6 +90,12 @@ function replaceGraph(next, keepFocus = false) {
   graph.nextId = next.nextId;
   graph.viewId = next.viewId;
   graph.cfg = next.cfg;
+  // another project: let go of the songs and colour files that belonged to the last one
+  if (!keepFocus) {
+    const mine = next.cfg.files || {};
+    for (const id of [...inputs.songs.keys()]) if (!mine[id]) inputs.dropSong(id);
+    for (const id of [...LUTS.keys()]) if (!mine[id]) LUTS.delete(id);
+  }
   ensureOutput();
   syncConfigUI();
   if (!keepFocus) focus.length = 0;
@@ -179,11 +186,15 @@ const editor = new Editor({
                   ? midi.learn
                     ? 'Listening… move a control'
                     : a.label
-                  : a.id === 'load'
-                    ? inputs.media.get(n.id)
-                      ? 'Replace file: ' + inputs.media.get(n.id).name.slice(0, 22)
+                  : a.id === 'loadsong'
+                    ? inputs.songs.get(n.id)
+                      ? 'Replace: ' + inputs.songs.get(n.id).name.slice(0, 24)
                       : a.label
-                    : a.label),
+                    : a.id === 'load'
+                      ? inputs.media.get(n.id)
+                        ? 'Replace file: ' + inputs.media.get(n.id).name.slice(0, 22)
+                        : a.label
+                      : a.label),
   },
 });
 inputs.onChange = () => editor.renderInspector();
@@ -299,6 +310,12 @@ async function restoreFiles() {
         count++;
       } else if (rec.kind === 'model') {
         MODELS.set(n.id, await parseModel(new File([rec.blob], rec.name)));
+        count++;
+      } else if (rec.kind === 'lut') {
+        LUTS.set(n.id, parseCube(await rec.blob.text(), rec.name));
+        count++;
+      } else if (rec.kind === 'song') {
+        await inputs.loadSong(n.id, new File([rec.blob], rec.name, { type: rec.blob.type }));
         count++;
       } else if (rec.kind === 'scan') {
         const sc = { ...rec.scan, ver: Date.now() + count };
@@ -424,6 +441,56 @@ modelPick.addEventListener('change', async () => {
     toast(e.message || 'Could not read that file.', 6000);
   }
 });
+// .cube looks for the LUT node, and audio files for the sound nodes: the same kind of hidden picker. iPhones grey
+// out .cube files unless anything may be chosen, so that one takes any file and says so if it isn't a look.
+const picker = (accept, use) => {
+  const el = Object.assign(document.createElement('input'), { type: 'file', accept, hidden: true });
+  let id = null;
+  document.body.append(el);
+  el.addEventListener('change', async () => {
+    const f = el.files[0],
+      n = id != null && graph.nodes.get(id);
+    el.value = '';
+    id = null;
+    if (!f || !n) return;
+    try {
+      await use(n, f);
+    } catch (e) {
+      toast(e.message || 'Could not read that file.', 6000);
+    }
+  });
+  return n => {
+    if (graph.nodes.get(n.id) !== n) return toast('Load files from outside the Block: go back to the main map first.');
+    id = n.id;
+    el.click();
+  };
+};
+const kindOfKept = kept => (kept ? 'It’s kept on this device.' : 'It was too big to keep, so load it again after a reload.');
+const pickLut = picker('', async (n, f) => {
+  if (f.size > 40 * 1048576) throw new Error('That file is too big to be a .cube look.');
+  const l = parseCube(await f.text(), f.name);
+  LUTS.set(n.id, l);
+  n.params.look = NODE_TYPES.lut.mine;
+  const kept = await keepFile(n, { kind: 'lut', name: f.name, blob: f });
+  editor.renderInspector();
+  commit();
+  toast(`Loaded ${l.name}. ` + kindOfKept(kept));
+});
+const pickSong = picker('audio/*,.mp3,.m4a,.wav,.aac,.ogg,.flac', async (n, f) => {
+  toast('Reading ' + f.name + '…', 9000);
+  await inputs.loadSong(n.id, f);
+  listenToSong(n);
+  const kept = await keepFile(n, { kind: 'song', name: f.name, blob: f });
+  editor.renderInspector();
+  commit();
+  toast(`Playing ${f.name}. ` + kindOfKept(kept));
+});
+// a node with a list of sound sources is switched to the file; the Audio file node only has the one
+function listenToSong(n) {
+  const i = NODE_TYPES[n.type].params.find(p => p.k === 'src')?.opts.indexOf('My audio file') ?? -1;
+  if (i >= 0) n.params.src = i;
+  else if ('play' in n.params) n.params.play = true;
+}
 // "Upload 3D scan" buttons: reuse the scan node if there is one, otherwise add one wired to the output, then open the file picker
 function uploadScan() {
   let n = [...graph.nodes.values()].find(q => q.type === 'scan3d');
@@ -446,6 +513,20 @@ async function handleAction(n, id) {
     } else if (id === 'loadmodel') {
       modelFor = n.id;
       modelPick.click();
+    } else if (id === 'loadlut') pickLut(n);
+    else if (id === 'loadsong') pickSong(n);
+    else if (id === 'usesong') {
+      // My audio file was picked from the list: use the one already loaded in this project, or ask for one
+      if (inputs.songFor(n.id)) inputs.playSongs(true);
+      else pickSong(n);
+    } else if (id === 'songstart') {
+      const m = inputs.songs.get(n.id);
+      if (!m) return pickSong(n);
+      m.el.currentTime = 0;
+      m.asked = performance.now();
+      n.params.play = m.want = true;
+      inputs.playSongs(true);
+      editor.renderInspector();
     } else if (id === 'demomodel') {
       MODELS.delete(n.id);
       forgetFile(n.id);
@@ -589,8 +670,15 @@ $('#undo').addEventListener('click', () => restore(history.undo()));
 $('#redo').addEventListener('click', () => restore(history.redo()));
 const pauseBtn = $('#pause');
 const msPlay = $('#ms-play');
+// music stops with the picture, and doesn't play on from a page nobody is looking at
+function holdSongs(tap) {
+  inputs.held = runner.paused || document.hidden;
+  if (inputs.songs.size) inputs.playSongs(tap);
+}
+document.addEventListener('visibilitychange', () => holdSongs(false));
 function setPaused(p) {
   runner.paused = p;
+  holdSongs(true);
   pauseBtn.setAttribute('aria-pressed', String(p));
   pauseBtn.querySelector('span').textContent = p ? 'Play' : 'Pause';
   msPlay.setAttribute('aria-pressed', String(p));
@@ -1350,6 +1438,7 @@ for (const ev of ['pointerdown', 'touchend'])
       inputs.playVideos();
       playClips();
       inputs.resumeAudio();
+      inputs.playSongs(true);
     },
     { capture: true, passive: true },
   );
@@ -1420,6 +1509,7 @@ function frame(now) {
   }
   const busy = now < touchHold && narrow();
   let viewRT = busy && skip++ % 4 && lastViewRT ? lastViewRT : (lastViewRT = runner.frame(dt, rootVis));
+  if (inputs.songs.size) inputs.playSongs();
   const sr = scopeRunner();
   if (focus.length && sr) {
     const ig = editor.graph;

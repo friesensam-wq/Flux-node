@@ -331,11 +331,11 @@ export class Editor {
     el.querySelector('.n-eye')?.setAttribute('aria-pressed', String(this.graph.viewId === n.id));
     el.querySelector('.n-byp')?.setAttribute('aria-pressed', String(!!n.bypass));
     el.querySelectorAll('.port.in').forEach((p, i) => p.classList.toggle('on', n.inputs[i] != null));
-    const sh = shaderStatus.get(n);
+    const sh = (def.codeInfo?.status || shaderStatus).get(n);
     el.classList.toggle('has-err', !!sh && !sh.ok);
     if (sh && !sh.ok)
       el.title =
-        `Shader code: ${sh.errors.length} error${sh.errors.length > 1 ? 's' : ''}` +
+        `${def.label}: ${sh.errors.length} error${sh.errors.length > 1 ? 's' : ''}` +
         (sh.running ? ' (the last working version keeps running)' : '');
     else el.removeAttribute('title');
     const nfx = (n.fx || []).filter(a => a.on).length;
@@ -1395,7 +1395,9 @@ export class Editor {
         continue;
       }
       if (!cur) pages.push((cur = { name: first, rows: [] }));
-      const row = p.t === 'code' ? this.codeRow(n, def, p, dynBox) : this.paramRow(n, def, p, mod);
+      if (p.inWheel) continue; // drawn with its wheel
+      const row =
+        p.t === 'code' ? this.codeRow(n, def, p, dynBox) : p.wheel ? this.wheelRow(n, def, p, mod) : this.paramRow(n, def, p, mod);
       if (p.when) ruled.push([p, row]);
       cur.rows.push(row);
       if (dynBox && def.dynAfter === p.k) cur.rows.push(dynBox);
@@ -1677,6 +1679,94 @@ export class Editor {
     this.cb.commit('Delete');
     this.cb.onView?.();
   }
+  // A colour wheel: a disc to drag for which colour and how much of it, and a slider under it for how bright. It is
+  // three ordinary settings underneath (across, up, brightness), so anything already driving those still works.
+  wheelRow(n, def, p, mod) {
+    const kx = p.k,
+      { y: ky, m, name } = p.wheel,
+      commit = () => this.cb.commit('Colour ' + name),
+      dot = h('i', { class: 'wh-dot' }),
+      out = h('output', { class: 'wh-out' });
+    const disc = h('div', {
+      class: 'wh-disc',
+      role: 'slider',
+      tabindex: 0,
+      'aria-label': `${name} colour`,
+      'aria-valuemin': 0,
+      'aria-valuemax': 100,
+    });
+    const show = () => {
+      const x = +n.params[kx] || 0,
+        y = +n.params[ky] || 0,
+        amt = Math.round(Math.min(1, Math.hypot(x, y)) * 100),
+        a = ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+      dot.style.left = 50 + x * 50 + '%';
+      dot.style.top = 50 - y * 50 + '%';
+      const hue = ['red', 'orange', 'yellow', 'green', 'green', 'teal', 'cyan', 'blue', 'blue', 'purple', 'pink', 'rose'][
+        Math.round(a / 30) % 12
+      ];
+      out.textContent = amt ? `${hue} ${amt}` : 'no tint';
+      disc.setAttribute('aria-valuenow', amt);
+      disc.setAttribute('aria-valuetext', out.textContent);
+    };
+    const put = (x, y) => {
+      const l = Math.max(1, Math.hypot(x, y));
+      n.params[kx] = +(x / l).toFixed(3);
+      n.params[ky] = +(y / l).toFixed(3);
+      show();
+      this.cb.live?.();
+    };
+    let grab = null,
+      lastTap = 0;
+    disc.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      disc.setPointerCapture?.(e.pointerId);
+      const now = performance.now();
+      if (now - lastTap < 320) {
+        lastTap = 0;
+        put(0, 0);
+        commit();
+        return;
+      }
+      lastTap = now;
+      // the dot moves by as much as the finger does, slowed down for fine work, and never jumps to the finger
+      grab = { x: e.clientX, y: e.clientY, px: +n.params[kx] || 0, py: +n.params[ky] || 0, r: disc.clientWidth / 2, moved: false };
+    });
+    disc.addEventListener('pointermove', e => {
+      if (!grab) return;
+      const dx = e.clientX - grab.x,
+        dy = e.clientY - grab.y;
+      if (!grab.moved && Math.hypot(dx, dy) < 2) return;
+      grab.moved = true;
+      lastTap = 0;
+      const k = (e.shiftKey ? 0.2 : 0.75) / grab.r;
+      put(grab.px + dx * k, grab.py - dy * k);
+    });
+    const drop = () => {
+      if (grab?.moved) commit();
+      grab = null;
+    };
+    disc.addEventListener('pointerup', drop);
+    disc.addEventListener('pointercancel', drop);
+    disc.addEventListener('keydown', e => {
+      const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key];
+      if (!d && e.key !== 'Home') return;
+      e.preventDefault();
+      if (d) put((+n.params[kx] || 0) + d[0] * 0.03, (+n.params[ky] || 0) + d[1] * 0.03);
+      else put(0, 0);
+      commit();
+    });
+    disc.append(dot);
+    show();
+    const mp = def.params.find(q => q.k === m);
+    return h(
+      'div',
+      { class: 'row wheel' },
+      h('div', { class: 'wh-head' }, h('b', { text: name }), out),
+      disc,
+      mp ? this.paramRow(n, def, { ...mp, l: 'Brightness' }, mod) : null,
+    );
+  }
   paramRow(n, def, p, mod) {
     const id = `p-${n.id}-${p.k}`;
     const commit = () => this.cb.commit('Edit ' + p.l);
@@ -1809,7 +1899,14 @@ export class Editor {
               const d = NODE_TYPES[n.type],
                 has = id => (d.actions || []).some(a => a.id === id),
                 v = +sel.value,
-                act = v === (d.micSrc ?? 1) && has('mic') ? 'mic' : v === 3 && has('footsound') ? 'footsound' : null;
+                act =
+                  p.opts[v] === 'My audio file' && has('loadsong')
+                    ? 'usesong'
+                    : v === (d.micSrc ?? 1) && has('mic')
+                      ? 'mic'
+                      : v === 3 && has('footsound')
+                        ? 'footsound'
+                        : null;
               if (act) this.cb.action?.(n, act);
             }
           },
@@ -1959,6 +2056,13 @@ export class Editor {
   }
   // The Shader code editor: line numbers, errors on their lines, tab and auto-indent, templates, live compiling
   codeRow(n, def, p, dynBox) {
+    // what this kind of code calls itself and where it reports how it is going (the Script node has its own)
+    const info = {
+      status: shaderStatus,
+      idle: 'Runs when it’s on screen or wired to the output.',
+      ok: () => 'Compiled. Running live.',
+      ...def.codeInfo,
+    };
     const id = `p-${n.id}-${p.k}`;
     const ta = h('textarea', {
       id,
@@ -1968,7 +2072,7 @@ export class Editor {
       autocomplete: 'off',
       autocorrect: 'off',
       wrap: 'off',
-      'aria-label': 'Shader code',
+      'aria-label': def.label,
       'aria-describedby': id + '-st',
     });
     ta.value = n.params[p.k] ?? p.v;
@@ -1977,7 +2081,7 @@ export class Editor {
       class: 'code-status',
       id: id + '-st',
       role: 'status',
-      text: 'Runs when it’s on screen or wired to the output.',
+      text: info.idle,
     });
     const errs = h('ol', { class: 'code-errs' });
     const edit = h('div', { class: 'code-edit' }, gutter, ta);
@@ -2024,17 +2128,17 @@ export class Editor {
       refreshDyn();
       this.cb.live?.();
       clearTimeout(tCommit);
-      tCommit = setTimeout(() => this.cb.commit('Edit shader code'), 1200);
+      tCommit = setTimeout(() => this.cb.commit('Edit code'), 1200);
     };
     const show = () => {
-      const st = shaderStatus.get(n);
+      const st = info.status.get(n);
       if (!st || st.ver === seenVer) return;
       seenVer = st.ver;
       errLines = new Set(st.errors.map(e => e.line).filter(Boolean));
       drawGutter();
       status.className = 'code-status ' + (st.ok ? 'ok' : 'bad');
       status.textContent = st.ok
-        ? 'Compiled. Running live.'
+        ? info.ok(st)
         : `${st.errors.length} error${st.errors.length > 1 ? 's' : ''}` + (st.running ? '. The last working version keeps running.' : '.');
       errs.replaceChildren(
         ...st.errors.map(e =>
@@ -2095,7 +2199,7 @@ export class Editor {
       } else if ((e.metaKey || e.ctrlKey) && (e.key === 's' || e.key === 'Enter')) {
         e.preventDefault();
         apply();
-        this.cb.commit('Edit shader code');
+        this.cb.commit('Edit code');
       } else if (e.key === 'Escape') ta.blur();
     });
     ta.addEventListener('input', () => {
@@ -2106,7 +2210,7 @@ export class Editor {
     ta.addEventListener('change', () => {
       apply();
       clearTimeout(tCommit);
-      this.cb.commit('Edit shader code');
+      this.cb.commit('Edit code');
     });
     ta.addEventListener('scroll', () => (gutter.scrollTop = ta.scrollTop));
     const wrap = h('div', { class: 'row code' });
@@ -2134,7 +2238,7 @@ export class Editor {
             drawGutter();
             apply();
             clearTimeout(tCommit);
-            this.cb.commit('Shader template');
+            this.cb.commit('Code template');
           },
         }),
       ),

@@ -84,16 +84,20 @@ export const MOD_NODES = [
     label: 'Audio (all-in-one)',
     cat: 'mod',
     inputs: 0,
-    desc: 'Loudness, bass, mids, highs or beats in one node. Works with a demo beat or your microphone. For TouchDesigner-style control, chain Audio in → Audio spectrum → Trigger or Lag instead.',
+    desc: 'Loudness, bass, mids, highs or beats in one node. Works with a demo beat, your microphone or an audio file of your own. For TouchDesigner-style control, chain Audio in → Audio spectrum → Trigger or Lag instead.',
     params: [
-      S('src', 'Source', ['Demo beat', 'Microphone'], 0),
+      S('src', 'Source', ['Demo beat', 'Microphone', 'My audio file'], 0),
       S('band', 'Band', ['Level', 'Bass', 'Mids', 'Highs', 'Beat'], 1),
       R('gain', 'Gain', 0.2, 4, 1.2),
       R('smooth', 'Smoothing', 0, 0.95, 0.5),
     ],
-    actions: [{ id: 'mic', label: 'Enable microphone' }],
+    actions: [
+      { id: 'mic', label: 'Enable microphone' },
+      { id: 'loadsong', label: 'Load an audio file…' },
+    ],
     evalMod(P, c) {
-      const a = c.app.inputs.audio(P.src > 0.5, c.t);
+      const inp = c.app.inputs,
+        a = (P.src | 0) === 2 ? inp.levelsOf(inp.audioFrame('song', c.t, c.node.id), c.t) : inp.audio(P.src > 0.5, c.t);
       const band = ['level', 'bass', 'mid', 'high', 'beat'][P.band | 0];
       const v = Math.min(1, (a[band] || 0) * P.gain);
       return smoothstate(c.state, v, 1 - P.smooth);
