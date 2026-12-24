@@ -237,7 +237,12 @@ export function compileScript(src) {
     const t = next(),
       line = t.line;
     if (t.t === 'num' || t.t === 'str') return () => t.v;
-    if (t.t === 'kw' && (t.v === 'true' || t.v === 'false')) return () => (t.v === 'true' ? 1 : 0);
+    if (t.t === 'kw' && (t.v === 'true' || t.v === 'false')) {
+      // worked out once: comparing the word on every turn of a long loop, Chrome's optimiser (seen in 158) sometimes
+      // answered false, so “while true” ended by itself instead of being reported
+      const v = t.v === 'true' ? 1 : 0;
+      return () => v;
+    }
     if (t.t === 'op' && t.v === '(') {
       const e = expr();
       need(')');
