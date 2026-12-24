@@ -253,7 +253,7 @@ async function page(b, url, opts = {}) {
             const v = def.evalMod(P, {
               t: 1,
               dt: 1 / 30,
-              node: { id: 'sig', type, params: P },
+              node: { id: 1, type, params: P },
               state: {},
               app: f.runner.app,
               runner: f.runner,
