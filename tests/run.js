@@ -2700,6 +2700,39 @@ async function page(b, url, opts = {}) {
         name.endsWith(pick.here.includes('mp4') ? '.mp4' : '.webm') && size > 1000 && (!name.endsWith('.mp4') || head === 'ftyp'),
         `a recording downloads as a real video file (${name}, ${Math.round(size / 1024)} KB)`,
       );
+      // a song in the project is in the recording too, and comes back out of the finished file
+      const heard = await p.evaluate(async () => {
+        const f = window.__flux,
+          I = f.runner.app.inputs,
+          rate = 22050,
+          n = rate * 4,
+          b = new DataView(new ArrayBuffer(44 + n * 2)),
+          w = (o, t) => [...t].forEach((c, i) => b.setUint8(o + i, c.charCodeAt(0)));
+        (w(0, 'RIFF'), b.setUint32(4, 36 + n * 2, true), w(8, 'WAVEfmt '), b.setUint32(16, 16, true), b.setUint16(20, 1, true));
+        (b.setUint16(22, 1, true), b.setUint32(24, rate, true), b.setUint32(28, rate * 2, true), b.setUint16(32, 2, true));
+        (b.setUint16(34, 16, true), w(36, 'data'), b.setUint32(40, n * 2, true));
+        for (let i = 0; i < n; i++) b.setInt16(44 + i * 2, Math.sin((i / rate) * 440 * 6.2832) * 16000, true);
+        const node = f.graph.add('audiofile', { x: 0, y: 400 });
+        if (!node) return 'no audio file node';
+        await I.loadSong(node.id, new File([b.buffer], 'tone.wav', { type: 'audio/wav' }));
+        const keep = setInterval(() => I.songs.forEach(m => ((m.asked = performance.now()), I.playSongs(true))), 100);
+        let blob;
+        const mk = URL.createObjectURL;
+        URL.createObjectURL = o => (o.type?.startsWith('video/') && (blob = o), mk.call(URL, o));
+        document.querySelector('#record').click();
+        await new Promise(r => setTimeout(r, 2200));
+        document.querySelector('#record').click();
+        for (let i = 0; i < 80 && !blob; i++) await new Promise(r => setTimeout(r, 100));
+        URL.createObjectURL = mk;
+        clearInterval(keep);
+        f.graph.remove(node.id);
+        I.dropSong(node.id);
+        if (!blob) return 'no file';
+        const ab = await new OfflineAudioContext(1, 1, 44100).decodeAudioData(await blob.arrayBuffer()).catch(e => String(e));
+        if (typeof ab === 'string') return ab;
+        return Math.max(...ab.getChannelData(0).filter((_, i) => i % 7 === 0));
+      });
+      ok(heard > 0.1, `a recording carries the sound that is playing (loudest ${typeof heard === 'number' ? heard.toFixed(2) : heard})`);
       ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
       await p.ctx.close();
       // on a phone, the finished file goes to the share sheet (Save Video / Save Image puts it in Photos)

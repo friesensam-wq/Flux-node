@@ -1153,6 +1153,8 @@ for (const d of defs)
     );
   }
 
+// a setting that only means something for some choices of "Apply to", and is shown only with those
+const where = (areas, p) => ({ ...p, when: { wh_area: areas } });
 for (const d of defs)
   if (
     ['fx', 'glitch', 'detect', 'sim'].includes(d.cat) &&
@@ -1189,18 +1191,18 @@ for (const d of defs)
         ],
         0,
       ),
-      R('wh_soft', 'Edge softness', 0, 1, 0.25),
-      B('wh_inv', 'Flip: apply to everything else'),
-      R('wh_lvl', 'Threshold', 0, 1, 0.5),
-      C('wh_col', 'Colour to pick', '#ff3a8c'),
-      R('wh_tol', 'Colour range', 0.02, 0.5, 0.15),
-      R('wh_x', 'Area left / right', 0, 1, 0.5),
-      R('wh_y', 'Area up / down', 0, 1, 0.5),
-      R('wh_size', 'Area size', 0.05, 1.2, 0.3),
-      R('wh_brush', 'Finger brush size', 0.02, 0.4, 0.12),
-      R('wh_fade', 'Painted area fades away', 0, 1, 0.2),
-      B('wh_clear', 'Clear painting (flip on, then off)'),
-      B('wh_show', 'Show the area in green'),
+      where([1, 2, 3, 4, 5, 6, 7, 8, 9], R('wh_soft', 'Edge softness', 0, 1, 0.25)),
+      where([1, 2, 3, 4, 5, 6, 7, 8, 9], B('wh_inv', 'Flip: apply to everything else')),
+      where([1, 2, 8, 9], R('wh_lvl', 'Threshold', 0, 1, 0.5)),
+      where([3], C('wh_col', 'Colour to pick', '#ff3a8c')),
+      where([3], R('wh_tol', 'Colour range', 0.02, 0.5, 0.15)),
+      where([4, 5, 8], R('wh_x', 'Area left / right', 0, 1, 0.5)),
+      where([4, 5, 6], R('wh_y', 'Area up / down', 0, 1, 0.5)),
+      where([4, 5, 6, 8], R('wh_size', 'Area size', 0.05, 1.2, 0.3)),
+      where([7], R('wh_brush', 'Finger brush size', 0.02, 0.4, 0.12)),
+      where([7], R('wh_fade', 'Painted area fades away', 0, 1, 0.2)),
+      where([7], B('wh_clear', 'Clear painting (flip on, then off)')),
+      where([1, 2, 3, 4, 5, 6, 7, 8, 9], B('wh_show', 'Show the area in green')),
     );
   }
 

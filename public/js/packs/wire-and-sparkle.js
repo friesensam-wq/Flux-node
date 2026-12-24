@@ -697,7 +697,9 @@ void main(){ float k=float(gl_VertexID); vec2 s=vec2(k*.618,k*.377);
   p*=uBox; gl_Position=proj(p);
   float persp=uCam/max(uCam-rotv(p).z*uScale,.1);
   vec2 sc=gl_Position.xy/gl_Position.w*.5+.5;
-  vec3 col=uMode<.5?texture(uH,clamp(sc,0.,1.)).rgb*1.5+.04:(uMode<1.5?uCol:hsv(vec3(fract(h1+uTime*.055),.75,1.)));
+  // dust over a dark or same-coloured spot vanished: it keeps the picture's tint, but never goes darker than a glint
+  vec3 pc=texture(uH,clamp(sc,0.,1.)).rgb; float pm=max(pc.r,max(pc.g,pc.b)); pc=mix(vec3(.72,.8,.95),pc/max(pm,.02),smoothstep(.02,.3,pm))*max(pm*1.6,.62);
+  vec3 col=uMode<.5?pc:(uMode<1.5?uCol:hsv(vec3(fract(h1+uTime*.055),.75,1.)));
   float tw=.65+.35*sin(uTime*(1.+h4*2.)+h4*40.);
   vCol=col; vA=uAlpha*tw*clamp(persp*.9,.35,1.4);
   gl_PointSize=max(1.5,uDot*(.6+h4*.8)*persp*uRes.y/700.); }`;
@@ -717,14 +719,14 @@ add({
     G('Dust'),
     R('count', 'Particles', 50, 4000, 1600, 10),
     R('size', 'Box size', 0.3, 2.5, 1.1),
-    R('dot', 'Dot size', 0.3, 5, 2.2),
+    R('dot', 'Dot size', 0.3, 16, 7),
     R('drift', 'Float', 0, 2, 0.5),
     R('swirl', 'Swirl', 0, 2, 0.3),
     S('cmode', 'Color', ['From picture', 'One color', 'Rainbow'], 0),
     C('color', 'Dust color', '#cfe3ff'),
     R('alpha', 'Opacity', 0.1, 1, 0.8),
-    R('dim', 'Picture brightness', 0, 1.2, 1),
-    R('gain', 'Glow', 0.3, 3, 1.2),
+    R('dim', 'Picture brightness', 0, 1.2, 0.6),
+    R('gain', 'Glow', 0.3, 3, 1.7),
     ...VIEW_PARAMS(),
   ],
   render(c) {

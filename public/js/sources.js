@@ -26,6 +26,7 @@ export const fitParams = (fit = 0) => [
 const behind = c => (c.ins[0]?.pop ? 2 : c.ins[0] ? 1 : 0);
 export function uploadFit(c, source, w, h, still) {
   const s = c.state;
+  s.clip = null;
   // a picture or video bigger than the frame gets smaller copies too, so it shrinks smoothly
   const mips = w > c.out.w * 1.25 || h > c.out.h * 1.25;
   if (!still || s.upKey !== still || s.upMips !== mips) {
@@ -34,6 +35,21 @@ export function uploadFit(c, source, w, h, still) {
     s.upMips = mips;
   }
   c.run('main', c.out, { uMediaSize: [w, h], uHasBg: behind(c) }, { uIn0: s.tex, uIn1: c.ins[0]?.tex });
+}
+
+// A video's current frame. Going back to its start, a video has no frame to give for a moment: the last one stays
+// up meanwhile, where it used to blink black once per loop. False until the video has shown its first frame.
+export function showVideo(c, v) {
+  const s = c.state;
+  if (v.readyState >= 2 && v.videoWidth > 0) {
+    uploadFit(c, v, v.videoWidth, v.videoHeight, null);
+    s.clip = v;
+    s.clipSize = [v.videoWidth, v.videoHeight];
+    return true;
+  }
+  if (s.clip !== v || !s.tex) return false;
+  c.run('main', c.out, { uMediaSize: s.clipSize, uHasBg: behind(c) }, { uIn0: s.tex, uIn1: c.ins[0]?.tex });
+  return true;
 }
 
 export function demoCanvas(c, scene, t) {
@@ -68,18 +84,14 @@ export const SOURCE_NODES = [
       if (c.P.src > 0.5 && m) {
         const el = m.el;
         if (m.kind === 'video') {
-          // videoWidth has to be there as well as readyState: a clip handed over at metadata, or one
-          // whose video track this browser cannot decode, reports a size of zero, and uploading a
-          // zero-sized frame gives a black output with nothing to explain it.
-          if (el.readyState >= 2 && el.videoWidth > 0) uploadFit(c, el, el.videoWidth, el.videoHeight, null);
-          else c.run('main', c.out, { uMediaSize: [16, 9], uHasBg: behind(c) }, { uIn0: null, uIn1: c.ins[0]?.tex });
+          if (!showVideo(c, el)) c.run('main', c.out, { uMediaSize: [16, 9], uHasBg: behind(c) }, { uIn0: null, uIn1: c.ins[0]?.tex });
         } else uploadFit(c, el, el.naturalWidth, el.naturalHeight, el);
         return;
       }
       // a filmed demo scene goes up as it is, once its first frame is in. If the browser would not start it, the
       // holding frame asks for a tap instead: a clip frozen on its first frame looks like a still that broke
       const v = demoClip(c.P.scene);
-      if (v && !v.refused && v.readyState >= 2 && v.videoWidth > 0) return uploadFit(c, v, v.videoWidth, v.videoHeight, null);
+      if (v && !v.refused && showVideo(c, v)) return;
       const cv = demoCanvas(c, c.P.scene, c.t);
       uploadFit(c, cv, cv.width, cv.height, null);
     },
@@ -101,10 +113,7 @@ export const SOURCE_NODES = [
     frag: FIT,
     render(c) {
       const v = c.app.inputs.video;
-      if (c.app.inputs.cameraOn && v.readyState >= 2) {
-        uploadFit(c, v, v.videoWidth, v.videoHeight, null);
-        return;
-      }
+      if (c.app.inputs.cameraOn && showVideo(c, v)) return;
       const cv = demoCanvas(c, 2, c.t);
       uploadFit(c, cv, cv.width, cv.height, null);
     },

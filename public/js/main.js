@@ -14,7 +14,7 @@ import { isSigDef } from './kit.js';
 import { packChain, unpackBlock, saveToLibrary } from './packs/blocks.js';
 import { midi, describe as describeMidi } from './midi.js';
 import { encodeGraph, decodeGraph, hasShare, linkFor } from './share.js';
-import { pickVideoType, extFor, canShareFile } from './delivery.js';
+import { pickVideoType, SOUND_TYPES, extFor, canShareFile } from './delivery.js';
 
 const $ = s => document.querySelector(s);
 const STORE = 'flux3-graph';
@@ -1110,11 +1110,22 @@ $('#record').addEventListener('click', () => {
   cv.width = W;
   cv.height = Hh;
   const g2 = cv.getContext('2d');
-  const stream = cv.captureStream(30),
-    mr = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: Math.round(Math.min(60e6, Math.max(10e6, W * Hh * 30 * 0.2))) }),
+  const stream = cv.captureStream(30);
+  let sound = null;
+  try {
+    sound = pickVideoType(undefined, SOUND_TYPES) && inputs.recordSound();
+  } catch {
+    /* no sound to be had: the picture still records */
+  }
+  if (sound) stream.addTrack(sound.track);
+  const mr = new MediaRecorder(stream, {
+      mimeType: sound ? pickVideoType(undefined, SOUND_TYPES) : type,
+      videoBitsPerSecond: Math.round(Math.min(60e6, Math.max(10e6, W * Hh * 30 * 0.2))),
+    }),
     chunks = [];
   mr.ondataavailable = e => e.data.size && chunks.push(e.data);
   mr.onstop = () => {
+    sound?.stop();
     clearInterval(rec.timer);
     $('#record').classList.remove('on');
     $('#record span').textContent = 'Record';

@@ -6,7 +6,7 @@
 import { R, S, C, B, G } from '../kit.js';
 import { freeSceneTargets } from '../r3d.js';
 import { drawScene } from '../geo/render.js';
-import { I4, mul, compose, acc, finish, emptyScene, sceneOf, sceneBounds, hexRGB, newId } from '../geo/core.js';
+import { I4, box, mul, compose, acc, finish, emptyScene, sceneOf, sceneBounds, hexRGB, newId } from '../geo/core.js';
 import { BEAM } from '../geo/beams.js';
 import { noise3, itemsKey } from './build-3d-tools.js';
 import { popStatus, bumpPopStatus } from '../pops/core.js';
@@ -15,6 +15,7 @@ export const AXIOM_NODES = [];
 const add = d =>
   AXIOM_NODES.push({ cat: 'geo', shelf: 'sopaxiom', depth: true, optionalInput: true, inputs: 1, geoIn: [0], dispose, ...d });
 function dispose(st, e) {
+  e.free(st.tiles?.rt);
   freeSceneTargets(e, st);
 }
 const show = (c, scene) => {
@@ -56,6 +57,54 @@ function rng(seed) {
 const BLOCK = 0,
   PLATE = 1,
   BEAM_K = 2;
+// A picture, or a plain shape, wired into a node that needs parts: the picture is cut into a wall of small tiles,
+// each in the colour of that bit of the picture (its dark bits left out), and a shape counts as one part.
+const TILE = box(1, 1, 1);
+function partsFrom(c, rt) {
+  const g = sceneOf(rt);
+  if (!g) return emptyScene();
+  if (g.items.some(it => it.beam) || setsOf(g).length) return g;
+  if (rt.geo) return { ...g, items: g.items.map(it => (it.mesh && !it.labels && !it.vol ? { ...it, inst: I4() } : it)) };
+  const s = c.state,
+    asp = rt.w / rt.h,
+    nx = Math.max(8, Math.round(34 * Math.min(1, asp * 1.2))),
+    ny = Math.max(8, Math.round(nx / asp)),
+    n = nx * ny,
+    px = c.eng.readSmall(rt, nx, ny, (s.tiles ||= {})),
+    inst = new Float32Array(n * 16),
+    icol = new Float32Array(n * 3),
+    size = 2 / ny,
+    ax = { axis: new Uint8Array(n).fill(2), side: new Int8Array(n).fill(1), kind: new Uint8Array(n) };
+  for (let i = 0; i < n; i++) {
+    const r = px[i * 4] / 255,
+      gr = px[i * 4 + 1] / 255,
+      b = px[i * 4 + 2] / 255,
+      l = Math.max(r, gr, b),
+      k = l < 0.06 ? 0 : size * 0.86,
+      o = i * 16;
+    inst[o] = inst[o + 5] = k;
+    inst[o + 10] = k * 0.6;
+    inst[o + 12] = ((i % nx) + 0.5 - nx / 2) * size;
+    inst[o + 13] = (Math.floor(i / nx) + 0.5) * size - 1;
+    inst[o + 15] = 1;
+    icol.set([r, gr, b], i * 3);
+  }
+  return {
+    ...g,
+    items: [
+      {
+        mesh: TILE,
+        xf: I4(),
+        mat: { kind: 0, col: [1, 1, 1], rough: 0.6, metal: 0, emit: 0 },
+        inst,
+        icol,
+        ax,
+        slot: 'x' + c.node.id + ':t',
+        tiled: true,
+      },
+    ],
+  };
+}
 const setsOf = g => g.items.filter(it => it.inst && it.mesh && !it.beam && !it.labels);
 function axOf(it) {
   const n = it.inst.length / 16;
@@ -1014,10 +1063,26 @@ add({
 
 // ---------------------------------------------------------------- 09 sampled points
 const withBeams = (g, f) => ({ ...g, items: g.items.filter(it => it.beam).map(f) });
+// lines straight from parts, for a node that was given no points
+const linesFrom = g => ({
+  ...g,
+  items: setsOf(g).map(it => ({
+    ...it,
+    ax: axOf(it),
+    beam: {
+      ...BEAM,
+      len: 0.6,
+      bright: it.tiled ? 1 : 0.5,
+      dots: 0,
+      share: 0.6,
+      ...(it.tiled ? { inherit: 0.95, lift: 0.1, sizeK: 0.12 } : null),
+    },
+  })),
+});
 add({
   type: 'axsample',
   label: 'Points on the surface',
-  inputNames: ['parts'],
+  inputNames: ['parts or a picture'],
   desc: 'Picks points on every part: its corners, along its edges, across its faces. They ride along as the part moves. On their own they show as specks of light; Lines of light grows a line from each. Worked out on the graphics card, so tens of thousands are fine.',
   params: [
     R('per', 'Points on each part', 1, 64, 18, 1),
@@ -1032,7 +1097,7 @@ add({
   notes: NEED,
   render(c) {
     const P = c.P,
-      g = sceneOf(c.ins[0]) || emptyScene(),
+      g = partsFrom(c, c.ins[0]),
       sets = setsOf(g);
     note(c, sets.length ? '' : 'parts');
     show(c, {
@@ -1049,6 +1114,7 @@ add({
           bright: P.bright,
           seed: P.seed,
           t: c.t,
+          ...(it.tiled ? { inherit: 0.95, lift: 0.1, sizeK: 0.12 } : null),
         },
       })),
     });
@@ -1059,7 +1125,7 @@ add({
 add({
   type: 'axlines',
   label: 'Lines of light',
-  inputNames: ['points on the surface, or parts'],
+  inputNames: ['points, parts or a picture'],
   desc: 'Grows a hair-thin line of light out of every point, square to the part it belongs to. Some stand in even rows and read as sheets of glass, some shoot out alone, each running out and back at its own pace. They sit at their true depth, so solid parts hide them. Merge them with the parts before Render 3D.',
   presets: [
     { n: 'Projection planes', p: { rows: 0.8, len: 0.7, long: 0.03, bright: 0.3 } },
@@ -1090,8 +1156,8 @@ add({
   notes: NEED,
   render(c) {
     const P = c.P,
-      g0 = sceneOf(c.ins[0]) || emptyScene(),
-      g = g0.items.some(it => it.beam) ? g0 : { ...g0, items: setsOf(g0).map(it => ({ ...it, ax: axOf(it), beam: { ...BEAM } })) };
+      g0 = partsFrom(c, c.ins[0]),
+      g = g0.items.some(it => it.beam) ? g0 : linesFrom(g0);
     note(c, g.items.length ? '' : 'parts');
     show(
       c,
@@ -1107,8 +1173,9 @@ add({
           planes: P.rows,
           axes: [P.x, P.y, P.z],
           out: P.out,
-          width: P.width,
-          bright: P.bright,
+          width: P.width * (it.tiled ? 1.6 : 1),
+          // a wall of tiles stands much further apart than the parts of a model, so its lines need more light
+          bright: P.bright * (it.tiled ? 1.8 : 1),
           fade: P.fade,
           tint: hexRGB(P.tint),
           kin: [P.speed, P.pulse, P.click, 0.25],
@@ -1124,7 +1191,7 @@ add({
   type: 'axlinecol',
   label: 'Colour lines from surfaces',
   inputs: 2,
-  inputNames: ['lines or points', 'parts to take colour from (optional)'],
+  inputNames: ['lines, points or a picture', 'parts to take colour from (optional)'],
   geoIn: [0, 1],
   desc: 'Each line takes the colour of the part it grows from, brightened so that it reads as light. Lines from near-black parts get a quiet colour of their own. Wire the finished, glowing parts into the second port and lines from lit parts burn brighter and reach further.',
   params: [
@@ -1138,7 +1205,8 @@ add({
   notes: { lines: ['no lines · wire in Lines of light', 'Put this after Lines of light or Points on the surface.'] },
   render(c) {
     const P = c.P,
-      g = sceneOf(c.ins[0]) || emptyScene(),
+      g0 = partsFrom(c, c.ins[0]),
+      g = g0.items.some(it => it.beam) ? g0 : linesFrom(g0),
       from = setsOf(sceneOf(c.ins[1]) || emptyScene());
     let i = 0;
     note(c, g.items.some(it => it.beam) ? '' : 'lines');

@@ -514,6 +514,7 @@ export class Inputs {
     this.footOn = true;
     this.readTrack(m);
     m.el.muted = false;
+    if (m.loud) m.loud.gain.value = 1;
     const p = m.el.play();
     if (p && p.catch) p.catch(() => {});
     this.onChange();
@@ -521,14 +522,58 @@ export class Inputs {
   hookFoot(m) {
     if (m.fa) return m.fa;
     const ctx = this.audioCtx(),
-      src = ctx.createMediaElementSource(m.el),
+      src = m.out || ctx.createMediaElementSource(m.el),
       an = ctx.createAnalyser();
     an.fftSize = 1024;
     an.smoothingTimeConstant = 0.45;
     src.connect(an);
-    an.connect(ctx.destination);
+    if (!m.out) an.connect(ctx.destination);
     m.fa = { src, an };
     return m.fa;
+  }
+  // The sound for a recording: every playing audio file and every loaded video's own soundtrack, or the microphone
+  // when there is neither. Must start from a tap. Returns the track and a way to let go again, or null for silence.
+  // A video that is muted on screen is recorded with its sound but stays quiet in the room.
+  recordSound() {
+    const songs = [...this.songs.values()].filter(m => m.want),
+      // with a song playing, a muted clip's own sound would only fight it
+      vids = [...this.media.values()].filter(m => m.kind === 'video' && (!m.el.muted || !songs.length) && m.trackState !== 'silent');
+    if (!songs.length && !vids.length && !this.mic) return null;
+    const ctx = this.audioCtx(),
+      dest = ctx.createMediaStreamDestination(),
+      undo = [];
+    let n = 0;
+    for (const m of [...songs, ...vids])
+      try {
+        const quiet = m.el.muted;
+        if (!m.fa && !m.out) {
+          m.out = ctx.createMediaElementSource(m.el);
+          m.loud = ctx.createGain();
+          m.out.connect(m.loud);
+          m.loud.connect(ctx.destination);
+        }
+        const src = m.fa?.src || m.out;
+        if (quiet && m.loud) {
+          m.loud.gain.value = 0;
+          m.el.muted = false;
+          undo.push(() => {
+            if (!this.footOn || m !== this.firstVideo()) m.el.muted = true;
+            m.loud.gain.value = 1;
+          });
+        }
+        src.connect(dest);
+        undo.push(() => src.disconnect(dest));
+        n++;
+      } catch {
+        /* this one cannot be tapped: the others still can */
+      }
+    if (!n && this.mic) {
+      this.mic.src.connect(dest);
+      undo.push(() => this.mic?.src.disconnect(dest));
+      n++;
+    }
+    if (!n) return null;
+    return { track: dest.stream.getAudioTracks()[0], stop: () => undo.forEach(f => f()) };
   }
   // The browser's own analyser on the playing video: only once listening was started from a tap, and only for a
   // video whose soundtrack could not be read from the file.

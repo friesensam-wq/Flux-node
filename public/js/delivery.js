@@ -10,8 +10,18 @@ export const VIDEO_TYPES = [
   'video/webm;codecs=vp8',
   'video/webm',
 ];
-export function pickVideoType(supports = t => !!window.MediaRecorder?.isTypeSupported?.(t)) {
-  for (const t of VIDEO_TYPES) {
+// the same, for a recording that has sound in it
+export const SOUND_TYPES = [
+  'video/mp4;codecs=avc1.640028,mp4a.40.2',
+  'video/mp4;codecs=avc1.4d0028,mp4a.40.2',
+  'video/mp4;codecs=avc1.640028,opus',
+  'video/mp4',
+  'video/webm;codecs=vp9,opus',
+  'video/webm;codecs=vp8,opus',
+  'video/webm',
+];
+export function pickVideoType(supports = t => !!window.MediaRecorder?.isTypeSupported?.(t), types = VIDEO_TYPES) {
+  for (const t of types) {
     try {
       if (supports(t)) return t;
     } catch {
