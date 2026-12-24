@@ -12,7 +12,9 @@ function make(nodes) {
     for (const n of nodes) ids[n.k] = g.add(n.type, { x: n.col * GX, y: n.row * GY, params: n.p || {}, id: n.id }).id;
     for (const n of nodes) {
       (n.in || []).forEach((s, i) => {
-        if (s) g.connect(ids[s], ids[n.k], i);
+        // 'tide:2' takes the node's third output
+        const [k, port] = String(s || '').split(':');
+        if (k) g.connect(ids[k], ids[n.k], i, port | 0);
       });
       for (const [param, src, amt, mode] of n.bind || []) {
         const b = g.bind(ids[n.k], param, ids[src], amt);
@@ -1763,6 +1765,78 @@ defs.push(
     ],
   },
 );
+
+// AXIOM: a machine, a circuit and a miniature city as one thing that keeps taking itself apart. Twenty-seven nodes,
+// each doing one step of it, so every step can be opened, changed or replaced.
+defs.push({
+  name: 'AXIOM — Spatial Data Fragmentation',
+  note: 'A black, evolving machine built from thousands of moving parts, with hair-thin lines of light growing out of them and small live numbers standing in space. Every step is its own node: open Axiom points for a different build, Move along axes to open it up, Lines of light for the light, Camera moves for the shots.',
+  nodes: [
+    { k: 'pt', type: 'axpoints', col: 0, row: 0, p: {} },
+    { k: 'sp', type: 'axspread', col: 1, row: 0, in: ['pt'], p: {} },
+    { k: 'sh', type: 'axshapes', col: 1, row: 1.15, p: {} },
+    { k: 'pu', type: 'axput', col: 2, row: 0.3, in: ['sp', 'sh'], p: {} },
+    { k: 'fi', type: 'axfield', col: 2, row: 1.5, p: {} },
+    { k: 'co', type: 'axcolour', col: 3, row: 0.3, in: ['pu'], p: {} },
+    { k: 'mv', type: 'axmove', col: 4, row: 0.3, in: ['co', 'fi'], p: {} },
+    { k: 'sl', type: 'axslide', col: 5, row: 0.3, in: ['mv', 'fi'], p: {} },
+    { k: 'mt', type: 'g3mat', col: 6, row: 0, in: ['sl'], p: { kind: 0, col: '#ffffff', rough: 0.24, metal: 0.92, emit: 0 } },
+    { k: 'em', type: 'axglow', col: 7, row: 0, in: ['mt', 'fi'], p: {} },
+    { k: 'sa', type: 'axsample', col: 6, row: 1.2, in: ['sl'], p: {} },
+    { k: 'li', type: 'axlines', col: 7, row: 1.2, in: ['sa'], p: {} },
+    { k: 'lc', type: 'axlinecol', col: 8, row: 1.2, in: ['li', 'em'], p: {} },
+    { k: 'nu', type: 'axlabels', col: 8, row: 2.35, in: ['em'], p: {} },
+    { k: 'mg', type: 'g3merge', col: 9, row: 0.6, in: ['em', 'lc', 'nu'], p: {} },
+    {
+      k: 'l1',
+      type: 'g3light',
+      col: 10,
+      row: 0.6,
+      in: ['mg'],
+      p: { kind: 0, col: '#eef1ff', power: 9, turn: 52, height: 38, shadow: true, shsoft: 0.1 },
+    },
+    {
+      k: 'l2',
+      type: 'g3light',
+      col: 11,
+      row: 0.6,
+      in: ['l1'],
+      p: { kind: 0, col: '#5b52ff', power: 2.2, turn: -128, height: 12, shadow: false },
+    },
+    {
+      k: 'ca',
+      type: 'g3cam',
+      col: 12,
+      row: 0.6,
+      in: ['l2'],
+      p: { fit: true, move: 2, turn: 34, height: 22, lens: 34, shake: 0 },
+    },
+    { k: 'cm', type: 'axcam', col: 13, row: 0.6, in: ['ca'], p: {} },
+    {
+      k: 'rn',
+      type: 'g3render',
+      col: 14,
+      row: 0.6,
+      in: ['cm'],
+      p: { bgmode: 0, bg: '#000000', floor: false, fog: 0, expo: 1.1, amb: 0.1, refl: 1.1, ao: 1.1, glow: 0, vig: 0, grain: 0, touch: 1 },
+    },
+    { k: 'ps', type: 'pixelpull', col: 15, row: 0.6, in: ['rn'], p: {} },
+    {
+      k: 'fb',
+      type: 'feedback',
+      col: 16,
+      row: 0.6,
+      in: ['ps'],
+      p: { decay: 0.72, zoom: 1, rotate: 0, x: 0, y: 0, hue: 0, blend: 0, inject: 1 },
+    },
+    { k: 'ed', type: 'convolve', col: 17, row: 0.6, in: ['fb'], p: { kernel: 1, amount: 0.28, scale: 1, keep: 0 } },
+    { k: 'bl', type: 'bloom', col: 18, row: 0.6, in: ['ed'], p: { thr: 0.72, radius: 9, amount: 0.38, knee: 0.4 } },
+    { k: 'gr', type: 'colourwheels', col: 19, row: 0.6, in: ['bl'], p: { con: 1.12, pivot: 0.3, liftx: -0.03, lifty: -0.05, sat: 1.06 } },
+    { k: 'te', type: 'telemetry', col: 19, row: 1.8, in: ['cm'], p: {} },
+    { k: 'fc', type: 'composite', col: 20, row: 0.6, in: ['gr', 'te'], p: { mode: 2, amount: 1 } },
+    { k: 'out', type: 'output', col: 21, row: 0.6, in: ['fc'] },
+  ],
+});
 
 export const LOOKS = defs.map(d => ({
   name: d.name,

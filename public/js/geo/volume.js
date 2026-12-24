@@ -278,7 +278,7 @@ const flameOf = V => FLAMES[V.flame | 0] || [V.col.map(x => x * 0.6), V.col.map(
 export const MAX_COPIES = 24;
 
 // A frame buffer that draws into the scene's colour alone, so the ray can read the scene's depth meanwhile.
-function colourOnly(gl, tg) {
+export function colourOnly(gl, tg) {
   if (tg.vfbo) return tg.vfbo;
   tg.vfbo = gl.createFramebuffer();
   gl.bindFramebuffer(gl.FRAMEBUFFER, tg.vfbo);

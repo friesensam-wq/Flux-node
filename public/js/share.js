@@ -16,6 +16,7 @@ export function slim(json) {
     if (n.name) o.name = n.name;
     if (n.bypass) o.bypass = true;
     if (n.inputs?.some(s => s != null)) o.inputs = n.inputs;
+    if (n.from) o.from = n.from;
     if (n.mods?.length) o.mods = n.mods.map(m => ({ ...m, amt: +(+m.amt).toFixed(3) }));
     if (n.fx?.length) o.fx = n.fx;
     if (n.com) o.com = n.com;

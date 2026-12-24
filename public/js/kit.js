@@ -114,6 +114,7 @@ export const SHELVES = {
   sopclone: ['SOP', 'Cloners'],
   sopeff: ['SOP', 'Effectors'],
   sopphys: ['SOP', 'Physics'],
+  sopaxiom: ['SOP', 'Axiom machine'],
   popsys: ['POP', 'System'],
   popemit: ['POP', 'Emitters'],
   popforce: ['POP', 'Forces'],

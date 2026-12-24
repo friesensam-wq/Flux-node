@@ -293,6 +293,7 @@ export class Graph {
   remove(id) {
     this.nodes.delete(id);
     for (const n of this.nodes.values()) {
+      if (n.from) n.inputs.forEach((s, i) => s === id && delete n.from[i]);
       n.inputs = n.inputs.map(s => (s === id ? null : s));
       n.mods = n.mods.filter(m => m.src !== id);
     }
@@ -320,7 +321,10 @@ export class Graph {
     if (!a || !b) return 'That node is gone.';
     if (src === dst) return 'A node can’t feed itself. Use Loop start and Loop end for that.';
     // pictures go into picture nodes, signals into signal nodes (like CHOP wires into CHOPs)
-    if (isMod(a) && !isMod(b)) return 'A signal can’t be a picture. Drop it on the node to drive one of its settings instead.';
+    // (a few effects have ports made for a signal, named in sigIn: sound and outside control)
+    const sigPort = !isMod(b) && !!NODE_TYPES[b.type]?.sigIn?.includes(slot);
+    if (sigPort && !isMod(a)) return 'That port takes a signal, such as Audio level or LFO, not a picture.';
+    if (isMod(a) && !isMod(b) && !sigPort) return 'A signal can’t be a picture. Drop it on the node to drive one of its settings instead.';
     if (!isMod(a) && isMod(b)) return 'That’s a signal port. Signal tools take signals, not pictures.';
     if (!(slot >= 0 && slot < b.inputs.length))
       return isMod(b) ? 'That signal tool has no input.' : 'That node has no input to connect to.';
@@ -358,21 +362,26 @@ export class Graph {
     const added = !mat;
     if (added) {
       mat = this.add('g3mat', at);
-      for (const n of fed) n.inputs = n.inputs.map(s => (s === dst ? mat.id : s));
+      for (const n of fed) n.inputs = n.inputs.map((s, i) => (s === dst ? (n.from && delete n.from[i], mat.id) : s));
       mat.inputs[0] = dst;
     }
     mat.inputs[1] = src;
     mat.params.pic = true;
     return { mat, added, shown: [...this.nodes.values()].some(n => n.inputs.includes(mat.id)) };
   }
-  connect(src, dst, slot) {
+  // port: which of the source's outputs, for the few nodes that have several (outPorts); 0 is its picture
+  connect(src, dst, slot, port = 0) {
     if (this.whyNot(src, dst, slot)) return false;
-    this.nodes.get(dst).inputs[slot] = src;
+    const n = this.nodes.get(dst);
+    n.inputs[slot] = src;
+    if (n.from) delete n.from[slot];
+    if (port > 0 && NODE_TYPES[this.nodes.get(src).type].outPorts?.[port]) (n.from ||= {})[slot] = port;
     return true;
   }
   disconnect(dst, slot) {
     const b = this.nodes.get(dst);
     if (b) b.inputs[slot] = null;
+    if (b?.from) delete b.from[slot];
   }
   bind(nodeId, param, src, amt = 0.5) {
     const n = this.nodes.get(nodeId),
@@ -397,6 +406,7 @@ export class Graph {
     const c = this.add(n.type, { x: n.x + 40, y: n.y + 40, params: { ...n.params }, name: n.name });
     c.bypass = n.bypass;
     c.inputs = [...n.inputs];
+    if (n.from) c.from = { ...n.from };
     c.mods = n.mods.map(m => ({ ...m }));
     c.fx = (n.fx || []).map(a => ({ ...a, params: { ...a.params } }));
     if (n.com) c.com = { ...n.com };
@@ -443,6 +453,7 @@ export class Graph {
         name: n.name,
         params: n.params,
         inputs: n.inputs,
+        from: n.from && Object.keys(n.from).length ? { ...n.from } : undefined,
         mods: n.mods,
         bypass: n.bypass,
         com: cleanCom(n.com),
@@ -499,12 +510,14 @@ export class Graph {
           thr: Number.isFinite(a.thr) ? clamp(a.thr, 0.005, 0.5) : 0.04,
         }));
       n._in = Array.isArray(raw.inputs) ? raw.inputs : [];
+      n._from = raw.from && typeof raw.from === 'object' ? raw.from : {};
       n._mods = Array.isArray(raw.mods) ? raw.mods : [];
     }
     for (const n of g.nodes.values()) {
       (n._in || []).forEach((s, i) => {
-        if (s != null && g.nodes.has(s)) g.connect(s, n.id, i);
+        if (s != null && g.nodes.has(s)) g.connect(s, n.id, i, n._from[i] | 0);
       });
+      delete n._from;
       for (const m of n._mods || []) {
         const def = NODE_TYPES[n.type];
         if (Number.isInteger(m.src) && Number.isFinite(m.amt)) {
@@ -677,6 +690,10 @@ export class Runner {
       state: st,
       app: this.app,
       loops: this.loops,
+      // the value of a signal wired into port i (0 to 1), or undefined when there is none
+      sig: i => (n.inputs[i] == null ? undefined : this.vals.get(n.inputs[i])),
+      // whether anything uses output number i
+      wants: i => !!this.taps?.get(n.id)?.has(i),
       // mark this node as failed without throwing (e.g. a Block whose inside failed)
       fail: () => this.errors.add(n.id),
       run: (name = 'main', target = tgt, extraU = {}, samplers = {}) => {
@@ -980,6 +997,15 @@ export class Runner {
     // update every other frame, which roughly halves the cost of busy graphs on a phone
     visit(out?.id);
     if (g.viewId != null) visit(g.viewId);
+    // which of the extra outputs anything is listening to, so a node makes only those
+    this.taps = new Map();
+    for (const id of order) {
+      const n = nodes.get(id);
+      for (const i in n.from || {}) {
+        const s = n.inputs[i];
+        if (s != null) (this.taps.get(s) || this.taps.set(s, new Set()).get(s)).add(n.from[i]);
+      }
+    }
     const core = new Set(order);
     for (const r of roots) visit(r);
     this.fno = (this.fno || 0) + 1;
@@ -988,10 +1014,13 @@ export class Runner {
       const n = nodes.get(id),
         def = NODE_TYPES[n.type];
       // inside a Block, a port fed by a Block input that has nothing plugged in counts as empty
-      const ins = inp(n).map(s => {
+      const ins = inp(n).map((s, i) => {
         const from = s != null ? nodes.get(s) : null;
         if (from?.type === 'blockin' && def.cat !== 'out' && !this.app.blockIns?.[from.params.slot | 0]) return null;
-        return s != null ? this.res.get(s) || null : null;
+        if (s == null) return null;
+        // one of the node's other outputs, or its picture until it has made that one
+        const port = n.from?.[i];
+        return (port && !from?.bypass && this.states.get(s)?.ports?.[port]) || this.res.get(s) || null;
       });
       if (!ins[0] && def.inputs >= 1 && !def.optionalInput && !['out', 'src'].includes(def.cat) && !isSigDef(def) && !n.bypass) {
         if (!this.demoRT || this.demoRT.w !== W || this.demoRT.h !== H) {

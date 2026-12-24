@@ -18,8 +18,10 @@ export const NODE_W = 196,
 // strip, Multi spawn and the 4-input signal tools had a dot hanging off them. The 18px floor is for
 // the signal tools, whose body is only 76px tall: four evenly-spread ports there would be closer
 // together than a port is wide.
+// A node with a great many ports is made tall enough to keep them apart.
+const bodyH = def => (isSigDef(def) ? MOD_H : Math.max(PREV_H, (Math.max(def.inputs || 0, def.outPorts?.length || 0) + 1) * 19));
 const portY = (def, i, n) => {
-  const body = isSigDef(def) ? MOD_H : PREV_H;
+  const body = bodyH(def);
   return HDR + body / 2 + (i - (n - 1) / 2) * Math.max(body / (n + 1), 18);
 };
 // What a port is for. Every declared port is named in the registry (nodes.js fills the ones no node
@@ -174,7 +176,7 @@ export class Editor {
     this.paneRect = { x: r.left, y: r.top, w: r.width, h: r.height };
   }
   nodeH(n) {
-    return isMod(n) ? HDR + MOD_H : HDR + PREV_H;
+    return HDR + bodyH(NODE_TYPES[n.type]);
   }
   // Input dots down the left edge, each with its name beside it. Iterates n.inputs rather than
   // def.inputs because a Block can end up holding more connections than its type declares.
@@ -185,15 +187,18 @@ export class Editor {
     n.inputs.forEach((_, i) => {
       const name = portLabel(def, i),
         y = portY(def, i, cnt);
-      el.append(h('i', { class: 'port in' + (sig ? ' sig' : ''), 'data-slot': i, title: name, style: `top:${y}px` }));
+      el.append(
+        h('i', { class: 'port in' + (sig || def.sigIn?.includes(i) ? ' sig' : ''), 'data-slot': i, title: name, style: `top:${y}px` }),
+      );
       el.append(h('span', { class: 'port-name', style: `top:${y - 8}px`, text: name }));
     });
   }
   inPort(n, i) {
     return { x: n.x, y: n.y + portY(NODE_TYPES[n.type], i, n.inputs.length) };
   }
-  outPort(n) {
-    return { x: n.x + NODE_W, y: n.y + (isMod(n) ? HDR + MOD_H / 2 : HDR + PREV_H / 2) };
+  outPort(n, port = 0) {
+    const def = NODE_TYPES[n.type];
+    return { x: n.x + NODE_W, y: n.y + (def.outPorts ? portY(def, port, def.outPorts.length) : HDR + bodyH(def) / 2) };
   }
   toWorld(cx, cy) {
     const r = this.pane.getBoundingClientRect();
@@ -248,7 +253,7 @@ export class Editor {
       const x = r.x + v.x + n.x * v.k,
         y = r.y + v.y + (n.y + HDR) * v.k,
         w = NODE_W * v.k,
-        hh = PREV_H * v.k;
+        hh = bodyH(NODE_TYPES[n.type]) * v.k;
       if (x + w < r.x || y + hh < r.y || x > r.x + r.w || y > r.y + r.h) continue;
       // use where the browser actually put the preview box: fonts, zoom and scrollbars differ between browsers
       // (Safari on a Mac drew pictures outside their boxes when this was worked out from the layout numbers alone)
@@ -306,13 +311,21 @@ export class Editor {
       el.append(
         h(
           'div',
-          { class: 'preview' },
+          { class: 'preview', style: bodyH(def) > PREV_H ? `height:${bodyH(def)}px` : null },
           h('div', { class: 'n-read', hidden: true }, h('span', { class: 'n-rl' }), h('b', { class: 'n-rv' })),
         ),
         h('div', { class: 'badges' }),
       );
       this.addInPorts(el, n, def, false);
-      el.append(h('i', { class: 'port out', 'data-id': n.id, style: `top:${HDR + PREV_H / 2}px` }));
+      if (def.outPorts) {
+        // several outputs, each with its name: the first is the finished picture
+        el.classList.add('multi');
+        def.outPorts.forEach((name, i) => {
+          const y = portY(def, i, def.outPorts.length);
+          el.append(h('i', { class: 'port out', 'data-id': n.id, 'data-port': i, title: name, style: `top:${y}px` }));
+          el.append(h('span', { class: 'port-name out', style: `top:${y - 8}px`, text: name }));
+        });
+      } else el.append(h('i', { class: 'port out', 'data-id': n.id, style: `top:${HDR + bodyH(def) / 2}px` }));
     }
     el.style.transform = `translate(${n.x}px,${n.y}px)`;
     this.nodesEl.append(el);
@@ -433,7 +446,7 @@ export class Editor {
         const src = s != null && this.graph.nodes.get(s);
         if (src)
           add(
-            this.cablePath(this.outPort(src), this.inPort(n, i)),
+            this.cablePath(this.outPort(src, n.from?.[i]), this.inPort(n, i)),
             (isMod(src) ? 'sig ' : '') + (this.sel === n.id || this.sel === s ? 'hot' : ''),
           );
       });
@@ -540,7 +553,7 @@ export class Editor {
     }
     if (port && port.classList.contains('out')) {
       const src = this.graph.nodes.get(+port.dataset.id);
-      this.drag = { type: 'link', src, sig: isMod(src), moved: false, sx: e.clientX, sy: e.clientY };
+      this.drag = { type: 'link', src, port: port.dataset.port | 0, sig: isMod(src), moved: false, sx: e.clientX, sy: e.clientY };
       this.markTargets(src);
       this.updateTemp(e);
       return;
@@ -550,11 +563,12 @@ export class Editor {
         slot = +port.dataset.slot,
         s = n.inputs[slot];
       if (s != null) {
+        const out = n.from?.[slot] | 0;
         this.graph.disconnect(n.id, slot);
         this.drawCables();
         this.refreshAll();
         const sn = this.graph.nodes.get(s);
-        this.drag = { type: 'link', src: sn, sig: isMod(sn), moved: true, detached: true };
+        this.drag = { type: 'link', src: sn, port: out, sig: isMod(sn), moved: true, detached: true };
         this.markTargets(sn);
         this.updateTemp(e);
       }
@@ -735,7 +749,7 @@ export class Editor {
       return;
     }
     if (d.type === 'link' && !d.moved && !d.detached) {
-      this.arm(d.src);
+      this.arm(d.src, d.port);
       return;
     }
     if (d.type === 'pan') {
@@ -754,10 +768,10 @@ export class Editor {
         inP = dt?.port || t?.closest('.port.in'),
         nodeEl = dt?.nodeEl || t?.closest('.node');
       if (d.sig) {
-        if (inP && nodeEl && nodeEl.classList.contains('is-mod') && inP.classList.contains('sig')) {
+        if (inP && nodeEl && inP.classList.contains('sig')) {
           // signal into a signal tool (Trigger, Lag, Math…), like wiring CHOPs
           const dst = this.graph.nodes.get(+nodeEl.dataset.id);
-          if (this.graph.connect(d.src.id, dst.id, +inP.dataset.slot)) {
+          if (this.graph.connect(d.src.id, dst.id, +inP.dataset.slot, d.port)) {
             this.drawCables();
             this.refreshAll();
             this.cb.commit('Connect');
@@ -772,15 +786,17 @@ export class Editor {
         } else if (d.moved) this.openAddMenu(e.clientX, e.clientY, d.src);
       } else if (inP && nodeEl) {
         const dst = this.graph.nodes.get(+nodeEl.dataset.id);
-        if (this.graph.connect(d.src.id, dst.id, +inP.dataset.slot)) {
+        if (this.graph.connect(d.src.id, dst.id, +inP.dataset.slot, d.port)) {
           const note = this.wake(dst, +inP.dataset.slot);
           this.drawCables();
           this.refreshAll();
           this.cb.commit('Connect');
           if (note) this.cb.toast?.(note, 5000);
         } else this.cb.toast?.(this.graph.whyNot(d.src.id, dst.id, +inP.dataset.slot));
-      } else if (!nodeEl && d.moved) this.openAddMenu(e.clientX, e.clientY, d.src);
-      else if (nodeEl && this.wrapOnto(d.src, this.graph.nodes.get(+nodeEl.dataset.id))) return;
+      } else if (!nodeEl && d.moved) {
+        this.addPort = d.port;
+        this.openAddMenu(e.clientX, e.clientY, d.src);
+      } else if (nodeEl && this.wrapOnto(d.src, this.graph.nodes.get(+nodeEl.dataset.id))) return;
       else {
         // dropped on a node with no port for it: this used to do nothing and say nothing
         if (nodeEl && +nodeEl.dataset.id !== d.src.id) this.cb.toast?.('That node has no input to connect to.');
@@ -793,11 +809,14 @@ export class Editor {
     }
   }
   // Tap an output dot, then tap a node (or one of its input dots) to connect, no dragging needed.
-  arm(src) {
+  arm(src, port = 0) {
     this.armed = src;
+    this.armedPort = port;
     this.pane.classList.add('arming');
     this.pane.classList.toggle('arming-sig', isMod(src));
-    this.pane.querySelectorAll('.port.out').forEach(p => p.classList.toggle('armed', +p.dataset.id === src.id));
+    this.pane
+      .querySelectorAll('.port.out')
+      .forEach(p => p.classList.toggle('armed', +p.dataset.id === src.id && (p.dataset.port | 0) === port));
     // Every port fading out at once used to look like a fault in the app. If nothing on the canvas can
     // take this cable, say so at once, with the reason the graph gave most often - usually that every
     // node left already feeds this one, so wiring back into it would be a loop.
@@ -832,7 +851,7 @@ export class Editor {
     }
     const dst = this.graph.nodes.get(+nodeEl.dataset.id);
     if (isMod(src)) {
-      if (!nodeEl.classList.contains('is-mod')) {
+      if (!nodeEl.classList.contains('is-mod') && !t.closest('.port.in.sig')) {
         this.openParamMenu(x, y, dst, src);
         return;
       }
@@ -868,7 +887,7 @@ export class Editor {
       this.cb.toast?.('That node has no inputs.');
       return;
     }
-    if (this.graph.connect(src.id, dst.id, +inP.dataset.slot)) {
+    if (this.graph.connect(src.id, dst.id, +inP.dataset.slot, this.armedPort)) {
       const note = this.wake(dst, +inP.dataset.slot);
       this.drawCables();
       this.refreshAll();
@@ -883,7 +902,7 @@ export class Editor {
     if (!d?.src) return;
     const w = this.toWorld(e.clientX, e.clientY);
     this.tempPath.setAttribute('class', 'cable temp' + (d.sig ? ' sig' : ''));
-    this.tempPath.setAttribute('d', this.cablePath(this.outPort(d.src), w));
+    this.tempPath.setAttribute('d', this.cablePath(this.outPort(d.src, d.port), w));
   }
 
   // Picking a node out does not open its settings: on a phone they come up as a card over half the map, which
@@ -923,6 +942,7 @@ export class Editor {
     m.style.top = clamp(y, 8, innerHeight - r.height - 8) + 'px';
   }
   closeMenu() {
+    this.addPort = 0;
     this.menuEl.hidden = true;
     this.menuEl.replaceChildren();
   }
@@ -1119,7 +1139,7 @@ export class Editor {
     const def = NODE_TYPES[type],
       n = this.graph.add(type, { x: Math.round((world.x - NODE_W / 2) / 10) * 10, y: Math.round((world.y - 20) / 10) * 10, ...extra });
     if (from && def.inputs && isMod(from) === isSigDef(def)) {
-      this.graph.connect(from.id, n.id, 0);
+      this.graph.connect(from.id, n.id, 0, this.addPort);
       // one rule for both ways of wiring (see wake): this used to warp what came in, which turns a
       // 3D shape into a grey smear and reads as the wire having done nothing
       this.wake(n, 0);
@@ -1336,7 +1356,9 @@ export class Editor {
             h('span', {
               class: 'ip-src',
               text: from
-                ? '← ' + (from.name || NODE_TYPES[from.type].label)
+                ? '← ' +
+                  (from.name || NODE_TYPES[from.type].label) +
+                  (n.from?.[i] ? ' · ' + NODE_TYPES[from.type].outPorts?.[n.from[i]] : '')
                 : // a particle port left empty is not merely empty: the node runs a demo fountain
                   def.popIn?.includes(i)
                   ? 'nothing plugged in — showing demo particles'

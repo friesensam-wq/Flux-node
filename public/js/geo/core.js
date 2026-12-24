@@ -552,7 +552,9 @@ export function sceneBounds(items) {
       (it.frame && it.frame.of === (it.mesh || it.curve) ? it.frame : null) ||
       (it.mesh ? it.mesh.bounds : it.curve ? (it.curve.bounds ||= boundsOf(it.curve.pts)) : null);
     if (!b) continue;
-    if (it.inst) for (let i = 0; i < it.inst.length; i += 16) corner(mul(it.xf, it.inst.subarray(i, i + 16)), b);
+    // a set of copies that already knows the box round all of them (thousands, moving every frame) says so
+    if (it.ibox && it.ibox.of === it.inst) corner(it.xf, it.ibox);
+    else if (it.inst) for (let i = 0; i < it.inst.length; i += 16) corner(mul(it.xf, it.inst.subarray(i, i + 16)), b);
     else corner(it.xf, b);
   }
   if (!(lo[0] <= hi[0])) return { c: [0, 0, 0], r: 1, lo: [-1, -1, -1], hi: [1, 1, 1] };

@@ -4,6 +4,7 @@
 import { perspective, ortho, lookAt, mul4, setMat, sceneTargets, shadowTarget, finishScene } from '../r3d.js';
 import { sceneBounds, tubeAlong, grid, hexRGB, I4, compose } from './core.js';
 import { drawVolumes, fireLights } from './volume.js';
+import { drawBeams } from './beams.js';
 
 // ---------------------------------------------------------------- GPU copies of meshes, kept while they are in use
 const CACHE = new Map();
@@ -369,11 +370,17 @@ export function drawScene(c, scene, o) {
     t = c.t,
     s = c.state,
     quick = !!o.quick;
+  // A very big set of parts (an Axiom machine) is drawn afresh in a node's own little preview only a few times a
+  // second: a dozen nodes each redrawing thousands of parts every frame would leave no time for the picture itself.
+  if (quick && c.app?.graph?.viewId !== c.node?.id && scene.items.some(it => it.ax)) {
+    if (s.lastPreview === out && (s.previews = (s.previews | 0) + 1) % 10) return true;
+    s.lastPreview = out;
+  }
   sweep(e);
   // curves become thin tubes
   const items = [];
   for (const it of scene.items) {
-    if (it.mesh) items.push(it);
+    if (it.mesh || it.labels) items.push(it);
     else if (it.curve) {
       const m = curveMesh(it.curve, it.mat?.lw ?? 0.015);
       if (m) items.push({ ...it, mesh: m, curve: null });
@@ -381,8 +388,10 @@ export function drawScene(c, scene, o) {
   }
   // Smoke and fire (Smoke 3D) come as boxes: framed like any object, but marched through by a ray after the
   // solids instead of drawn as surfaces, and casting no shadow.
+  // Lines of light and number labels (beams.js) go over the solids too.
   const vols = items.filter(it => it.vol),
-    solids = vols.length ? items.filter(it => !it.vol) : items;
+    beams = items.filter(it => it.beam || it.labels),
+    solids = vols.length || beams.length ? items.filter(it => !it.vol && !it.beam && !it.labels) : items;
   // A helper drawn only in a node's own preview (an effector's field) is left out of the framing, so the view
   // does not breathe as the field sweeps out past the clones and back.
   const b = sceneBounds(items.some(it => it.noFrame) ? items.filter(it => !it.noFrame) : items);
@@ -663,6 +672,14 @@ export function drawScene(c, scene, o) {
       out,
       t,
     });
+    gl.bindFramebuffer(gl.FRAMEBUFFER, quick ? (out.msActive ? out.ms.fbo : out.fbo) : tg.fbo);
+    gl.viewport(0, 0, W, H);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LESS);
+    gl.useProgram(pm.prog);
+  }
+  if (beams.length) {
+    drawBeams(e, beams, { VP, eye, fwd, dist, expo: o.expo ?? 1, tg, W, H, quick, out, inst: instGPU });
     gl.bindFramebuffer(gl.FRAMEBUFFER, quick ? (out.msActive ? out.ms.fbo : out.fbo) : tg.fbo);
     gl.viewport(0, 0, W, H);
     gl.enable(gl.DEPTH_TEST);

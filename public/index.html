@@ -96,6 +96,8 @@ svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.6;stroke
 .port.drop{transform:scale(min(calc(1.6 / var(--k,1)),3.6));background:var(--wire)}
 .node.drop>header{background:#222a40}
 .port-name{position:absolute;left:13px;max-width:calc(100% - 26px);z-index:2;font:10.5px var(--mono);color:rgba(255,255,255,.75);text-shadow:0 1px 3px #000;pointer-events:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:.45;transition:opacity .12s}
+/* outputs named down the right edge, on the few nodes that have several */
+.port-name.out{left:auto;right:13px;text-align:right;max-width:46%}
 /* A port that already has a cable needs no caption at rest: the cable says where the picture comes
    from, and Settings names the port. Only an empty port is still a question. */
 .port.in.on+.port-name{opacity:0}
