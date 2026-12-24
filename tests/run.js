@@ -257,7 +257,7 @@ async function page(b, url, opts = {}) {
               state: {},
               app: f.runner.app,
               runner: f.runner,
-              graph: g,
+              graph: f.graph,
               ins: [],
               streams: [],
             });
