@@ -625,8 +625,14 @@ export function clearTo(c, target, bg, dim = 1) {
 export const PREVIEW_VIEW = { rot: [0.22, -0.32, 0], zoom: 0.85, cam: 4.2 };
 // every particle node's picture: its particles, from a fixed slightly-turned camera
 export function preview(c, s) {
-  clearTo(c, c.out, null);
-  drawPoints(c, s, c.out, { ...PREVIEW_VIEW, size: 2.4 * Math.max(1, 560 / c.out.h), shape: 0, glow: 0.9 });
+  // Particles that came from a picture are shown over it, seen straight on so each sits on the spot it was born on.
+  // Without this, plugging a picture into an emitter made the picture vanish and left a few specks of its colours.
+  const { pic, picBehind, gridFit, dot = 6 } = s.meta,
+    over = pic?.tex && picBehind > 0;
+  clearTo(c, c.out, over ? pic : null, picBehind);
+  // a held picture's dots are sized by its own grid; loose ones are drawn big enough to see on a phone
+  const size = (gridFit ? 2.4 : dot) * Math.max(1, 560 / c.out.h);
+  drawPoints(c, s, c.out, { ...PREVIEW_VIEW, ...(over ? { rot: [0, 0, 0], zoom: 1 } : {}), size, shape: 0, glow: 0.9 });
 }
 export function attach(c, s) {
   c.out.pop = s;

@@ -9,7 +9,7 @@ void main(){
   if(p_fit<.5) s=A>M?vec2(1.,M/A):vec2(A/M,1.); else s=A>M?vec2(A/M,1.):vec2(1.,M/A);
   vec2 q=vUv-.5; q.x*=A; q=rot(radians(p_rotate))*q; q/=p_zoom; q-=vec2(p_x,p_y); q.x/=A;
   vec2 uv=q*s+.5; if(p_flip>.5)uv.x=1.-uv.x;
-  bool outside=(uv.x<0.||uv.y<0.||uv.x>1.||uv.y>1.); vec3 c=outside?vec3(0.):texture(uIn0,uv).rgb; c=(c-.5)*p_contrast+.5; c=max(c*p_gain,0.); if(outside&&uHasBg>.5) c=texture(uIn1,vUv).rgb; fragColor=vec4(c,1.);
+  bool outside=(uv.x<0.||uv.y<0.||uv.x>1.||uv.y>1.); vec3 c=outside?vec3(0.):texture(uIn0,uv).rgb; c=(c-.5)*p_contrast+.5; c=max(c*p_gain,0.); if(outside&&uHasBg>.5&&uHasBg<1.5) c=texture(uIn1,vUv).rgb; if(uHasBg>1.5){ vec3 pt=texture(uIn1,vUv).rgb; c=c+pt*(1.-clamp(c,0.,1.)*.5); } fragColor=vec4(c,1.);
 }`;
 export const fitParams = (fit = 0) => [
   S('fit', 'Fit', ['Fill frame', 'Show all'], fit),
@@ -22,6 +22,8 @@ export const fitParams = (fit = 0) => [
   R('contrast', 'Contrast', 0.4, 3, 1),
 ];
 
+// what is plugged into a clip's port: 0 nothing, 1 a picture (shown around the clip), 2 particles (shown over it)
+const behind = c => (c.ins[0]?.pop ? 2 : c.ins[0] ? 1 : 0);
 export function uploadFit(c, source, w, h, still) {
   const s = c.state;
   // a picture or video bigger than the frame gets smaller copies too, so it shrinks smoothly
@@ -31,7 +33,7 @@ export function uploadFit(c, source, w, h, still) {
     s.upKey = still;
     s.upMips = mips;
   }
-  c.run('main', c.out, { uMediaSize: [w, h], uHasBg: c.ins[0] ? 1 : 0 }, { uIn0: s.tex, uIn1: c.ins[0]?.tex });
+  c.run('main', c.out, { uMediaSize: [w, h], uHasBg: behind(c) }, { uIn0: s.tex, uIn1: c.ins[0]?.tex });
 }
 
 export function demoCanvas(c, scene, t) {
@@ -57,7 +59,7 @@ export const SOURCE_NODES = [
     inputs: 1,
     optionalInput: true,
     inputNames: ['picture behind'],
-    desc: 'Built-in demo scenes, or load your own image or video. Optionally plug a picture into the left port to show behind it when the footage does not fill the frame (set Fit to Show all).',
+    desc: 'Built-in demo scenes, or load your own image or video. Optionally plug a picture into the left port to show behind it when the footage does not fill the frame (set Fit to Show all). Particles plugged in there fly in front of it instead.',
     params: [S('src', 'Source', ['Demo scene', 'My file'], 0), S('scene', 'Demo scene', SCENES, 0), ...fitParams(0)],
     actions: [{ id: 'load', label: 'Load image or video…' }],
     frag: FIT,
@@ -70,7 +72,7 @@ export const SOURCE_NODES = [
           // whose video track this browser cannot decode, reports a size of zero, and uploading a
           // zero-sized frame gives a black output with nothing to explain it.
           if (el.readyState >= 2 && el.videoWidth > 0) uploadFit(c, el, el.videoWidth, el.videoHeight, null);
-          else c.run('main', c.out, { uMediaSize: [16, 9], uHasBg: c.ins[0] ? 1 : 0 }, { uIn0: null, uIn1: c.ins[0]?.tex });
+          else c.run('main', c.out, { uMediaSize: [16, 9], uHasBg: behind(c) }, { uIn0: null, uIn1: c.ins[0]?.tex });
         } else uploadFit(c, el, el.naturalWidth, el.naturalHeight, el);
         return;
       }

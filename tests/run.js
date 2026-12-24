@@ -3175,6 +3175,42 @@ async function page(b, url, opts = {}) {
         res.mesh = read(ids[1]);
         ids = build([flat('#ff0000'), ['popemitcurve', { curve: 0, speed: 0, outward: 0, picbright: 1 }, [0]]]);
         res.curve = read(ids[1]);
+        // What you see: a picture plugged into an emitter stays in view with its particles over it, on a tall phone
+        // frame too, and particles plugged into Footage are drawn in front of the clip rather than hidden behind it
+        const look = id => {
+          const t = f.runner.res.get(id),
+            d = f.eng.snapshot(t, t.w, t.h).data,
+            n = d.length / 4;
+          let red = 0,
+            bright = 0;
+          for (let i = 0; i < d.length; i += 4) {
+            if (d[i] > 60 && d[i + 2] < 40) red++;
+            if (d[i + 2] > 90) bright++;
+          }
+          return { red: red / n, bright: bright / n };
+        };
+        const was = g.cfg.aspect;
+        g.cfg.aspect = '9:16';
+        res.seen = {};
+        for (const t of ['popemitprim', 'popemitmesh', 'popemitcurve']) {
+          ids = build([flat('#ff0000'), [t, { piccol: 0 }, [0]]], 60);
+          res.seen[t] = look(ids[1]);
+        }
+        ids = build([flat('#ff0000'), ['popemitprim', { piccol: 0 }, [0]], ['popbuoy', {}, [1]]], 60);
+        res.seen.after = look(ids[2]);
+        ids = build([flat('#000000'), ['popemitprim', {}, [0]]], 60);
+        res.dark = look(ids[1]);
+        ids = build(
+          [
+            ['popemitprim', {}, []],
+            ['media', { scene: 2, fit: 0 }, [0]],
+          ],
+          60,
+        );
+        const over = look(ids[1]).bright;
+        ids = build([['media', { scene: 2, fit: 0 }, []]], 5);
+        res.front = [look(ids[0]).bright, over];
+        g.cfg.aspect = was;
         // Picture UV with its port empty, after an emitter that has the red picture but keeps its own colour
         ids = build([flat('#ff0000'), ['popemitprim', { ...disc, piccol: 0 }, [0]], ['poptopuv', { bright: 1 }, [1]]]);
         res.uvOwn = read(ids[2]);
@@ -3266,6 +3302,12 @@ async function page(b, url, opts = {}) {
         r.old.kept.join() === 'false,1,false' && r.fresh.join() === 'true,true',
         'and saves that way again, while new nodes get the new behaviour',
       );
+      ok(
+        Object.values(r.seen || {}).length === 4 && Object.values(r.seen).every(s => s.red > 0.2 && s.bright > 0.02),
+        `a picture plugged into an emitter stays in view with the particles clearly over it (${JSON.stringify(r.seen)})`,
+      );
+      ok(r.dark?.bright > 0.02, `particles born on a dark part of the picture can still be seen (${r.dark?.bright.toFixed(3)})`);
+      ok(r.front?.[1] > r.front?.[0] + 0.03, `particles plugged into Footage fly in front of the clip (${r.front})`);
       ok(r.old.ports === 1, 'an old Primitive emitter gets the new picture port, empty');
       ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
       await p.ctx.close();

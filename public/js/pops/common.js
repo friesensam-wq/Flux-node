@@ -75,7 +75,8 @@ export function opDef(d) {
 export function emitDef(d) {
   const def = popDef({
     ...d,
-    params: [...d.params, ...EMIT_PARAMS(d.emit || {})],
+    // last, so projects saved before it keep every setting
+    params: [...d.params, ...EMIT_PARAMS(d.emit || {}), R('behind', 'Show the picture behind', 0, 1, d.behind)],
     step(c) {
       d.before?.(c, c.P);
       return runEmitter(

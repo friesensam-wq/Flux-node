@@ -275,11 +275,12 @@ const picEmit = emitDef({
     ...PIC_LOOK,
   ],
   emit: { ...PIC_EMIT, life: 6, cap: 2 },
+  behind: 0, // the particles are the picture here
   body: PIC_GRID,
   grid: (c, P) => (P.layout | 0) === 0,
   // tells Texture how big the picture is, so each particle's own piece is exactly as big as the particle, and
   // hands the picture on with the particles, for a Picture UV further down with nothing in its picture port
-  meta: (c, P) => ({ ...((P.layout | 0) === 0 ? { gridFit: P.fit } : {}), pic: c.ins[0] || null }),
+  meta: (c, P) => ({ ...((P.layout | 0) === 0 ? { gridFit: P.fit } : {}), pic: c.ins[0] || null, picBehind: P.behind }),
   keep: true,
   samplers: c => ({ uIn1: c.ins[0]?.tex, uIn2: c.ins[0]?.tex }),
 });
@@ -294,9 +295,10 @@ const maskEmit = emitDef({
   desc: 'Particles are born only where a mask is white: a tracker’s mask, a threshold, a shape you drew. They take their colour from the picture in the second port, or from the mask itself.',
   params: [G('Mask'), B('soft', 'Grey parts give fewer particles', true), ...PIC_LOOK],
   emit: PIC_EMIT,
+  behind: 0.5,
   body: pickBody(`(p_soft>.5? smoothstep(p_thr*.5,1.,luma(texture(uIn1,uv).rgb)) : step(p_thr,luma(texture(uIn1,uv).rgb)))`),
   samplers: c => ({ uIn1: c.ins[0]?.tex, uIn2: (c.ins[1] || c.ins[0])?.tex }),
-  meta: c => ({ pic: c.ins[1] || c.ins[0] || null }),
+  meta: (c, P) => ({ pic: c.ins[1] || c.ins[0] || null, picBehind: P.behind, dot: 3 }),
 });
 
 // The emitters that make particles from a shape used to have no input at all, so a picture tapped onto one only
@@ -315,11 +317,14 @@ uniform sampler2D uPicIn; uniform float uPicOn;
 void takePic(inout Pt q){
   if(uPicOn<.5) return;
   vec2 uv=clamp(vec2(q.p.x/(uAspect*p_picfit)*.5+.5,q.p.y/p_picfit*.5+.5),0.,1.);
-  q.a.yz=uv; q.c.rgb=mix(q.c.rgb,texture(uPicIn,uv).rgb*p_picbright,p_piccol); }`;
+  // born over a dark part of the picture it would be black on black: there it keeps a little of its own colour
+  vec3 t=texture(uPicIn,uv).rgb; t=t*p_picbright+q.c.rgb*.5*(1.-smoothstep(.02,.2,luma(t)));
+  q.a.yz=uv; q.c.rgb=mix(q.c.rgb,t,p_piccol); }`;
 const picIn = {
   inputs: 1,
   inputNames: ['picture (optional)'],
-  meta: c => ({ pic: c.ins[0] || null }),
+  behind: 0.5,
+  meta: (c, P) => ({ pic: c.ins[0] || null, picBehind: P.behind }),
 };
 const picUniforms = c => ({ uPicOn: c.ins[0] ? 1 : 0 });
 const picSamplers = c => ({ uPicIn: c.ins[0]?.tex });
@@ -464,6 +469,9 @@ const popEmit = emitDef({
 }`,
   // the source particles are read once per frame (with nothing plugged in, the built-in fountain runs once)
   before: c => (c.state.src = inStream(c, 0)),
+  // the picture its parents came from stays in view behind the new particles
+  behind: 0.5,
+  meta: (c, P) => ({ pic: c.state.src.meta?.pic || null, picBehind: P.behind }),
   uniforms: c => ({ uSrcN: c.state.src.n }),
   samplers: c => {
     const s = c.state.src;

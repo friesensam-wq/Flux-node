@@ -195,11 +195,13 @@ export const hasCommon = d => !!d && famOf(d) === 'TOP' && d.cat !== 'out' && !i
 // that starts in its off position - a generator's "Combine with picture", and Footage's Fit, which
 // leaves the picture behind nowhere to show. Plugging something in is the moment a person means it to
 // show, so the setting moves with the wire and the toast says which one moved.
-export function wakeOnWire(def, node, slot) {
+export function wakeOnWire(def, node, slot, particles = false) {
   if (!def || slot !== 0 || !node) return null;
   const p = node.params || {};
   if (def.genBlend && !((p.gmode | 0) > 0))
     return { k: 'gmode', v: 3, note: 'Combine with picture set to Screen, so what you plugged in shows. Change it on the node.' };
+  // particles go in front of a clip, whatever its Fit (see uploadFit)
+  if (particles && (def.type === 'media' || def.type === 'camera')) return { note: 'Your particles now fly in front of the picture.' };
   // Footage is the one that cannot be made to show everything: the picture behind fills the edges the
   // clip leaves empty, and with Fit on Fill frame there are never any. Show all at least gives it room,
   // and the line says plainly that it shows around the clip, not through it.

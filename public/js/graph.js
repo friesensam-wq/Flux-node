@@ -247,7 +247,7 @@ function blockFrom(raw, depth) {
   return { block: { exposed: exposed.filter(e => inner.nodes.has(e.id)) }, inner };
 }
 export const blockJSON = n => ({ exposed: (n.block?.exposed || []).map(e => ({ ...e })), graph: innerOf(n).toJSON() });
-const POP_OUT = new Set(['popsys', 'popemit', 'popforce', 'popshade', 'poprender']);
+export const POP_OUT = new Set(['popsys', 'popemit', 'popforce', 'popshade', 'poprender']);
 const POP_WRAPPERS = new Set(['block', 'blockin', 'loopin', 'loopout', 'nullpic', 'cachepic']);
 const makesParticles = type => POP_OUT.has(NODE_TYPES[type]?.cat) || POP_WRAPPERS.has(type);
 // 3D build nodes and effectors hand each other a 3D scene; the wrappers pass whatever they are given straight on.

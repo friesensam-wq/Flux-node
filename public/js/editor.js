@@ -1,7 +1,7 @@
 // Node graph editor + inspector (DOM/SVG). Node previews are punched holes; the GL canvas behind paints into them.
 import { NODE_TYPES, NODE_LIST } from './nodes.js';
 import { isSigDef, shown, paramsOf, FAMILIES, SHELVES, shelfOf, famOf, famColor, hasCommon, wakeOnWire } from './kit.js';
-import { isMod, defaultsFor, innerOf, COM_DEFAULTS, cleanCom, RES_OPTS, FMT_OPTS, FILT_OPTS, exprName } from './graph.js';
+import { isMod, defaultsFor, innerOf, COM_DEFAULTS, cleanCom, RES_OPTS, FMT_OPTS, FILT_OPTS, exprName, POP_OUT } from './graph.js';
 import { compileExpr } from './expr.js';
 import { randomParams } from './looks.js';
 import { shaderStatus, TEMPLATES } from './packs/shader-code.js';
@@ -622,9 +622,10 @@ export class Editor {
   // turned on, turn that setting on and hand back the line to say so (see wakeOnWire in kit.js).
   // Called before commit, so one undo takes the setting back with the wire.
   wake(dst, slot) {
-    const w = wakeOnWire(NODE_TYPES[dst.type], dst, slot);
+    const src = this.graph.nodes.get(dst.inputs[slot]),
+      w = wakeOnWire(NODE_TYPES[dst.type], dst, slot, !!src && POP_OUT.has(NODE_TYPES[src.type].cat));
     if (!w) return null;
-    dst.params[w.k] = w.v;
+    if (w.k) dst.params[w.k] = w.v;
     return w.note;
   }
   // A picture dropped on a shape: wrap it on, with a Material beside the shape in the first clear spot.
