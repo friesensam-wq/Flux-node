@@ -2845,10 +2845,12 @@ async function page(b, url, opts = {}) {
           sys = g.add('popsystem', { x: 40, y: 320 }),
           fed = g.add('popcurl', { x: 300, y: 320 }),
           ren = g.add('poppoint', { x: 560, y: 320 }),
+          bare = g.add('popcurl', { x: 560, y: 600 }),
           out = g.add('output', { x: 820, y: 180 });
         g.connect(sys.id, fed.id, 0);
         g.connect(fed.id, ren.id, 0);
         g.connect(ren.id, out.id, 0);
+        g.connect(bare.id, ren.id, 1);
         g.viewId = out.id;
         window.__flux.editor.sync();
         const pops = NODE_LIST.filter(d => /^pop/.test(d.cat));
@@ -2867,19 +2869,20 @@ async function page(b, url, opts = {}) {
             await new Promise(r => setTimeout(r, 50));
             return document.querySelector('#toast')?.textContent || '';
           })(),
+          bridged: g.nodes.get(lone.inputs[0])?.type === 'popemittop' && g.nodes.get(lone.inputs[0]).inputs[0] === med.id,
           picOk: g.whyNot(med.id, ren.id, 1),
           popOk: g.whyNot(sys.id, fed.id, 0),
-          lone: lone.id,
+          bare: bare.id,
           fed: fed.id,
           // every port named "particles" is marked, and no mask or picture port is
           marked: pops.every(d => (d.inputNames || []).every((nm, i) => /^particles\b/.test(nm) === !!d.popIn?.includes(i))),
           pops: pops.length,
         };
       });
-      ok(/takes particles/.test(r.refused || ''), 'a picture cannot be plugged into a particles port');
+      ok(/takes particles/.test(r.refused || ''), 'a bare picture is not run as if it were particles');
       ok(
-        /takes particles/.test(r.tapSays) && !/loop/.test(r.tapSays),
-        'tapping a picture onto a particle node explains why, instead of blaming a loop',
+        /Picture emitter was added/.test(r.tapSays) && r.bridged,
+        'tapping a picture onto a particle node puts a Picture emitter in between and says so',
       );
       ok(r.picOk === null, 'a picture still goes into a picture port');
       ok(r.popOk === null, 'particles still go into a particles port');
@@ -2887,13 +2890,81 @@ async function page(b, url, opts = {}) {
       await p.waitForTimeout(2500);
       const badges = await p.evaluate(
         ids => ids.map(id => [...document.querySelector(`.node[data-id="${id}"]`).querySelectorAll('.badge')].map(b => b.textContent)),
-        [r.lone, r.fed],
+        [r.bare, r.fed],
       );
       ok(
         badges[0].some(t => /demo particles/.test(t)),
         'a node with no emitter says it is showing demo particles',
       );
       ok(badges[1].length === 0, 'a node with real particles says nothing');
+      // the same by dragging right onto Connect's particles port, then dropping it on a second node
+      const spots = await p.evaluate(async () => {
+        const g = window.__flux.graph,
+          e = window.__flux.editor;
+        for (const id of [...g.nodes.keys()]) g.remove(id);
+        const med = g.add('media', { x: 40, y: 160 }),
+          warp = g.add('displace', { x: 300, y: 160 }),
+          con = g.add('popconnect', { x: 900, y: 160 }),
+          pt = g.add('poppoint', { x: 900, y: 520 }),
+          o = g.add('output', { x: 1200, y: 160 });
+        g.connect(med.id, warp.id, 0);
+        g.connect(con.id, o.id, 0);
+        e.sync();
+        e.view.x = e.view.y = 0;
+        e.view.k = 0.6;
+        e.applyView();
+        await new Promise(r => setTimeout(r, 300));
+        const mid = q => {
+          const b = document.querySelector(q).getBoundingClientRect();
+          return [b.left + b.width / 2, b.top + b.height / 2];
+        };
+        window.__ids = { med, warp, con, pt, o };
+        return {
+          from: mid(`.node[data-id="${warp.id}"] .port.out`),
+          con: mid(`.node[data-id="${con.id}"] .port.in[data-slot="0"]`),
+          pt: mid(`.node[data-id="${pt.id}"] .port.in[data-slot="0"]`),
+        };
+      });
+      for (const to of [spots.con, spots.pt]) {
+        await p.mouse.move(...spots.from);
+        await p.mouse.down();
+        await p.mouse.move(...to, { steps: 8 });
+        await p.mouse.up();
+        await p.waitForTimeout(200);
+      }
+      await p.waitForTimeout(2500);
+      const drag = await p.evaluate(() => {
+        const f = window.__flux,
+          g = f.graph,
+          e = f.editor,
+          { med, warp, con, pt, o } = window.__ids,
+          ems = [...g.nodes.values()].filter(n => n.type === 'popemittop'),
+          em = ems[0];
+        const { W, H } = g.size(),
+          d = f.eng.snapshot(f.runner.res.get(o.id), W, H).data;
+        let lit = 0;
+        for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] > 60) lit++;
+        const res = {
+          one: ems.length === 1 && em.inputs[0] === warp.id && con.inputs[0] === em.id && pt.inputs[0] === em.id,
+          lit: lit / (W * H),
+          demo: [...document.querySelectorAll(`.node[data-id="${con.id}"] .badge`)].some(b => /demo/.test(b.textContent)),
+        };
+        // a picture made from the particles themselves would be a loop, and is still refused
+        const bl = g.add('blur', {});
+        g.connect(con.id, bl.id, 0);
+        res.loop = g.canEmit(bl.id, con.id, 0);
+        // the add menu: pull a picture out into empty space and choose a particle node
+        e.addPort = 0;
+        e.addNode('popcurl', { x: 300, y: 600 }, med);
+        const curl = [...g.nodes.values()].find(n => n.type === 'popcurl'),
+          up = g.nodes.get(curl.inputs[0]);
+        res.menu = up?.type === 'popemittop' && up.inputs[0] === med.id;
+        return res;
+      });
+      ok(drag.one, 'dragging an effect onto Connect wires it through one Picture emitter, used again for a second node');
+      ok(drag.lit > 0.002 && !drag.demo, `and Connect draws from the picture, not the demo fountain (${drag.lit.toFixed(3)} lit)`);
+      ok(!drag.loop, 'a picture made from the same particles is still refused');
+      ok(drag.menu, 'choosing a particle node from the add menu does the same');
       ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
       await p.ctx.close();
     }

@@ -605,8 +605,12 @@ export class Editor {
     for (const p of nodeEl.querySelectorAll('.port.in')) {
       const r = p.getBoundingClientRect(),
         d = Math.hypot(r.left + r.width / 2 - x, r.top + r.height / 2 - y),
-        bad = src ? !!this.graph.whyNot(src.id, +nodeEl.dataset.id, +p.dataset.slot) : false,
-        score = d + (bad ? 1e6 : 0);
+        slot = +p.dataset.slot,
+        dst = +nodeEl.dataset.id,
+        bad = src ? !!this.graph.whyNot(src.id, dst, slot) : false,
+        // a particles port takes a picture too, but one already in use is only replaced by dropping right on its dot
+        turns = bad && this.graph.canEmit(src.id, dst, slot) && this.graph.nodes.get(dst).inputs[slot] == null,
+        score = d + (bad && !turns ? 1e6 : 0);
       if (score < bd) {
         bd = score;
         best = p;
@@ -640,6 +644,30 @@ export class Editor {
     this.cb.toast?.(what + (w.shown ? '' : ' Tap the eye on the Material to see it, or wire it into Render 3D.'), 5000);
     return true;
   }
+  // halfway between two nodes, moved down until it covers nothing
+  between(a, b) {
+    const at = { x: Math.round((a.x + b.x) / 20) * 10, y: Math.round((a.y + b.y) / 20) * 10 };
+    const clash = () => [...this.graph.nodes.values()].find(n => Math.abs(n.x - at.x) < NODE_W + 10 && Math.abs(n.y - at.y) < 170);
+    for (let i = 0, n; i < 40 && (n = clash()); i++) at.y = n.y + 180;
+    return at;
+  }
+  // A picture dropped on a particles port: put a Picture emitter in between and say so.
+  emitInto(src, dst, slot, port) {
+    if (!this.graph.canEmit(src.id, dst.id, slot)) return false;
+    const w = this.graph.emitInto(src.id, dst.id, slot, port, this.between(src, dst));
+    if (!w) return false;
+    if (w.added) this.buildNode(w.em);
+    this.drawCables();
+    this.refreshAll();
+    this.cb.commit('Connect as particles');
+    this.cb.toast?.(
+      w.added
+        ? 'Connected. A Picture emitter was added in between, to turn the picture into particles.'
+        : 'Connected, through the Picture emitter this picture already feeds.',
+      5000,
+    );
+    return true;
+  }
   // Mark every input port with whether this cable could land there, asking the graph the same
   // question the drop will ask, so what lights up can never disagree with what happens.
   // Hands back how many nodes could take it and, when none could, the reason the graph gave most
@@ -656,7 +684,7 @@ export class Editor {
       if (!n) continue;
       let any = false;
       for (const p of el.querySelectorAll('.port.in')) {
-        const no = this.graph.whyNot(src.id, id, +p.dataset.slot);
+        const no = this.graph.canEmit(src.id, id, +p.dataset.slot) ? null : this.graph.whyNot(src.id, id, +p.dataset.slot);
         p.classList.toggle('ok', !no);
         p.classList.toggle('no', !!no);
         any = any || !no;
@@ -792,7 +820,8 @@ export class Editor {
           this.refreshAll();
           this.cb.commit('Connect');
           if (note) this.cb.toast?.(note, 5000);
-        } else this.cb.toast?.(this.graph.whyNot(d.src.id, dst.id, +inP.dataset.slot));
+        } else if (!this.emitInto(d.src, dst, +inP.dataset.slot, d.port))
+          this.cb.toast?.(this.graph.whyNot(d.src.id, dst.id, +inP.dataset.slot));
       } else if (!nodeEl && d.moved) {
         this.addPort = d.port;
         this.openAddMenu(e.clientX, e.clientY, d.src);
@@ -879,8 +908,9 @@ export class Editor {
     if (!inP) {
       // No particular port was tapped, so pick the one the person almost certainly meant: the first
       // free port that would actually accept this cable, and failing that the first port at all.
-      const ports = [...nodeEl.querySelectorAll('.port.in')];
-      inP = ports.find(p => dst.inputs[+p.dataset.slot] == null && !this.graph.whyNot(src.id, dst.id, +p.dataset.slot)) || ports[0];
+      const ports = [...nodeEl.querySelectorAll('.port.in')],
+        takes = slot => !this.graph.whyNot(src.id, dst.id, slot) || this.graph.canEmit(src.id, dst.id, slot);
+      inP = ports.find(p => dst.inputs[+p.dataset.slot] == null && takes(+p.dataset.slot)) || ports[0];
     }
     if (!inP) {
       if (this.wrapOnto(src, dst)) return;
@@ -895,7 +925,8 @@ export class Editor {
       this.cb.toast?.(note || 'Connected.', note ? 5000 : 1200);
       // Tap-to-connect used to blame a loop for every refusal, so a picture tapped onto a particle
       // node said "That would make a loop" and gave no clue what to do. Ask the graph for the real reason.
-    } else this.cb.toast?.(this.graph.whyNot(src.id, dst.id, +inP.dataset.slot), 5000);
+    } else if (!this.emitInto(src, dst, +inP.dataset.slot, this.armedPort))
+      this.cb.toast?.(this.graph.whyNot(src.id, dst.id, +inP.dataset.slot), 5000);
   }
   updateTemp(e) {
     const d = this.drag;
@@ -1139,7 +1170,10 @@ export class Editor {
     const def = NODE_TYPES[type],
       n = this.graph.add(type, { x: Math.round((world.x - NODE_W / 2) / 10) * 10, y: Math.round((world.y - 20) / 10) * 10, ...extra });
     if (from && def.inputs && isMod(from) === isSigDef(def)) {
-      this.graph.connect(from.id, n.id, 0, this.addPort);
+      if (!this.graph.connect(from.id, n.id, 0, this.addPort)) {
+        const w = this.graph.emitInto(from.id, n.id, 0, this.addPort, this.between(from, n));
+        if (w?.added) this.buildNode(w.em);
+      }
       // one rule for both ways of wiring (see wake): this used to warp what came in, which turns a
       // 3D shape into a grey smear and reads as the wire having done nothing
       this.wake(n, 0);

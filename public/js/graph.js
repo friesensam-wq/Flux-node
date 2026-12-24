@@ -334,7 +334,7 @@ export class Graph {
     // so a whole chain drew the identical spray and looked as though none of it did anything.
     const pin = NODE_TYPES[b.type]?.popIn;
     if (pin?.includes(slot) && !makesParticles(a.type))
-      return 'That port takes particles, not a picture. To turn a picture into particles, wire it into a Picture emitter (Particles · Emitters) and the emitter into this node. Particles can feed effects, but effects can’t feed particles directly.';
+      return 'That port takes particles, not a picture. To turn a picture into particles, wire it into a Picture emitter (Particles · Emitters) and the emitter into this node.';
     // A 3D port used to refuse a picture. Now anything goes in: a picture wired into one becomes a flat
     // card with the picture on it (see pictureCard in geo/core.js), so a clip or an effect chain can be
     // cloned, placed and lit like any other object. A particle stream is the one thing that still can't:
@@ -368,6 +368,28 @@ export class Graph {
     mat.inputs[1] = src;
     mat.params.pic = true;
     return { mat, added, shown: [...this.nodes.values()].some(n => n.inputs.includes(mat.id)) };
+  }
+  // A picture dropped on a particles port has an obvious meaning too: become particles. That takes a Picture
+  // emitter in between, which the editor puts in (see emitInto).
+  canEmit(src, dst, slot) {
+    const a = this.nodes.get(src),
+      b = this.nodes.get(dst);
+    if (!a || !b || isMod(a) || isMod(b) || makesParticles(a.type) || isGeoDef(NODE_TYPES[a.type])) return false;
+    return !!NODE_TYPES[b.type]?.popIn?.includes(slot) && !this.reaches(src, dst);
+  }
+  // The picture, through a Picture emitter, into the port. An emitter the same picture already feeds is used again.
+  emitInto(src, dst, slot, port = 0, at) {
+    if (!this.canEmit(src, dst, slot)) return null;
+    let em = [...this.nodes.values()].find(
+      n => n.type === 'popemittop' && !n.bypass && n.inputs[0] === src && (n.from?.[0] | 0) === port && !this.reaches(n.id, dst),
+    );
+    const added = !em;
+    if (added) {
+      em = this.add('popemittop', at);
+      this.connect(src, em.id, 0, port);
+    }
+    this.connect(em.id, dst, slot);
+    return { em, added };
   }
   // port: which of the source's outputs, for the few nodes that have several (outPorts); 0 is its picture
   connect(src, dst, slot, port = 0) {
