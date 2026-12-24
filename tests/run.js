@@ -248,11 +248,18 @@ async function page(b, url, opts = {}) {
           if (def.cat !== 'mod') continue;
           n++;
           try {
-            const v = def.evalMod(Object.fromEntries(def.params.filter(p => p.t !== 'group').map(p => [p.k, p.v])), {
+            // everything the runner hands a signal node, so one that reads its inputs or other nodes (Script) can run
+            const P = Object.fromEntries(def.params.filter(p => p.t !== 'group').map(p => [p.k, p.v]));
+            const v = def.evalMod(P, {
               t: 1,
-              node: { id: 1 },
+              dt: 1 / 30,
+              node: { id: 'sig', type, params: P },
               state: {},
               app: f.runner.app,
+              runner: f.runner,
+              graph: g,
+              ins: [],
+              streams: [],
             });
             if (!Number.isFinite(v)) bad.push(type);
           } catch {
