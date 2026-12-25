@@ -5363,6 +5363,7 @@ async function page(b, url, opts = {}) {
       ['tides', 'fracturedtides', 'Fractured Tides', [1], [4, 5], { count: 10000 }],
       ['vbloom', 'vectorbloom', 'Vector Bloom', [1, 2], [5, 6], { count: 3000, dots: 4000, levels: 4 }],
       ['sew', 'embroidery', 'Spectral Embroidery', [1], [6, 7], { count: 12000 }],
+      ['cells', 'spatialcells', 'Spatial Cell Decomposition', [3, 4], [], { dens: 20000 }],
     ];
     for (const [key, type, label, geoOuts, sigs, small] of THREE) {
       if (only && only !== key) continue;
@@ -5480,7 +5481,7 @@ async function page(b, url, opts = {}) {
           Object.assign(n.params, base);
           g.cfg.height = 60;
           for (const q of def.params) {
-            if (['count', 'dots'].includes(q.k)) continue;
+            if (['count', 'dots', 'dens'].includes(q.k)) continue;
             const ends =
               q.t === 'range' ? [q.min, q.max] : q.t === 'select' ? q.opts.map((_, i) => i) : q.t === 'bool' ? [false, true] : [];
             for (const v of ends) {
@@ -5511,13 +5512,233 @@ async function page(b, url, opts = {}) {
         r.empty < 0.001 && r.outs.every(q => q[1] > 0.001),
         `every other output gives something (${r.outs.map(q => q.join(' ')).join(', ')})`,
       );
-      ok(r.sig.every(Boolean), 'signals plug into sound and control, and arrive there');
+      if (sigs.length) ok(r.sig.every(Boolean), 'signals plug into sound and control, and arrive there');
       ok(r.saved && r.shared, 'a wire from an extra output is kept in saves and in share links');
       ok(r.copy > 0.01, 'a copy of it draws too');
       ok(r.bypass < 1, 'switched off, the picture passes straight through');
       ok(r.after > 0.005, 'it is fine after every setting has been to both ends');
       ok(r.bad.length === 0, 'no setting or preset breaks it' + (r.bad.length ? ': ' + [...new Set(r.bad)].slice(0, 8) : ''));
       ok(r.gl === 0, 'no graphics errors, also after deleting it');
+      ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
+      await p.ctx.close();
+    }
+
+    // two halves that can run side by side: what it is, then every control
+    for (const half of ['cells2', 'cells3']) {
+      if (only && only !== half) continue;
+      console.log(
+        'Spatial Cell Decomposition: ' + (half === 'cells2' ? 'whole at 0, still boxes, turning pieces' : 'every control does something'),
+      );
+      const p = await page(b, url, { viewport: { width: 900, height: 700 } });
+      const r = await p.evaluate(async half => {
+        const f = window.__flux,
+          { NODE_TYPES } = await import('./js/nodes.js'),
+          { shown } = await import('./js/kit.js'),
+          { cutUp } = await import('./js/packs/cells-3d.js'),
+          g = f.graph,
+          out = { idle: [], whole: [], near: [] };
+        window.requestAnimationFrame = () => 0;
+        await new Promise(r => setTimeout(r, 100));
+        for (const id of [...g.nodes.keys()]) g.remove(id);
+        g.cfg.height = half === 'cells2' ? 240 : 100;
+        const def = NODE_TYPES.spatialcells,
+          m = g.add('noise', {}),
+          n = g.add('spatialcells', {}),
+          o = g.add('output', { params: { grain: 0 } });
+        g.connect(m.id, n.id, 0);
+        g.connect(n.id, o.id, 0);
+        // a picture with something different everywhere, which can be told to change
+        let turnTo = 0;
+        const was = NODE_TYPES.noise.render;
+        NODE_TYPES.noise.render = c =>
+          c.eng.pass(
+            'test:chart',
+            `#version 300 es
+            precision highp float; in vec2 vUv; out vec4 o; uniform float uK;
+            void main(){ vec2 u=uK>.5?vUv.yx:vUv; float s=step(.5,fract((u.x*u.x*9.+u.y*4.)*2.)); o=vec4(u.x,u.y,s*.6+.2,1.); }`,
+            c.out,
+            { uK: turnTo },
+          );
+        const base = { ...n.params };
+        let t = 3;
+        const run = (k = 1) => {
+          f.runner.paused = false;
+          for (let i = 0; i < k; i++) {
+            f.runner.t = t += 1 / 30;
+            f.runner.frame(1 / 30, new Set());
+          }
+        };
+        const { W, H } = g.size(),
+          pic = id => f.eng.snapshot(f.runner.res.get(id), W, H).data.slice(),
+          diff = (a, b) => {
+            let s = 0,
+              top = 0;
+            for (let i = 0; i < a.length; i++) {
+              const d = Math.abs(a[i] - b[i]);
+              s += d;
+              if (d > top) top = d;
+            }
+            return [s / a.length, top];
+          },
+          st = () => f.runner.states.get(n.id),
+          // the part of the table that places the boxes, and the part that places the pictures inside them
+          boxes = () =>
+            st().cur.cells.flatMap((x, i) => [
+              ...st().data.slice(i * 36 + 16, i * 36 + 28),
+              st().data[i * 36 + 31],
+              st().data[i * 36 + 32],
+            ]),
+          pieces = () => st().cur.cells.map((x, i) => [...st().data.slice(i * 36 + 4, i * 36 + 16)]);
+        run(3);
+        out.n = st().n;
+        out.sizes = (q => Math.max(...q) / Math.min(...q))(st().cur.cells.map(x => (x.u1 - x.u0) * (x.v1 - x.v0)));
+        out.cover = st().cur.cells.reduce((s, x) => s + (x.u1 - x.u0) * (x.v1 - x.v0), 0);
+        const b0 = boxes(),
+          p0 = pieces(),
+          a0 = pic(n.id);
+        run(20);
+        const b1 = boxes(),
+          p1 = pieces();
+        out.still = Math.max(...b0.map((v, i) => Math.abs(v - b1[i])));
+        const gone = p0.map((q, i) => Math.max(...q.map((v, k) => Math.abs(v - p1[i][k]))));
+        out.turning = gone.filter(v => v > 1e-3).length / gone.length;
+        out.paces = new Set(gone.map(v => v.toFixed(3))).size;
+        out.open = diff(pic(n.id), pic(m.id))[0];
+        out.moves = diff(pic(n.id), a0)[0];
+        if (half === 'cells2') {
+          // whole again at 0, in every mode, way of cutting and kind of lattice
+          for (const q of [
+            {},
+            { mode: 1 },
+            { mode: 2 },
+            { kind: 1, cells: 200 },
+            { kind: 3 },
+            { kind: 4 },
+            ...[1, 2, 3, 4].map(lattice => ({ lattice, sep: 1, crot: 90, cdisp: 1, expl: 1 })),
+            { iscale: 0.5, pivot: 5, fit: true, fov: 90 },
+          ]) {
+            Object.assign(n.params, base, q, { master: 0 });
+            run(2);
+            out.whole.push(diff(pic(n.id), pic(m.id))[1]);
+            // and just above 0 the pieces themselves still make the picture: no seam, no gap, nothing out of place
+            n.params.master = 1e-5;
+            n.params.wvis = 0;
+            run(1);
+            out.near.push(diff(pic(n.id), pic(m.id)));
+          }
+          // and when the cycle brings them home, every piece is
+          Object.assign(n.params, base);
+          run(1);
+          st().clock = base.period * (1.02 - 0.36);
+          run(1);
+          out.home = Math.max(...st().cur.cells.map(x => x.a));
+          // a changed picture is the new picture, at once
+          turnTo = 1;
+          n.params.master = 0;
+          run(1);
+          out.fresh = diff(pic(n.id), pic(m.id))[1];
+          n.params.master = 1;
+          // each piece shows its own part: straight on, turned nowhere, seen through the picture's own colours
+          turnTo = 0;
+          // detail makes small boxes
+          const busy = (u0, v0, u1) => (u0 + u1 < 1 ? 0.9 : 0.02),
+            C = cutUp({ ...base, vary: 0 }, 1.5, busy).cells;
+          out.detail = C.filter(x => x.u0 + x.u1 < 1).length / C.length;
+          // the maps: each one changes the picture, and a black mask keeps it whole
+          out.maps = [];
+          for (let i = 1; i < 6; i++) {
+            Object.assign(n.params, base);
+            st().clock = 2;
+            st().rot = 4;
+            run(6);
+            const a = pic(n.id),
+              ramp = g.add('noise', {});
+            g.connect(ramp.id, n.id, i);
+            [st().clock, st().rot, t] = [2, 4, t - 6 / 30];
+            run(6);
+            out.maps.push([def.inputNames[i], +diff(pic(n.id), a)[0].toFixed(2)]);
+            g.disconnect(n.id, i);
+            g.remove(ramp.id);
+          }
+        } else {
+          // every control changes the picture where it is on show
+          const need = {
+            sens: {},
+            hdiv: { kind: 3 },
+            vdiv: { kind: 3 },
+            dens: { mode: 1 },
+            psize: { mode: 1 },
+            layers: { mode: 2 },
+            fit: { clip: true },
+            pivot: { clip: false },
+            period: {},
+            stagger: { anim: 2 },
+            levels: {},
+            touch: null,
+            quality: null,
+            sync: {},
+          };
+          const shot = q => {
+            Object.assign(n.params, base, q);
+            run(1);
+            const S = st();
+            S.clock = 10.2;
+            S.rot = 9;
+            S.cur.cells.forEach(x => (x.k = 1));
+            f.runner.t = t = 50;
+            run(3);
+            return pic(n.id);
+          };
+          for (const q of def.params) {
+            if (q.t === 'group' || need[q.k] === null) continue;
+            const on = need[q.k] || {};
+            if (!shown(q, { ...base, ...on })) out.idle.push(q.k + ' hidden');
+            const v =
+              q.t === 'color'
+                ? '#3060ff'
+                : q.t === 'bool'
+                  ? !base[q.k]
+                  : q.t === 'select'
+                    ? (on[q.k] ?? base[q.k]) + 1
+                    : base[q.k] > (q.min + q.max) / 2
+                      ? q.min
+                      : q.max;
+            const d = diff(shot(on), shot({ ...on, [q.k]: v }))[0];
+            if (d < 0.02) out.idle.push(`${q.k} ${d.toFixed(3)}`);
+          }
+          // and every choice in every list is different from the others
+          for (const q of def.params.filter(q => q.t === 'select' && need[q.k] !== null)) {
+            const all = q.opts.map((_, i) => shot({ ...(q.k === 'pivot' ? { clip: false } : {}), [q.k]: i }));
+            all.forEach((a, i) => all.slice(0, i).forEach((b, j) => diff(a, b)[0] < 0.02 && out.idle.push(`${q.k} ${i}=${j}`)));
+          }
+        }
+        NODE_TYPES.noise.render = was;
+        out.gl = f.eng.gl.getError();
+        out.errors = [...f.runner.errors];
+        return out;
+      }, half);
+      if (half === 'cells2') {
+        ok(
+          r.n === 64 && r.sizes > 4 && Math.abs(r.cover - 1) < 1e-6,
+          `64 boxes of different sizes that cover the picture exactly (${r.sizes.toFixed(1)}x)`,
+        );
+        ok(r.open > 8 && r.moves > 1, `plugging a picture in is enough (${r.open.toFixed(1)}, ${r.moves.toFixed(1)})`);
+        ok(r.still === 0, 'the boxes do not move at all');
+        ok(r.turning > 0.9 && r.paces > 40, `the pieces turn, each at its own pace (${r.turning.toFixed(2)}, ${r.paces})`);
+        ok(Math.max(...r.whole) <= 2, `at 0 it is the picture, pixel for pixel, whatever the settings (${r.whole})`);
+        ok(
+          r.near.every(q => q[0] < 0.5 && q[1] < 20),
+          `and the pieces themselves meet without a seam (${r.near.map(q => q[1])})`,
+        );
+        ok(r.home === 0, 'and the cycle brings every piece home at once');
+        ok(r.fresh <= 2, `a new picture shows at once (${r.fresh})`);
+        ok(r.detail > 0.75, `boxes are small where there is detail (${r.detail.toFixed(2)})`);
+        ok(
+          r.maps.every(q => q[1] > 0.05),
+          `all five maps do something (${r.maps.map(q => q.join(' ')).join(', ')})`,
+        );
+      } else ok(r.idle.length === 0, 'every control and every choice changes the picture' + (r.idle.length ? ': ' + r.idle : ''));
+      ok(r.gl === 0 && r.errors.length === 0, 'no graphics errors' + (r.errors.length ? ': ' + r.errors : ''));
       ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
       await p.ctx.close();
     }

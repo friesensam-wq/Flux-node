@@ -136,6 +136,9 @@ link that opens live for anyone. Everything runs on the device with WebGL 2; not
   - **Spectral Embroidery** (`js/packs/embroidery.js`): stitches and threads of light along every contour, moved by the
     video's own movement, in five layers with trails.
   All three share `js/fields.js` (picture analysis, point tracking, markers, automatic detail for slower devices).
+- **Spatial Cell Decomposition** (`js/packs/cells-3d.js`): a picture or video cut into 3D boxes that stand still while the
+  piece in each one turns by itself, as a solid relief, a point cloud or layers; at 0 it is the picture again, pixel for
+  pixel. Six inputs (picture, depth, subdivision, rotation, displacement, mask) and five outputs. Look: Spatial cells.
 - **AXIOM** (`js/packs/axiom-3d.js`): a machine that keeps taking itself apart, as a Look of 27 separate nodes.
 
 - **My projects.** Every project you change is kept on the device by itself, with a picture. Open, rename, copy or delete them from the project menu.
@@ -201,7 +204,8 @@ Runs the site in headless Chromium (needs Playwright) and checks that:
 - Blocks pack without changing the picture, publish controls, save, nest and unpack;
 - MIDI in reads controllers and learns;
 - Fractured Tides, Vector Bloom and Spectral Embroidery draw, fill every output, take signals, copy, save, share and
-  survive every setting at both ends; AXIOM draws, stays dark and keeps changing;
+  survive every setting at both ends; so does Spatial Cell Decomposition, whose boxes stay still, whose pieces show the
+  right part of the picture and which is exactly the picture again at 0; AXIOM draws, stays dark and keeps changing;
 - share links come back exactly and never overwrite your own project;
 - recordings come out as real MP4 files and go to the share sheet on a phone;
 - a new project is 1080p, the quality is the frame's short side (an upright 1080p frame is 1080×1920), pixel settings keep

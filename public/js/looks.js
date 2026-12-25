@@ -1788,6 +1788,12 @@ for (const [name, type, p, note] of [
     'Your video in pieces: squares and blocks that are small where there is detail, drifting off into black space and coming back exactly. Load your own clip in Footage. Try Fragmentation, Reconstruction and the Botanical spectrum preset.',
   ],
   [
+    'Spatial cells',
+    'spatialcells',
+    {},
+    'Your video inside a lattice of clear 3D boxes that stand still while the piece in each one turns by itself, then all of them line up and the picture is whole again. Load your own clip in Footage. Try Master transformation, Reconstruction mode and the Specimens and Exploded presets.',
+  ],
+  [
     'Spectral Embroidery',
     'embroidery',
     {},
