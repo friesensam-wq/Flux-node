@@ -5914,6 +5914,273 @@ async function page(b, url, opts = {}) {
       await p.ctx.close();
     }
 
+    if (!only || only === 'data') {
+      console.log('Data file: reads any table, draws every row, and moves sliders');
+      const p = await page(b, url, { viewport: { width: 1200, height: 900 } });
+      const read = await p.evaluate(async () => {
+        const { readData } = await import('./js/data.js'),
+          go = async (n, t) => {
+            try {
+              const d = await readData(new File([t], n));
+              return d.n + ' ' + d.cols.map(c => `${c.name}:${c.type}:${+c.min.toFixed(3)}:${+c.max.toFixed(3)}`).join(' ');
+            } catch (e) {
+              return 'no: ' + e.message;
+            }
+          },
+          day = Date.UTC(2024, 1, 1);
+        // the smallest Excel file: a zip, stored as it is, with one sheet and shared words
+        const enc = new TextEncoder(),
+          files = [
+            ['xl/sharedStrings.xml', '<sst><si><t>When</t></si><si><t>R&amp;D</t></si></sst>'],
+            ['xl/styles.xml', '<styleSheet><cellXfs><xf numFmtId="0"/><xf numFmtId="14"/></cellXfs></styleSheet>'],
+            [
+              'xl/worksheets/sheet1.xml',
+              '<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="C1" t="s"><v>1</v></c></row><row r="2"><c r="A2" s="1"><v>45323</v></c><c r="C2"><v>4</v></c></row><row r="3"><c r="A3" s="1"><v>45324</v></c><c r="C3"><v>9</v></c></row></sheetData></worksheet>',
+            ],
+          ],
+          parts = [],
+          dir = [];
+        let at = 0;
+        for (const [n, x] of files) {
+          const nb = enc.encode(n),
+            xb = enc.encode(x),
+            h = new DataView(new ArrayBuffer(30)),
+            q = new DataView(new ArrayBuffer(46));
+          h.setUint32(0, 0x04034b50, true);
+          h.setUint16(26, nb.length, true);
+          q.setUint32(0, 0x02014b50, true);
+          q.setUint32(20, xb.length, true);
+          q.setUint32(24, xb.length, true);
+          q.setUint16(28, nb.length, true);
+          q.setUint32(42, at, true);
+          parts.push(h.buffer, nb, xb);
+          dir.push(q.buffer, nb);
+          at += 30 + nb.length + xb.length;
+        }
+        const end = new DataView(new ArrayBuffer(22));
+        end.setUint32(0, 0x06054b50, true);
+        end.setUint16(10, files.length, true);
+        end.setUint32(16, at, true);
+        return {
+          csv: await go('a.csv', 'Date,Sales,City\n01/02/2024,"$1,200.50","Rome, IT"\n13/02/2024,$900,Oslo\n14/02/2024,,Oslo\n'),
+          day,
+          euro: await go('e.csv', 'Tag;Wert\n2024-01-01;1,5\n2024-01-02;2,75\n'),
+          title: await go('t.csv', 'My report,,\nYear,A,B\n2001,1,2\n2002,3,4\n'),
+          bare: await go('b.csv', '1,2\n4,5\n7,8'),
+          json: await go(
+            'j.json',
+            JSON.stringify({
+              meta: 1,
+              items: [
+                { a: 1, in: { b: 2 } },
+                { a: 3, in: { b: 5 } },
+              ],
+            }),
+          ),
+          lines: await go('l.jsonl', '{"a":1}\n{"a":4}'),
+          xlsx: await go('x.xlsx', new Uint8Array(await new Blob([...parts, ...dir, end.buffer]).arrayBuffer())),
+          bad: [
+            await go('x.csv', '  '),
+            await go('x.json', '{"a":'),
+            await go('x.png', new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4, 5])),
+          ],
+        };
+      });
+      ok(
+        read.csv === `3 Date:date:${read.day}:${read.day + 13 * 864e5} Sales:number:900:1200.5 City:word:0:1`,
+        `CSV with money, commas, gaps and days first (${read.csv})`,
+      );
+      ok(
+        read.euro.endsWith('Wert:number:1.5:2.75') && read.title === '2 Year:number:2001:2002 A:number:1:3 B:number:2:4',
+        'decimal commas, and a title above the table',
+      );
+      ok(read.bare === '3 Column 1:number:1:7 Column 2:number:2:8', 'a table without a heading');
+      ok(read.json === '2 a:number:1:3 in.b:number:2:5' && read.lines === '2 a:number:1:4', 'JSON, nested or a record to a line');
+      ok(read.xlsx === `2 When:date:${read.day}:${read.day + 864e5} R&D:number:4:9`, `Excel, with its dates (${read.xlsx})`);
+      ok(
+        read.bad.every(s => /^no: .{10,}/.test(s)),
+        'what is not data gets a plain answer',
+      );
+      const r = await p.evaluate(async () => {
+        const f = window.__flux,
+          g = f.graph,
+          { NODE_TYPES } = await import('./js/nodes.js'),
+          { shown } = await import('./js/kit.js'),
+          { DATA } = await import('./js/packs/data-art.js'),
+          { readData } = await import('./js/data.js'),
+          out = { idle: [], styles: [] };
+        window.raf = window.requestAnimationFrame;
+        window.requestAnimationFrame = () => 0;
+        await new Promise(r => setTimeout(r, 100));
+        for (const id of [...g.nodes.keys()]) g.remove(id);
+        g.cfg.height = 240;
+        g.cfg.aspect = '16:9';
+        const def = NODE_TYPES.datafile,
+          n = g.add('datafile', {}),
+          o = g.add('output', { params: { grain: 0 } });
+        g.connect(n.id, o.id, 0);
+        window.N = n;
+        const base = { ...n.params },
+          { W, H } = g.size(),
+          run = (q, t = 6) => {
+            Object.assign(n.params, base, q);
+            f.runner.t = t;
+            f.runner.frame(0.001, new Set());
+            f.runner.t = t;
+            f.runner.frame(0.001, new Set());
+            return f.eng.snapshot(f.runner.res.get(n.id), W, H).data;
+          },
+          diff = (a, b) => a.reduce((s, v, i) => s + Math.abs(v - b[i]), 0) / a.length,
+          still = { play: 0, alive: 0, auto: 0, info: false, names: 0 };
+        // every style draws, moves, and is a different picture with other data
+        const mine = await readData(
+          new File(
+            ['a,b,c\n' + Array.from({ length: 300 }, (_, i) => `${(i * 37) % 101},${(i * 53) % 97},${i % 7}`).join('\n')],
+            'mine.csv',
+          ),
+        );
+        for (let style = 0; style < 7; style++) {
+          const a = run({ ...still, style }),
+            moved = diff(run({ style }, 6), run({ style }, 9)),
+            lit = a.reduce((s, v, i) => s + (i % 4 < 3 && v > 40 ? 1 : 0), 0) / a.length;
+          DATA.set(n.id, mine);
+          const other = diff(a, run({ ...still, style }));
+          DATA.delete(n.id);
+          out.styles.push([+lit.toFixed(3), +moved.toFixed(2), +other.toFixed(2)]);
+        }
+        // every control does something where it is on show
+        const need = {
+          style: null,
+          touch: null,
+          quality: null,
+          thread: { style: 1 },
+          swirl: {},
+          calm: { style: 3 },
+          seed: { style: 6 },
+          cx: { style: 5 },
+          cy: { style: 5 },
+          cz: { style: 5 },
+          c1: { pal: 8 },
+          c2: { pal: 8 },
+          playt: { play: 1 },
+          alive: { style: 2 },
+          cl: { names: 5 },
+          tcol: { info: true },
+          co: { style: 0 },
+        };
+        for (const q of def.params) {
+          if (q.t === 'group' || need[q.k] === null) continue;
+          const on = { ...still, ...need[q.k] };
+          if (!shown(q, { ...base, ...on })) out.idle.push(q.k + ' hidden');
+          const v = q.choices
+            ? { co: 'Rain', cl: 'Sky' }[q.k] || 'Sunshine'
+            : q.t === 'color'
+              ? '#30ff60'
+              : q.t === 'bool'
+                ? !on[q.k]
+                : q.t === 'select'
+                  ? on[q.k] === undefined
+                    ? base[q.k] + 1
+                    : on[q.k] + 1
+                  : (on[q.k] ?? base[q.k]) > (q.min + q.max) / 2
+                    ? q.min
+                    : q.k === 'most'
+                      ? q.min
+                      : q.max;
+          const x = q.k === 'most' ? { ...on, most: 60000 } : on,
+            d = diff(run(x), run({ ...x, [q.k]: v }));
+          if (d < 0.004) out.idle.push(`${q.k} ${d.toFixed(4)}`);
+        }
+        // nothing drawn at 0, all at 1
+        const none = run({ ...still, reveal: 0 }),
+          bare = none.reduce((s, v, i) => Math.max(s, i % 4 < 3 ? v : 0), 0);
+        out.reveal = bare;
+        // a file of every awkward kind
+        out.odd = [];
+        for (const t of ['v\n5', 'v\n5\n5\n5', 'a,b\nx,y\nz,w', 'n,v\n1,\n2,4\n3,\n4,8', 'd,' + 'k,'.repeat(70) + '\n1,2']) {
+          DATA.set(n.id, await readData(new File([t], 'odd.csv')).catch(() => null));
+          if (!DATA.get(n.id)) DATA.delete(n.id);
+          for (let style = 0; style < 7; style++) run({ style, play: 3 });
+        }
+        DATA.delete(n.id);
+        // the other outputs, and the signal
+        const mat = g.add('g3render', {});
+        g.connect(n.id, mat.id, 0, 2);
+        g.connect(mat.id, o.id, 0);
+        run({});
+        const G3 = f.eng.snapshot(f.runner.res.get(mat.id), 64, 36).data,
+          lo = Math.min(...G3.filter((_, i) => i % 4 < 3)),
+          hi = Math.max(...G3.filter((_, i) => i % 4 < 3));
+        out.solid = hi - lo;
+        g.connect(n.id, o.id, 0, 1);
+        run({});
+        const S = f.eng.snapshot(f.runner.res.get(o.id), 64, 36).data;
+        out.sheet = new Set(Array.from({ length: 64 * 36 }, (_, i) => S[i * 4] >> 3)).size;
+        g.connect(n.id, o.id, 0);
+        const sig = g.add('datasig', { params: { glide: 0, col: 'Temperature' } }),
+          vals = [];
+        Object.assign(n.params, base);
+        for (const t of [0.4, 5, 10, 15]) {
+          f.runner.t = t;
+          f.runner.frame(0.0001, new Set());
+          vals.push(+f.runner.vals.get(sig.id).toFixed(2));
+        }
+        out.sig = vals;
+        // a column of a file that is not here any more: named, not lost; and it all survives a share link
+        n.params.ch = 'Wind';
+        const { encodeGraph, decodeGraph } = await import('./js/share.js'),
+          { Graph } = await import('./js/graph.js');
+        out.kept = Graph.from(await decodeGraph('#' + (await encodeGraph(g.toJSON())))).nodes.get(n.id)?.params.ch;
+        n.params.ch = '';
+        out.gl = f.eng.gl.getError();
+        out.errors = [...f.runner.errors];
+        g.remove(sig.id);
+        f.editor.sync();
+        window.requestAnimationFrame = window.raf;
+        f.editor.openSettings(n.id);
+        return out;
+      });
+      ok(
+        r.styles.every(q => q[0] > 0.003 && q[1] > 0.02 && q[2] > 0.1),
+        `every style draws, moves and follows the data (${r.styles.map(q => q.join(' ')).join(', ')})`,
+      );
+      ok(r.idle.length === 0, 'every control does something' + (r.idle.length ? ': ' + r.idle : ''));
+      ok(r.reveal < 14, `nothing is drawn at 0 (${r.reveal})`);
+      ok(r.solid > 60 && r.sheet > 6, `the data as 3D shapes and as a picture (${r.solid}, ${r.sheet})`);
+      ok(r.sig[2] > r.sig[0] + 0.3 && r.sig[2] > r.sig[3], `a column moves a slider: cold, warmer, summer, autumn (${r.sig})`);
+      ok(r.kept === 'Wind', 'a picked column is kept in a share link');
+      // loading one by hand
+      const [ch] = await Promise.all([p.waitForEvent('filechooser'), p.locator('button[data-action="loaddata"]').click()]);
+      await ch.setFiles({
+        name: 'songs.csv',
+        mimeType: 'text/csv',
+        buffer: Buffer.from('Song,Plays,Minutes\nA,5,3\nB,9,4\nC,2,6\nD,7,2\n'),
+      });
+      await p.waitForFunction(() => /^Loaded 4 rows and 3 columns/.test(document.querySelector('#toast').textContent), null, {
+        timeout: 15000,
+      });
+      await p.locator('#inspector .insp-page-tab', { hasText: 'Columns' }).click();
+      const opts = await p.locator('#inspector select[id$="-ch"] option').allTextContents();
+      ok(opts.join() === 'Automatic,Song,Plays,Minutes', `its columns can be picked (${opts})`);
+      await p.locator('#inspector select[id$="-ch"]').selectOption('Minutes');
+      const back = await p.evaluate(async () => {
+        const f = window.__flux,
+          { getFile } = await import('./js/store.js'),
+          { DATA } = await import('./js/packs/data-art.js'),
+          k = await getFile(f.graph.cfg.files[window.N.id]);
+        return [window.N.params.ch, k?.kind, k?.name, DATA.get(window.N.id)?.n];
+      });
+      ok(back.join() === 'Minutes,data,songs.csv,4', `and the file is kept on the device (${back})`);
+      await p.waitForTimeout(700);
+      await p.reload();
+      await p.waitForSelector('.node');
+      await p.waitForFunction(async () => (await import('./js/packs/data-art.js')).DATA.size === 1, null, { timeout: 15000 });
+      ok(true, 'it is there again after a reload');
+      ok(r.gl === 0 && r.errors.length === 0, 'no graphics errors' + (r.errors.length ? ': ' + r.errors : ''));
+      ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
+      await p.ctx.close();
+    }
+
     if (!only || only === 'iphone') {
       console.log('iPhone videos (HEVC) on a computer that cannot show them');
       const p = await page(b, url, { viewport: { width: 1000, height: 700 } });

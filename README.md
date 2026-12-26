@@ -138,6 +138,10 @@ link that opens live for anyone. Everything runs on the device with WebGL 2; not
   - **Spectral Embroidery** (`js/packs/embroidery.js`): stitches and threads of light along every contour, moved by the
     video's own movement, in five layers with trails.
   All three share `js/fields.js` (picture analysis, point tracking, markers, automatic detail for slower devices).
+- **Data file** (`js/packs/data-art.js`, reader in `js/data.js`): a CSV, Excel (.xlsx) or JSON file as generative art,
+  every row at once: a radial bloom, galaxy, landscape, flowing lines, towers, a 3D chart or a drawing of hair, glowing or
+  printed on paper. Columns set height, colour, size and order. The file stays on the device. **Data signal** moves any
+  slider with a column of the same file. Look: Data art.
 - **Spatial Cell Decomposition** (`js/packs/cells-3d.js`): a picture or video cut into 3D boxes that stand still while the
   piece in each one turns by itself, as a solid relief, a point cloud or layers; at 0 it is the picture again, pixel for
   pixel. Boxes go on the whole picture, only on the subject (the default: a plain background gets

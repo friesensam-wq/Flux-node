@@ -1810,6 +1810,33 @@ for (const [name, type, p, note] of [
     ],
   });
 
+// A file of data as a picture. Both start on the made-up year of weather, until a file is loaded in Data file
+defs.push(
+  {
+    name: 'Data art',
+    note: 'A file of data as a glowing ring: every row is a line, as long as its number. It starts on a made-up year of weather. Open Data file and press Load a data file to use your own CSV, Excel or JSON, then pick the columns and try the other styles.',
+    nodes: [
+      { k: 'd', type: 'datafile', col: 0, row: 0, p: {} },
+      { k: 'b', type: 'bloom', col: 1, row: 0, in: ['d'], p: { amount: 0.7, thr: 0.45 } },
+      { k: 'out', type: 'output', col: 2, row: 0, in: ['b'] },
+    ],
+  },
+  {
+    name: 'Data print',
+    note: 'The same data drawn like hair in ink on warm paper, one hair for every row. Load your own file in Data file. Another drawing gives you a new one from the same numbers.',
+    nodes: [
+      {
+        k: 'd',
+        type: 'datafile',
+        col: 0,
+        row: 0,
+        p: { style: 6, ink: 1, bg: '#f3ecdf', pal: 7, tcol: '#2a2622', size: 1.1, names: 0, playt: 40 },
+      },
+      { k: 'out', type: 'output', col: 1, row: 0, in: ['d'], p: { grain: 0.03 } },
+    ],
+  },
+);
+
 // AXIOM: a machine, a circuit and a miniature city as one thing that keeps taking itself apart. Twenty-seven nodes,
 // each doing one step of it, so every step can be opened, changed or replaced.
 defs.push({

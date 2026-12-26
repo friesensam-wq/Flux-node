@@ -2270,6 +2270,16 @@ export class Editor {
       const c = h('input', { type: 'color', id, value: n.params[p.k], oninput: () => set(c.value), onchange: commit });
       return h('div', { class: 'row inline' }, h('label', { for: id, text: p.l }), h('span', { class: 'row-ctl' }, pub, c));
     }
+    // a text picked from a list the node makes up as it goes, such as the columns of its file
+    if (p.t === 'text' && p.choices) {
+      const s = h('select', { id, onchange: () => (set(s.value), commit()) }),
+        L = p.choices(n, this.graph),
+        now = n.params[p.k];
+      if (!L.some(o => o.v === now)) L.push({ v: now, l: now + ' (not in this file)' });
+      for (const o of L) s.append(h('option', { value: o.v, text: o.l }));
+      s.value = now;
+      return h('div', { class: 'row inline' }, h('label', { for: id, text: p.l }), s);
+    }
     if (p.t === 'text') {
       const t = h(p.rows > 1 ? 'textarea' : 'input', { id, rows: p.rows, oninput: () => set(t.value), onchange: commit });
       t.value = n.params[p.k];

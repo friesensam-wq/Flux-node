@@ -1,6 +1,8 @@
 import { SCANS, parseScan, spacingOf } from './scan.js';
 import { MODELS, parseModel } from './geo/models.js';
 import { LUTS, parseCube } from './packs/colour-tools.js';
+import { DATA } from './packs/data-art.js';
+import { readData } from './data.js';
 import { putFile, getFile, delFile, allKeys, newKey } from './store.js';
 import { popStatus, popStatusVer } from './pops/core.js';
 import { Engine } from './engine.js';
@@ -178,6 +180,7 @@ function replaceGraph(next, keepFocus = false) {
     const mine = next.cfg.files || {};
     for (const id of [...inputs.songs.keys()]) if (!mine[id]) inputs.dropSong(id);
     for (const id of [...LUTS.keys()]) if (!mine[id]) LUTS.delete(id);
+    for (const id of [...DATA.keys()]) if (!mine[id]) DATA.delete(id);
   }
   ensureOutput();
   syncConfigUI();
@@ -409,6 +412,9 @@ async function restoreFiles() {
       } else if (rec.kind === 'lut') {
         LUTS.set(n.id, parseCube(await rec.blob.text(), rec.name));
         count++;
+      } else if (rec.kind === 'data') {
+        DATA.set(n.id, await readData(new File([rec.blob], rec.name)));
+        count++;
       } else if (rec.kind === 'song') {
         await inputs.loadSong(n.id, new File([rec.blob], rec.name, { type: rec.blob.type }));
         count++;
@@ -588,6 +594,24 @@ const pickLut = picker('', async (n, f) => {
   commit();
   toast(`Loaded ${l.name}. ` + kindOfKept(kept));
 });
+const pickData = picker(
+  '.csv,.tsv,.txt,.json,.geojson,.jsonl,.ndjson,.xlsx,text/*,application/json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  async (n, f) => {
+    toast('Reading ' + f.name + '…', 9000);
+    const d = await readData(f);
+    DATA.set(n.id, d);
+    // columns picked by hand that this file does not have go back to Automatic
+    for (const p of NODE_TYPES[n.type].params) if (p.choices && !p.choices(n, graph).some(o => o.v === n.params[p.k])) n.params[p.k] = p.v;
+    const kept = await keepFile(n, { kind: 'data', name: f.name, blob: f });
+    editor.renderInspector();
+    commit();
+    toast(
+      `Loaded ${d.total.toLocaleString()} rows and ${d.cols.length} column${d.cols.length > 1 ? 's' : ''}${d.total > d.n ? `, thinned to ${d.n.toLocaleString()} rows` : ''}. ` +
+        kindOfKept(kept),
+      6000,
+    );
+  },
+);
 const pickSong = picker('audio/*,.mp3,.m4a,.wav,.aac,.ogg,.flac', async (n, f) => {
   toast('Reading ' + f.name + '…', 9000);
   await inputs.loadSong(n.id, f);
@@ -626,7 +650,14 @@ async function handleAction(n, id) {
       modelFor = n.id;
       modelPick.click();
     } else if (id === 'loadlut') pickLut(n);
-    else if (id === 'loadsong') pickSong(n);
+    else if (id === 'loaddata') pickData(n);
+    else if (id === 'demodata') {
+      DATA.delete(n.id);
+      forgetFile(n.id);
+      editor.renderInspector();
+      commit();
+      toast('Back to the made-up year of weather.');
+    } else if (id === 'loadsong') pickSong(n);
     else if (id === 'usesong') {
       // My audio file was picked from the list: use the one already loaded in this project, or ask for one
       if (inputs.songFor(n.id)) inputs.playSongs(true);
