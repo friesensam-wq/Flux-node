@@ -5743,6 +5743,102 @@ async function page(b, url, opts = {}) {
       await p.ctx.close();
     }
 
+    if (!only || only === 'iphone') {
+      console.log('iPhone videos (HEVC) on a computer that cannot show them');
+      const p = await page(b, url, { viewport: { width: 1000, height: 700 } });
+      await p.evaluate(() => {
+        const g = window.__flux.graph;
+        for (const id of [...g.nodes.keys()]) g.remove(id);
+        window.M = g.add('media', {});
+        const o = g.add('output', {});
+        g.connect(window.M.id, o.id, 0);
+        window.__flux.editor.sync();
+        window.said = [];
+        new MutationObserver(() => window.said.push(document.querySelector('#toast').textContent)).observe(
+          document.querySelector('#toast'),
+          {
+            childList: true,
+          },
+        );
+      });
+      // through the real button, the way a person does it
+      const pick = async f => {
+        await p.evaluate(() => {
+          window.said.length = 0;
+          window.__flux.editor.select(window.M.id);
+          window.__flux.editor.openInspector?.(window.M.id);
+        });
+        const [c] = await Promise.all([
+          p.waitForEvent('filechooser'),
+          p
+            .getByText(/(Load image or video|Replace)/i)
+            .first()
+            .click(),
+        ]);
+        await c.setFiles(f);
+        await p.waitForFunction(() => window.said.some(s => /^Loaded|didn’t work|Could|couldn’t/.test(s)), null, { timeout: 60000 });
+        return p.evaluate(() => window.said);
+      };
+      const said = await pick(path.join(__dirname, 'media', 'iphone-hevc.mov'));
+      const r = await p.evaluate(async () => {
+        const f = window.__flux,
+          m = f.inputs.media.get(window.M.id),
+          { getFile } = await import('./js/store.js'),
+          kept = await getFile(f.graph.cfg.files[window.M.id]),
+          c = document.createElement('canvas');
+        c.width = c.height = 32;
+        const x = c.getContext('2d');
+        x.drawImage(m.el, 0, 0, 32, 32);
+        const d = x.getImageData(0, 0, 32, 32).data;
+        let lo = 255,
+          hi = 0;
+        for (let i = 0; i < d.length; i += 4) {
+          lo = Math.min(lo, d[i + 1]);
+          hi = Math.max(hi, d[i + 1]);
+        }
+        const sound = await new OfflineAudioContext(1, 1, 48000).decodeAudioData(await m.file.arrayBuffer()).catch(() => null);
+        return {
+          conv: m.converted,
+          w: m.el.videoWidth,
+          h: m.el.videoHeight,
+          d: m.el.duration,
+          span: hi - lo,
+          kept: kept?.blob.size === m.file.size,
+          sound: sound?.duration,
+        };
+      });
+      ok(
+        r.conv && r.w === 360 && r.h === 640 && Math.abs(r.d - 1.5) < 0.2,
+        `it is turned into one that plays, same shape and length (${r.w}x${r.h}, ${r.d?.toFixed(2)} s)`,
+      );
+      ok(r.span > 80, `with its picture in it (${r.span})`);
+      ok(r.sound > 1.3, `and its sound (${r.sound?.toFixed(2)} s)`);
+      ok(
+        said.some(s => /Converting .*%/.test(s)),
+        'it says how far along it is',
+      );
+      ok(r.kept, 'the converted copy is the one kept, so a reload does not convert again');
+      const bad = await pick({ name: 'broken.mp4', mimeType: 'video/mp4', buffer: Buffer.alloc(4000, 7) });
+      ok(
+        bad.some(s => /converting it here didn’t work/.test(s)),
+        'a file nothing can read gets a plain answer',
+      );
+      // picking another file while one converts: the last one wins
+      const last = await p.evaluate(async () => {
+        const I = window.__flux.inputs,
+          get = async (u, n) => new File([await (await fetch(u)).blob()], n, { type: 'video/mp4' }),
+          slow = new File([new Uint8Array(4000)], 'slow.mp4', { type: 'video/mp4' }),
+          a = I.loadFile(window.M.id, slow).catch(e => e.message),
+          b = I.loadFile(window.M.id, await get('media/leaves.mp4', 'second.mp4'));
+        await Promise.all([a, b]);
+        return I.media.get(window.M.id).name;
+      });
+      ok(last === 'second.mp4', 'pick another file meanwhile and that is the one you get');
+      const errs = p.errs.filter(e => !/ERR_|Failed to load/.test(e));
+      ok(errs.length === 0, 'no console errors' + (errs.length ? ': ' + errs.slice(0, 3).join(' | ') : ''));
+      await p.ctx.close();
+    }
+
     if (!only || only === 'axiom') {
       console.log('AXIOM: the whole network draws, stays dark, and keeps rebuilding itself');
       const p = await page(b, url, { viewport: { width: 900, height: 700 } });

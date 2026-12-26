@@ -593,7 +593,10 @@ export class Inputs {
     return m.fa;
   }
 
-  loadFile(nodeId, file) {
+  loadFile(nodeId, file, onConvert = () => {}) {
+    // the last file picked for a node is the one it gets, however long an earlier one is still converting
+    const turn = ((this.turns ??= new Map()).get(nodeId) || 0) + 1;
+    this.turns.set(nodeId, turn);
     const old = this.media.get(nodeId);
     if (old?.objectUrl) URL.revokeObjectURL(old.objectUrl);
     const isVideo = file.type.startsWith('video/') || /\.(mp4|mov|m4v|webm)$/i.test(file.name);
@@ -660,6 +663,29 @@ export class Inputs {
         why = e.message;
         URL.revokeObjectURL(objectUrl);
       }
+      // An iPhone clip on a computer without HEVC: make a copy this browser can show, here on the device.
+      if (/decode|rejected/.test(why)) {
+        const late = () => this.turns.get(nodeId) !== turn;
+        let made = null;
+        try {
+          const { convertVideo } = await import('./convert.js');
+          onConvert(0);
+          made = await convertVideo(file, onConvert, late);
+        } catch (e) {
+          if (!late()) console.warn('Converting the video did not work:', e);
+        }
+        if (late()) throw new Error('Stopped converting: another file was picked.');
+        if (made) {
+          const url = URL.createObjectURL(made);
+          try {
+            const el = await tryVideo(url, 30000);
+            this.media.set(nodeId, { el, kind: 'video', name: file.name, objectUrl: url, file: made, converted: true });
+            return file.name;
+          } catch {
+            URL.revokeObjectURL(url);
+          }
+        }
+      }
       // Some sandboxed previews refuse local video URLs. If the host offers file storage, route the video through it.
       let assets = null;
       try {
@@ -687,8 +713,8 @@ export class Inputs {
       // Say which of the two it was. They need opposite things from you: a format this browser
       // cannot decode has to be converted, a clip that ran out of time just has to be tried again.
       throw new Error(
-        /decode/.test(why)
-          ? 'This browser can’t decode that video. On iPhone, Settings → Camera → Formats → Most Compatible records one it can, or export the clip as MP4 (H.264).'
+        /decode|rejected/.test(why)
+          ? 'This browser can’t show that video, and converting it here didn’t work. Open Spectra on the phone that filmed it, or save the clip as MP4 (H.264) and load that.'
           : `Gave up waiting for ${file.name} (${Math.round(file.size / 1048576)} MB). It may just be slow — try it again, and if your phone is in Low Power Mode, turning that off helps.`,
       );
     };

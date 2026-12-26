@@ -452,7 +452,13 @@ filePick.addEventListener('change', async () => {
   if (!n) return;
   toast('Loading ' + f.name + '…');
   try {
-    const name = await inputs.loadFile(n.id, f);
+    let said = -1;
+    const name = await inputs.loadFile(n.id, f, p => {
+      const pc = Math.floor(p * 100);
+      if (pc === said) return;
+      said = pc;
+      toast(`Converting ${f.name} so this browser can show it… ${pc}%. Keep this page open.`, 60000);
+    });
     n.params.isvid = inputs.media.get(n.id)?.kind === 'video';
     n.params.src = 1;
     editor.renderInspector();
@@ -463,7 +469,11 @@ filePick.addEventListener('change', async () => {
       graph.cfg.aspect = '9:16';
       syncConfigUI();
     }
-    const kept = await keepFile(n, { kind: 'media', name: f.name, blob: f });
+    const kept = await keepFile(n, {
+      kind: 'media',
+      name: f.name,
+      blob: inputs.media.get(n.id)?.converted ? inputs.media.get(n.id).file : f,
+    });
     commit();
     // Give the browser a moment to start the clip on its own, then say plainly if it would not. On a
     // phone in Low Power Mode it never will until you touch the screen, and a video frozen on frame

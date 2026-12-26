@@ -30,6 +30,8 @@ link that opens live for anyone. Everything runs on the device with WebGL 2; not
   Project → Bring back previous project swaps back.
 - **MIDI in.** A signal node for knobs, faders, pads, keys and pitch bend, with Learn. This works on computers and
   Android; iPhone and iPad browsers have no Web MIDI.
+- **iPhone videos on any computer.** A clip the browser cannot show (HEVC, what iPhones film in) is turned into one it
+  can while it loads, on the device itself (`js/convert.js`): up to 1080p, 30 frames a second, sound kept.
 - **Recording.** Records MP4 (H.264) where the browser can (Safari, Chrome, Edge), falling back to WebM. On a phone,
   finished videos and saved frames open the share sheet, so Save Video puts them straight into Photos.
 - **High definition.** New projects start at Full HD, 1080p, and Quality goes up to 4K. The quality is the frame's
@@ -252,6 +254,7 @@ The website lives in `public/`; paths below are inside it.
 | `js/scan.js` | Reads 3D scans (PLY, GLB, OBJ, XYZ) into point clouds |
 | `js/store.js` | Keeps loaded footage and scans in the browser's storage on this device |
 | `js/looks.js` | Ready-made graphs ("Looks") and the Surprise me generator |
+| `vendor/video/` | [Mediabunny](https://mediabunny.dev) 1.66.8 (MPL-2.0) and [hevc.js](https://hevcjs.dev) core 1.9.3 with its Mediabunny plugin 0.2.0 (MIT), unchanged but for their import paths |
 | `vendor/`, `public/models/` | MediaPipe runtime and models for hand, body and object tracking |
 
 ## Adding a node
