@@ -135,8 +135,6 @@ async function openProject(id) {
   g.cfg.title = rec.name;
   runner.freeAll();
   // clips, scans and models belong to the project they were loaded in
-  for (const k of [...inputs.media.keys()]) inputs.media.get(k).el.pause?.();
-  inputs.media.clear();
   SCANS.clear();
   MODELS.clear();
   replaceGraph(g);
@@ -162,6 +160,7 @@ function updateHistoryButtons() {
   $('#redo').disabled = !history.canRedo;
 }
 function commit() {
+  for (const id of inputs.turns?.keys() || []) if (!graph.nodes.has(id)) inputs.turns.delete(id);
   history.push(graph.toJSON());
   updateHistoryButtons();
   persist();
@@ -169,6 +168,15 @@ function commit() {
 }
 // keepFocus: after undo or redo, stay inside the Block being edited if it is still there
 function replaceGraph(next, keepFocus = false) {
+  // Async decodes belong to this graph, even when the next graph reuses the same numeric IDs.
+  inputs.turns?.clear();
+  if (!keepFocus || graph.cfg.proj !== next.cfg.proj) {
+    for (const [id, m] of inputs.media) {
+      if (next.cfg.files?.[id] && graph.cfg.files?.[id] === next.cfg.files[id]) continue;
+      inputs.releaseMedia(m);
+      inputs.media.delete(id);
+    }
+  }
   graph.nodes = next.nodes;
   graph.nextId = next.nextId;
   graph.viewId = next.viewId;
@@ -188,7 +196,11 @@ function replaceGraph(next, keepFocus = false) {
 }
 function restore(json) {
   if (!json) return;
-  replaceGraph(Graph.from(json), true);
+  const next = Graph.from(json);
+  const switched = graph.cfg.proj !== next.cfg.proj;
+  if (switched) runner.freeAll();
+  replaceGraph(next, true);
+  if (switched) restoreFiles();
   persist();
   updateHistoryButtons();
 }
@@ -206,7 +218,7 @@ const editor = new Editor({
     toast,
     // a small copy of what goes into a node, for settings that are drawn on the picture
     picture: (n, w) => {
-      const rt = scopeRunner()?.res.get(n.inputs[0]);
+      const rt = scopeRunner()?.inputPicture(n, 0);
       if (!rt?.tex || !rt.w) return null;
       const k = w / Math.max(rt.w, rt.h);
       return eng.snapshot(rt, Math.max(8, Math.round(rt.w * k)), Math.max(8, Math.round(rt.h * k)));
@@ -366,14 +378,22 @@ const scopeRunner = () => (focus.length ? focus[focus.length - 1]._runner || nul
 
 // ---------- files kept on this device ----------
 // graph.cfg.files maps a node id to a file saved in the browser's storage, so footage and scans survive a reload.
-async function keepFile(n, rec) {
+const pendingFiles = new Set();
+async function keepFile(n, rec, current = () => true) {
+  const key = newKey();
+  pendingFiles.add(key);
   try {
-    const key = newKey();
     await putFile(key, { ...rec, type: n.type });
+    if (!current()) {
+      await delFile(key);
+      return false;
+    }
     graph.cfg.files = { ...(graph.cfg.files || {}), [n.id]: key };
     return true;
   } catch {
     return false;
+  } finally {
+    pendingFiles.delete(key);
   }
 }
 function forgetFile(id) {
@@ -384,11 +404,13 @@ function forgetFile(id) {
   }
 }
 async function restoreFiles() {
+  const nodes = graph.nodes, turns = new Map(inputs.turns);
   const map = graph.cfg.files || {};
   const used = new Set();
   let count = 0;
   for (const [id, key] of Object.entries(map)) {
-    const n = graph.nodes.get(+id);
+    if (graph.nodes !== nodes) return;
+    const n = nodes.get(+id);
     if (!n) continue;
     let rec;
     try {
@@ -396,10 +418,12 @@ async function restoreFiles() {
     } catch {
       return;
     }
+    if (graph.nodes !== nodes) return;
     if (!rec || rec.type !== n.type) continue;
     used.add(key);
     try {
       if (rec.kind === 'media') {
+        if (inputs.turns?.get(n.id) !== turns.get(n.id) || nodes.get(n.id) !== n) continue;
         await inputs.loadFile(n.id, new File([rec.blob], rec.name, { type: rec.blob.type }));
         n.params.isvid = inputs.media.get(n.id)?.kind === 'video';
         count++;
@@ -423,6 +447,7 @@ async function restoreFiles() {
       /* unreadable now: leave the node on its demo */
     }
   }
+  if (graph.nodes !== nodes) return;
   if (count) {
     editor.renderInspector();
     toast(count === 1 ? 'Your saved file is back.' : `Your ${count} saved files are back.`, 1800);
@@ -441,7 +466,10 @@ async function restoreFiles() {
     /* unreadable: nothing extra to keep */
   }
   try {
-    for (const k of await allKeys()) if (!used.has(k)) await delFile(k);
+    for (const k of await allKeys()) {
+      if (graph.nodes !== nodes) return;
+      if (!pendingFiles.has(k) && !used.has(k) && !Object.values(graph.cfg.files || {}).includes(k)) await delFile(k);
+    }
   } catch {
     /* storage unavailable */
   } // drop files no project uses any more
@@ -458,14 +486,20 @@ filePick.addEventListener('change', async () => {
   pickFor = null;
   if (!n) return;
   toast('Loading ' + f.name + '…');
+  let turn;
+  const current = () => graph.nodes.get(n.id) === n && inputs.turns?.get(n.id) === turn;
   try {
     let said = -1;
-    const name = await inputs.loadFile(n.id, f, p => {
+    const loading = inputs.loadFile(n.id, f, p => {
+      if (!current()) return;
       const pc = Math.floor(p * 100);
       if (pc === said) return;
       said = pc;
       toast(`Converting ${f.name} so this browser can show it… ${pc}%. Keep this page open.`, 60000);
     });
+    turn = inputs.turns.get(n.id);
+    const name = await loading;
+    if (!current()) return;
     n.params.isvid = inputs.media.get(n.id)?.kind === 'video';
     n.params.src = 1;
     editor.renderInspector();
@@ -480,12 +514,14 @@ filePick.addEventListener('change', async () => {
       kind: 'media',
       name: f.name,
       blob: inputs.media.get(n.id)?.converted ? inputs.media.get(n.id).file : f,
-    });
+    }, current);
+    if (!current()) return;
     commit();
     // Give the browser a moment to start the clip on its own, then say plainly if it would not. On a
     // phone in Low Power Mode it never will until you touch the screen, and a video frozen on frame
     // one with a cheerful "Loaded" underneath it just looks broken.
     await new Promise(r => setTimeout(r, 350));
+    if (!current()) return;
     const stalled = inputs.stalledVideo();
     toast(
       upright && !stalled
@@ -498,7 +534,7 @@ filePick.addEventListener('change', async () => {
       stalled ? 4200 : undefined,
     );
   } catch (e) {
-    toast(e.message);
+    if (current() && e.name !== 'AbortError') toast(e.message);
   }
 });
 const scanPick = $('#scan-pick');

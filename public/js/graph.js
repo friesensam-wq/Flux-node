@@ -131,12 +131,12 @@ export const exprName = s =>
 // Every saved project and share link carries the format version it was written with (toJSON's `v`).
 // When a setting's meaning changes, the old value is converted here, on the way in and once, so that
 // nothing downstream — the node, the editor, the shader — ever has to know there was an older meaning.
-// A share link drops any setting that sat at its default (share.js slim), so a project that was at the
-// old default simply arrives at the new one, which is what you want.
-export const SAVE_VERSION = 9;
+export const SAVE_VERSION = 10;
 // Settings whose default changed, by the version that changed it: a project saved before then (and a share
 // link, which leaves out every setting at its default) gets the old default back, so it opens as it was made.
 const OLD_DEFAULTS = {
+  // Before placement was added, cells covered the whole picture. Explicit v9 choices still win.
+  10: { spatialcells: { where: 0 } },
   // v5: the Picture emitter turns the whole picture into particles by default; it used to scatter a stream at
   // random bright spots
   5: {
@@ -700,6 +700,13 @@ export class Runner {
     this.cook.delete(id);
   }
 
+  // The inspector and renderer must sample the same output of a multi-output node.
+  inputPicture(n, i, src = n.inputs[i]) {
+    if (src == null) return null;
+    const port = n.from?.[i];
+    return (port && !this.g.nodes.get(src)?.bypass && this.states.get(src)?.ports?.[port]) || this.res.get(src) || null;
+  }
+
   ctxFor(def, n, P, ins, tgt, st, t, W, H) {
     const eng = this.eng;
     return {
@@ -1042,10 +1049,7 @@ export class Runner {
       const ins = inp(n).map((s, i) => {
         const from = s != null ? nodes.get(s) : null;
         if (from?.type === 'blockin' && def.cat !== 'out' && !this.app.blockIns?.[from.params.slot | 0]) return null;
-        if (s == null) return null;
-        // one of the node's other outputs, or its picture until it has made that one
-        const port = n.from?.[i];
-        return (port && !from?.bypass && this.states.get(s)?.ports?.[port]) || this.res.get(s) || null;
+        return s == null ? null : this.inputPicture(n, i, s);
       });
       if (!ins[0] && def.inputs >= 1 && !def.optionalInput && !['out', 'src'].includes(def.cat) && !isSigDef(def) && !n.bypass) {
         if (!this.demoRT || this.demoRT.w !== W || this.demoRT.h !== H) {

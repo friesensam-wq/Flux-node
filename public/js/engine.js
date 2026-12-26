@@ -7,6 +7,11 @@ const BLIT = `#version 300 es
 precision highp float; in vec2 vUv; out vec4 o; uniform sampler2D uT;
 void main(){ o=vec4(texture(uT,vUv).rgb,1.); }`;
 
+// Data readbacks may use the fourth channel for depth. The ordinary blit makes it opaque.
+const COPY_RGBA = `#version 300 es
+precision highp float; in vec2 vUv; out vec4 o; uniform sampler2D uT;
+void main(){ o=texture(uT,vUv); }`;
+
 // Edge smoothing for pictures drawn one sample per pixel (ray-traced shapes). Finds the direction of
 // each hard edge from the corners' brightness and blends along it. Low-contrast detail is left alone,
 // so a photo wrapped on a shape stays as sharp as it was.
@@ -499,6 +504,10 @@ export class Engine {
     for (let y = 0; y < outH; y++) img.data.set(buf.subarray((outH - 1 - y) * row, (outH - y) * row), y * row);
     return img;
   }
+  copySmall(rt, hold) {
+    if (hold.rgba) this.pass('copyRGBA', COPY_RGBA, hold.rt, {}, { uT: rt.tex });
+    else this.copy(rt, hold.rt);
+  }
   // Read a small downsample of an RT into a Uint8Array (bottom-up rows, as GL gives them)
   readSmall(rt, w, h, tmpHolder) {
     const gl = this.gl;
@@ -507,7 +516,7 @@ export class Engine {
       tmpHolder.rt = this.rt(w, h, { eightBit: true });
       tmpHolder.buf = new Uint8Array(w * h * 4);
     }
-    this.pass('blit', BLIT, tmpHolder.rt, {}, { uT: rt.tex });
+    this.copySmall(rt, tmpHolder);
     gl.bindFramebuffer(gl.FRAMEBUFFER, tmpHolder.rt.fbo);
     gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, tmpHolder.buf);
     return tmpHolder.buf;
@@ -550,7 +559,7 @@ export class Engine {
     // and ask for the next one, if there is a free slot
     const free = hold.ring.find(r => !r.fence);
     if (free) {
-      this.pass('blit', BLIT, hold.rt, {}, { uT: rt.tex });
+      this.copySmall(rt, hold);
       gl.bindFramebuffer(gl.FRAMEBUFFER, hold.rt.fbo);
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, free.pbo);
       // Fresh storage for every copy. Chrome keeps a shadow of each READ buffer from every fence and, in the

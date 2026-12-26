@@ -593,12 +593,26 @@ export class Inputs {
     return m.fa;
   }
 
+  releaseMedia(m) {
+    m?.el.pause?.();
+    if (m?.objectUrl) URL.revokeObjectURL(m.objectUrl);
+  }
+
   loadFile(nodeId, file, onConvert = () => {}) {
     // the last file picked for a node is the one it gets, however long an earlier one is still converting
-    const turn = ((this.turns ??= new Map()).get(nodeId) || 0) + 1;
-    this.turns.set(nodeId, turn);
-    const old = this.media.get(nodeId);
-    if (old?.objectUrl) URL.revokeObjectURL(old.objectUrl);
+    const turn = Symbol();
+    (this.turns ??= new Map()).set(nodeId, turn);
+    const late = () => this.turns.get(nodeId) !== turn;
+    const install = m => {
+      if (late()) {
+        this.releaseMedia(m);
+        throw new DOMException('A newer file or project was selected.', 'AbortError');
+      }
+      // Keep the old clip playable if its replacement fails.
+      this.releaseMedia(this.media.get(nodeId));
+      this.media.set(nodeId, m);
+      return file.name;
+    };
     const isVideo = file.type.startsWith('video/') || /\.(mp4|mov|m4v|webm)$/i.test(file.name);
     // Loading a video on a phone is not the same as loading one on a desktop.
     //
@@ -657,31 +671,32 @@ export class Inputs {
       let why = '';
       try {
         const el = await tryVideo(objectUrl, wait);
-        this.media.set(nodeId, { el, kind: 'video', name: file.name, objectUrl, file });
-        return file.name;
+        return install({ el, kind: 'video', name: file.name, objectUrl, file });
       } catch (e) {
+        if (e.name === 'AbortError') throw e;
         why = e.message;
         URL.revokeObjectURL(objectUrl);
       }
       // An iPhone clip on a computer without HEVC: make a copy this browser can show, here on the device.
       if (/decode|rejected/.test(why)) {
-        const late = () => this.turns.get(nodeId) !== turn;
         let made = null;
         try {
           const { convertVideo } = await import('./convert.js');
-          onConvert(0);
-          made = await convertVideo(file, onConvert, late);
+          if (!late()) {
+            onConvert(0);
+            made = await convertVideo(file, onConvert, late);
+          }
         } catch (e) {
           if (!late()) console.warn('Converting the video did not work:', e);
         }
-        if (late()) throw new Error('Stopped converting: another file was picked.');
+        if (late()) throw new DOMException('Stopped converting.', 'AbortError');
         if (made) {
           const url = URL.createObjectURL(made);
           try {
             const el = await tryVideo(url, 30000);
-            this.media.set(nodeId, { el, kind: 'video', name: file.name, objectUrl: url, file: made, converted: true });
-            return file.name;
-          } catch {
+            return install({ el, kind: 'video', name: file.name, objectUrl: url, file: made, converted: true });
+          } catch (e) {
+            if (e.name === 'AbortError') throw e;
             URL.revokeObjectURL(url);
           }
         }
@@ -693,13 +708,13 @@ export class Inputs {
       } catch {
         assets = null;
       }
-      if (assets && file.size <= 20 * 1024 * 1024) {
+      if (!late() && assets && file.size <= 20 * 1024 * 1024) {
         try {
           const up = await assets.upload(file);
           const el = await tryVideo(up.url, 30000);
-          this.media.set(nodeId, { el, kind: 'video', name: file.name, objectUrl: null, file });
-          return file.name;
-        } catch {
+          return install({ el, kind: 'video', name: file.name, objectUrl: null, file });
+        } catch (e) {
+          if (e.name === 'AbortError') throw e;
           /* fall through */
         }
       }
@@ -723,10 +738,16 @@ export class Inputs {
       const objectUrl = URL.createObjectURL(file);
       const img = new Image();
       img.onload = () => {
-        this.media.set(nodeId, { el: img, kind: 'image', name: file.name, objectUrl });
-        resolve(file.name);
+        try {
+          resolve(install({ el: img, kind: 'image', name: file.name, objectUrl }));
+        } catch (e) {
+          reject(e);
+        }
       };
-      img.onerror = () => reject(new Error('That image couldn’t be read. Try a PNG or JPG.'));
+      img.onerror = () => {
+        URL.revokeObjectURL(objectUrl);
+        reject(new Error('That image couldn’t be read. Try a PNG or JPG.'));
+      };
       img.src = objectUrl;
     });
   }

@@ -337,7 +337,66 @@ export function cutUp(P, sa, detail, spots = []) {
   if (!groups.length) group();
   return { cells: L, groups };
 }
-const nameOf = c => [c.u0, c.v0, c.u1, c.v1].map(v => Math.round(v * 4096)).join();
+// Subtract one rectangle, retaining the other pieces of the picture exactly once.
+// Front-to-back ownership also handles two tracks crossing without drawing twice.
+function subtract(q, r) {
+  const left = Math.max(q.u0, r.u0), right = Math.min(q.u1, r.u1);
+  const low = Math.max(q.v0, r.v0), high = Math.min(q.v1, r.v1);
+  if (left >= right || low >= high) return [q];
+  const rest = [];
+  if (q.u0 < left) rest.push({ ...q, u1: left });
+  if (q.u1 > right) rest.push({ ...q, u0: right });
+  if (q.v0 < low) rest.push({ ...q, u0: left, u1: right, v1: low });
+  if (q.v1 > high) rest.push({ ...q, u0: left, u1: right, v0: high });
+  return rest;
+}
+
+// Subdivision lives in local UVs. Translating or scaling a region never re-rolls
+// the rotations or the IDs. Only a substantial detail change warrants another cut.
+export function trackedCut(s, regions, P, sa, detail, time) {
+  const cells = [], groups = [], front = [], cache = new Map();
+  const removeFront = pieces => front.reduce((list, r) => list.flatMap(q => subtract(q, r)), pieces);
+  const count = Math.max(1, regions.length);
+  for (const r of [...regions].sort((a, b) => b.z - a.z || a.id - b.id)) {
+    const w = r.u1 - r.u0, h = r.v1 - r.v0;
+    const u = x => r.u0 + x * w, v = y => r.v0 + y * h;
+    const local = (a, b, c, d) => detail(u(a), v(b), u(c), v(d));
+    let tree = s.trees?.get(r.id);
+    const density = local(0, 0, 1, 1);
+    if (!tree || time < tree.time || (time - tree.time > 1.6 && Math.abs(tree.density - density) > 0.2)) {
+      const seed = Math.imul(P.seed + 1, 31) ^ r.id;
+      const adapt = P.kind === 0 ? 1 + P.sens * (density - 0.5) : 1;
+      const params = { ...P, seed, cells: Math.max(1, Math.round(P.cells * adapt / count)),
+        hdiv: Math.max(1, Math.round(P.hdiv / Math.sqrt(count))), vdiv: Math.max(1, Math.round(P.vdiv / Math.sqrt(count))) };
+      const next = cutUp(params, sa * w / h, local);
+      const previous = new Map(tree?.cells.map(q => [nameOf(q), q.ids]));
+      for (const q of next.cells) q.ids = previous.get(nameOf(q)) || [];
+      tree = { ...next, time, density };
+    }
+    cache.set(r.id, tree);
+    const offset = groups.length;
+    for (const [a, b, c, d] of tree.groups) groups.push([u(a), v(b), u(c), v(d)]);
+    for (const q of tree.cells) {
+      const rect = { u0: u(q.u0), v0: v(q.v0), u1: u(q.u1), v1: v(q.v1) };
+      const tag = r.id + '/' + nameOf(q);
+      removeFront([rect]).forEach((box, i) => {
+        // A small hash can collide even with a few dozen fragments. Keep each ID on
+        // the local piece while another region temporarily hides it.
+        if (q.ids[i] === undefined) q.ids[i] = s.nextFragment = (s.nextFragment || 999) + 1;
+        cells.push({
+          ...q, ...box, region: r, fragmentId: q.ids[i], tag: tag + '/' + i, grp: q.grp < 0 ? -1 : q.grp + offset,
+        });
+      });
+    }
+    front.push(r);
+  }
+  s.trees = cache;
+  for (const q of removeFront([{ u0: 0, v0: 0, u1: 1, v1: 1 }]))
+    cells.push({ ...q, key: 0, grp: -1, par: 0, out: true });
+  return { cells, groups };
+}
+
+const nameOf = c => c.tag || [c.u0, c.v0, c.u1, c.v1].map(v => Math.round(v * 4096)).join();
 
 // ---------------------------------------------------------------- 3 small matrices: three rows of four
 const turn = (x, y, z) => {
@@ -413,6 +472,8 @@ CELL_NODES.push({
     W({ ...T('spots', 'Draw your spots', ''), pad: true }, { where: [1, 2, 3, 4] }),
     W(C('wtint', 'The colour to look for', '#ff3b30'), { where: [4] }),
     W(R('wsens', 'How easily a box appears', 0, 1, 0.5), { where: [1, 2, 4, 5] }),
+    W(R('zfollow', 'Region tracker depth', 0, 2, 0.6), { where: [5] }),
+    W(R('sparks', 'Region tracker edge particles', 0, 1, 0.4), { where: [5] }),
     W(R('whold', 'How long a box stays', 0, 6, 0.8, 0.1, 's'), { where: [2] }),
     W(S('rest', 'The rest of the picture', ['Stays, flat and still', 'Hidden'], 0), { where: [1, 2, 3, 4, 5] }),
     G('Subdivision'),
@@ -568,13 +629,26 @@ CELL_NODES.push({
 
     // 2 cut again when a setting asks for it, or when the picture has become a different one
     const how = [P.kind, P.cells, P.hdiv, P.vdiv, P.vary, P.sens, P.levels, P.seed, sa.toFixed(3), !!c.ins[2], spots.join('/')].join();
+    const regions = P.where === 5 && c.ins[5]?.regions;
+    if (regions) {
+      if (s.how !== how || s.trackSource !== c.ins[5].tracker) s.trees = null;
+      s.trackSource = c.ins[5].tracker;
+      if (s.regions !== regions || s.how !== how) {
+        this.take(s, trackedCut(s, regions, P, sa, s.detail, c.t), true);
+        s.regions = regions;
+        s.how = how;
+        s.next = null;
+      }
+    } else if (s.regions) {
+      s.regions = s.trees = s.how = s.trackSource = null;
+    }
     let again = s.how !== how;
     const seen = () => {
       const f = new Float32Array(144);
       for (let i = 0; i < 144; i++) f[i] = s.detail((i % 12) / 12, ((i / 12) | 0) / 12, ((i % 12) + 1) / 12, (((i / 12) | 0) + 1) / 12);
       return f;
     };
-    if (!again && s.newer && P.kind !== 3 && P.kind !== 2 && c.t - s.cutAt > 1.6) {
+    if (!regions && !again && s.newer && P.kind !== 3 && P.kind !== 2 && c.t - s.cutAt > 1.6) {
       const f = seen();
       let d = 0,
         m = 0.02;
@@ -608,7 +682,8 @@ CELL_NODES.push({
     const least = 0.01 + 0.3 * (1 - P.wsens) ** 2,
       score = [1, 2, 4].includes(P.where) ? s.place : P.where === 5 && c.ins[5] ? s.maskMap : null;
     for (const x of s.cur.cells) {
-      x.has = !x.out && (!score || score(x.u0, x.v0, x.u1, x.v1) > least * (x.has ? 0.55 : 1));
+      const threshold = least * (x.has ? 0.55 : 1);
+      x.has = !x.out && (x.region ? x.region.opacity > threshold : !score || score(x.u0, x.v0, x.u1, x.v1) > threshold);
       x.w = x.w === undefined ? +x.has : Math.max(0, Math.min(1, x.w + dt * (x.has ? 5 : -2.5)));
     }
 
@@ -627,7 +702,7 @@ CELL_NODES.push({
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, FW, N, 0, gl.RGBA, gl.FLOAT, s.data.subarray(0, N * FW * 4));
     e._tp(s.cellTex, gl.NEAREST);
     if (P.mode === 1 && s.mapOf !== s.cur) {
-      const px = new Uint8Array(512 * 512 * 4);
+      const px = (s.mapBytes ||= new Uint8Array(512 * 512 * 4));
       cells.forEach((x, i) => {
         for (let y = Math.floor(x.v0 * 512); y < Math.min(512, Math.ceil(x.v1 * 512)); y++)
           for (let u = Math.floor(x.u0 * 512); u < Math.min(512, Math.ceil(x.u1 * 512)); u++) {
@@ -751,7 +826,7 @@ CELL_NODES.push({
       if (was) x.key = was.key;
       x.k = was ? was.k : open ? 1 : 0;
       if (was) ((x.w = was.w), (x.has = was.has));
-      x.id = 100 + (((x.key >>> 0) * 7919) % 900);
+      x.id = x.fragmentId ?? (100 + (((x.key >>> 0) * 7919) % 900));
     }
     // which of them touch, for the links
     const C = next.cells,
@@ -767,7 +842,7 @@ CELL_NODES.push({
       }
     next.links = links;
     s.cur = next;
-    s.data = new Float32Array(C.length * FW * 4);
+    if (s.data?.length !== C.length * FW * 4) s.data = new Float32Array(C.length * FW * 4);
   },
 
   // Where every piece and every box is at this moment. Everything about a piece comes from its key and the clocks, so
@@ -814,7 +889,8 @@ CELL_NODES.push({
       } else if (style === 3) a *= 0.12 + 0.88 * ss(-0.7, 0.7, Math.sin(s.clock * 0.9 - (cx * 0.8 + cy * 0.35) * (1 + P.stagger * 3)));
       else if (style === 4) a *= ss(-0.35, 0.35, Math.sin(s.clock * 0.7 + (x.par ? Math.PI : 0)));
       else if (f) a *= ss(0.1, 0.45 + 0.3 * P.stagger, Math.hypot((f.x - cu) * sa, f.y - cv) / Math.max(sa, 1));
-      const own = x.k * ss(0.25, 1, x.w) * s.maskMap(x.u0, x.v0, x.u1, x.v1);
+      // Use the matching sample directly. The GPU mask readback can lag by several frames.
+      const own = x.k * ss(0.25, 1, x.w) * (x.region?.opacity ?? s.maskMap(x.u0, x.v0, x.u1, x.v1));
       a *= P.master * own;
       x.a = a;
       // how far its picture has turned
@@ -872,6 +948,7 @@ CELL_NODES.push({
             P.cdisp * (h(27) - 0.5 + wob * 0.35 * Math.sin(t2 * 0.71 + 1)) +
             (style === 5 && !still ? 0.35 * rad : 0),
         ].map(v => v * am);
+      if (x.region) off[2] += (x.region.z - 0.5) * P.zfollow * a;
       if (mode === 2) {
         const b = 0.09 * a * Math.sin(s.clock * 2.1 + rad * 5 + h(28) * 2);
         off[0] += cx * b;
@@ -1001,6 +1078,18 @@ CELL_NODES.push({
         tick(a, d);
         tick(b, d);
         for (let t = 0.1; t < len * 2; t += 0.1) tick(up ? [a[0], -hh + t, zf] : [-hw + t, a[1], zf], 0.012);
+      }
+      if (x.region && P.sparks && x.a > 0) {
+        const { vx, vy } = x.region, speed = Math.min(1, Math.hypot(vx, vy) * 5);
+        for (let j = 0; j < 6; j++) {
+          const age = (s.clock * 1.5 + h(80 + j)) % 1;
+          const strength = speed * x.a * P.sparks * (1 - age);
+          if (strength < 0.01) continue;
+          const start = at[4 + (j % 4)];
+          const point = [start[0] - vx * age * 0.4, start[1] - vy * age * 0.4 + age * (h(90 + j) - 0.5) * 0.15,
+            start[2] + age * h(100 + j) * 0.16];
+          m.mark(1, point, col, on * strength, 2 + h(110 + j) * 4);
+        }
       }
       if (h(57) < P.labels) {
         const p = toSpace(i, [0, 0, 0]);

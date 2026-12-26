@@ -1810,6 +1810,29 @@ for (const [name, type, p, note] of [
     ],
   });
 
+// All four use the same tracker outputs. The source stays clean on the main cable.
+for (const [name, type, ports, p] of [
+  ['Tracked fragments', 'spatialcells', { 5: 1 }, { where: 5, cells: 42, orbit: -12, elev: 6, dist: 1.1, conn: 0.55 }],
+  ['Tracked bloom', 'vectorbloom', { 2: 4, 3: 1 }, {}],
+  ['Tracked tides', 'fracturedtides', { 1: 3, 3: 1 }, {}],
+  ['Tracked stitches', 'embroidery', { 1: 2, 4: 1 }, {}],
+]) {
+  const inputs = ['m'];
+  for (const [slot, port] of Object.entries(ports)) inputs[slot] = 'track:' + port;
+  const original = defs.find(d => d.nodes.length === 3 && d.nodes[1].type === type);
+  defs.push({
+    name,
+    thumbnail: original?.name,
+    note: 'Load a video in Footage. Open Region tracker and draw around a detail, or leave the pad empty to follow several automatically.',
+    nodes: [
+      { k: 'm', type: 'media', col: 0, row: 0, p: { scene: 4 } },
+      { k: 'track', type: 'regiontrack', col: 1, row: 1.2, in: ['m'] },
+      { k: 'n', type, col: 2, row: 0, in: inputs, p },
+      { k: 'out', type: 'output', col: 3, row: 0, in: ['n'] },
+    ],
+  });
+}
+
 // AXIOM: a machine, a circuit and a miniature city as one thing that keeps taking itself apart. Twenty-seven nodes,
 // each doing one step of it, so every step can be opened, changed or replaced.
 defs.push({
@@ -1959,7 +1982,7 @@ const picOf = (d, i) => {
 export const LOOKS = defs.map((d, i) => ({
   name: d.name,
   kinds: kindsOf(d),
-  pic: picOf(d, i),
+  pic: d.thumbnail ? 'media/looks/' + slugOf(d.thumbnail) + '.webp' : picOf(d, i),
   note: d.note,
   chain: chain(d.nodes).filter(l => l !== 'Output'),
   build: make(d.nodes),

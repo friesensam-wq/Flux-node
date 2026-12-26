@@ -5681,6 +5681,9 @@ async function page(b, url, opts = {}) {
             wtint: null,
             wsens: null,
             whold: null,
+            // These require live region metadata, exercised in tracking.mjs and the tracking section.
+            zfollow: null,
+            sparks: null,
             rest: null,
             quality: null,
             sync: {},
@@ -5911,6 +5914,58 @@ async function page(b, url, opts = {}) {
       ok(Math.abs(px[0] - 1.78) < 0.05 && px[1] > 20, `it shows the picture that goes in (${px.map(v => v.toFixed(2))})`);
       ok(r.gl === 0 && r.errors.length === 0, 'no graphics errors' + (r.errors.length ? ': ' + r.errors : ''));
       ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
+      await p.ctx.close();
+    }
+
+    if (!only || only === 'tracking') {
+      console.log('Tracked fragments: the mask follows a moving patch, and depth reaches the pieces');
+      const p = await page(b, url);
+      const r = await p.evaluate(async () => {
+        const { graph: g, runner, eng } = window.__flux;
+        const { NODE_TYPES } = await import('./js/nodes.js');
+        window.requestAnimationFrame = () => 0;
+        await new Promise(resolve => setTimeout(resolve, 100));
+        for (const id of [...g.nodes.keys()]) g.remove(id);
+        g.cfg.height = 160;
+        g.cfg.aspect = '1:1';
+        const pic = g.add('noise');
+        const track = g.add('regiontrack', { params: { spots: '0.125,0.5,0.25,0.25', smooth: 0 } });
+        const cells = g.add('spatialcells', { params: { cells: 12, where: 5 } });
+        const out = g.add('output');
+        g.connect(pic.id, track.id, 0);
+        g.connect(pic.id, cells.id, 0);
+        g.connect(track.id, cells.id, 5, 1);
+        g.connect(cells.id, out.id, 0);
+        const original = NODE_TYPES.noise.render;
+        let shift = 0;
+        NODE_TYPES.noise.render = c => c.eng.pass('tracking:test', `#version 300 es
+          precision highp float; in vec2 vUv; uniform float uShift; out vec4 o;
+          void main(){
+            vec2 p=vUv-vec2(.25+uShift,.375);
+            vec3 col=vec3(.95,.3+.5*step(0.,p.x),.2+.45*step(0.,p.y));
+            o=vec4(col*step(max(abs(p.x),abs(p.y)),.125),1.);
+          }`, c.out, { uShift: shift });
+        const run = async () => {
+          runner.t += 1/30;
+          runner.frame(1/30, new Set());
+          eng.snapshot(runner.res.get(cells.id), 1, 1);
+          await new Promise(resolve => setTimeout(resolve, 12));
+          const s = runner.states.get(cells.id);
+          return s.cur.cells.filter(x => x.region).map(x => [x.id, x.u0, x.region.z]);
+        };
+        const a = await run();
+        shift = 0.03125;
+        let b = a;
+        for (let i = 0; i < 30 && b[0]?.[1] - a[0]?.[1] < 0.02; i++) b = await run();
+        const mask = runner.inputPicture(cells, 5);
+        const px = eng.snapshot(mask, 16, 16).data;
+        NODE_TYPES.noise.render = original;
+        return { a, b, inside: px[(10 * 16 + 4) * 4], outside: px[0], errors: [...runner.errors], gl: eng.gl.getError() };
+      });
+      ok(r.a.length > 1 && r.a[0][2] > 0.1 && r.a[0][2] < 0.9, 'the fourth channel carries depth');
+      ok(r.b[0]?.[1] - r.a[0]?.[1] > 0.02 && r.a.every((q, i) => q[0] === r.b[i]?.[0]), 'fragment IDs follow motion');
+      ok(r.inside > 200 && r.outside < 10, 'the tracked mask is bright only inside');
+      ok(!r.gl && !r.errors.length && !p.errs.length, 'no graphics errors ' + p.errs.join(' | '));
       await p.ctx.close();
     }
 

@@ -656,8 +656,12 @@ export class Editor {
   // turned on, turn that setting on and hand back the line to say so (see wakeOnWire in kit.js).
   // Called before commit, so one undo takes the setting back with the wire.
   wake(dst, slot) {
-    const src = this.graph.nodes.get(dst.inputs[slot]),
-      w = wakeOnWire(NODE_TYPES[dst.type], dst, slot, !!src && POP_OUT.has(NODE_TYPES[src.type].cat));
+    const src = this.graph.nodes.get(dst.inputs[slot]);
+    if (dst.type === 'spatialcells' && slot === 5 && src?.type === 'regiontrack' && dst.from?.[slot] === 1) {
+      dst.params.where = 5;
+      return 'The boxes now follow tracked regions.';
+    }
+    const w = wakeOnWire(NODE_TYPES[dst.type], dst, slot, !!src && POP_OUT.has(NODE_TYPES[src.type].cat));
     if (!w) return null;
     if (w.k) dst.params[w.k] = w.v;
     return w.note;
@@ -2042,7 +2046,9 @@ export class Editor {
       }
       note.textContent = L.length
         ? `${L.length} spot${L.length > 1 ? 's' : ''}. Drag one to move it, tap it to remove it.`
-        : 'Drag on the picture to draw a spot. With none, boxes can go anywhere.';
+        : p.limit
+          ? 'Drag around a detail to follow it. Clear all for automatic tracking.'
+          : 'Drag on the picture to draw a spot. With none, boxes can go anywhere.';
       wipe.disabled = !L.length;
     };
     // the picture is asked for again every so often, while the page it is on is the one being looked at
@@ -2067,6 +2073,10 @@ export class Editor {
       cv.setPointerCapture?.(e.pointerId);
       const [x, y] = at(e),
         i = L.findLastIndex(q => x >= q[0] && x <= q[0] + q[2] && y >= q[1] && y <= q[1] + q[3]);
+      if (i < 0 && L.length >= (p.limit || 60)) {
+        this.cb.toast?.('Remove a spot before adding another.');
+        return;
+      }
       drag = { x, y, i, from: i >= 0 ? [...L[i]] : null, moved: false, px: e.clientX, py: e.clientY };
     });
     cv.addEventListener('pointermove', e => {

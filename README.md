@@ -138,6 +138,27 @@ link that opens live for anyone. Everything runs on the device with WebGL 2; not
   - **Spectral Embroidery** (`js/packs/embroidery.js`): stitches and threads of light along every contour, moved by the
     video's own movement, in five layers with trails.
   All three share `js/fields.js` (picture analysis, point tracking, markers, automatic detail for slower devices).
+- **Region tracker** follows up to 12 textured areas. Try **Looks → Tracked fragments**. Load your clip in Footage.
+  Draw around a petal or another recognisable feature in Region tracker, or clear the pad for automatic selection.
+  The pad stores starting rectangles. Let the clip play from the same position to repeat a manual track.
+  A patch keeps an ID while it translates, changes size or briefly disappears. A long occlusion, fast cuts, flat
+  colours and similar patterns can lose a track. This is local image matching, not semantic segmentation.
+  Plug a depth map into the second input for relative Z. Otherwise brightness estimates depth.
+  The main output previews the boxes. Keep the original footage on each effect's picture input.
+  The other outputs drive these ready-made Looks.
+
+  | Look | Wiring from Region tracker |
+  | --- | --- |
+  | Tracked fragments | Tracked mask → Spatial Cell Decomposition mask. Choose “Only where the mask is bright” to follow the boxes. |
+  | Tracked bloom | Detail → Vector Bloom where it breaks, tracked mask → mask |
+  | Tracked tides | Depth → Fractured Tides depth map, tracked mask → mask |
+  | Tracked stitches | Movement → Spectral Embroidery movement, tracked mask → mask |
+
+  In Tracked fragments, detail controls local subdivision, velocity drives edge particles, and tracked depth moves
+  the pieces forward and back. Master transformation at zero returns the connected picture. Keep the mask wire
+  direct to carry region identities. Passing through a filter yields a regular brightness mask.
+  Older projects without a placement choice use the whole frame. Version 9 compact links did not distinguish
+  the two defaults, so choose subject again if needed and save a new link.
 - **Spatial Cell Decomposition** (`js/packs/cells-3d.js`): a picture or video cut into 3D boxes that stand still while the
   piece in each one turns by itself, as a solid relief, a point cloud or layers; at 0 it is the picture again, pixel for
   pixel. Boxes go on the whole picture, only on the subject (the default: a plain background gets
@@ -179,6 +200,8 @@ empty, deploy command `npx wrangler deploy`, root directory `/`.
 ## Tests
 
 ```
+node --test tests/tracking.mjs  # Node 22.7+ without a browser
+node tests/run.js tracking     # moving patch through the WebGL graph
 npm test             # or: node tests/run.js [nodes|hd|clone|cloth|smoke|mosh|pops|looks|signals|loops|shader|blocks|midi|share|record|touch|files|td|tdops|colour|song|script|melt|axiom|tides|vbloom|sew]
 ```
 
