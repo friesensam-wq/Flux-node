@@ -296,7 +296,7 @@ add({
   inputs: 2,
   inputNames: ['3D objects', 'picture to wrap on (optional)'],
   geoIn: [0],
-  desc: 'How the surface looks: shiny or rough, plastic or metal, glass, glowing, toon, wireframe or points. Plug a picture or video into the second port to wrap it onto the surface.',
+  desc: 'How the surface looks: shiny or rough, plastic or metal, glass, glowing, toon, wireframe or points. Plug a picture or video into the second port to wrap it onto the surface; wires and points keep your Colour and only get brighter and darker with it.',
   params: [
     S('kind', 'Surface', KINDS, 0),
     C('col', 'Colour', '#e6e9f0'),

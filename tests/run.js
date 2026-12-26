@@ -6181,6 +6181,276 @@ async function page(b, url, opts = {}) {
       await p.ctx.close();
     }
 
+    if (!only || only === 'fixes') {
+      console.log('Eight things from a phone: parts, wires, lines of light, columns, names, numbers, lists, embroidery');
+      const p = await page(b, url, { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+      const r = await p.evaluate(async () => {
+        const f = window.__flux,
+          g = f.graph,
+          { NODE_TYPES } = await import('./js/nodes.js'),
+          { popStatus } = await import('./js/pops/core.js'),
+          { cutToParts } = await import('./js/geo/parts.js'),
+          core = await import('./js/geo/core.js'),
+          { readData } = await import('./js/data.js'),
+          { DATA } = await import('./js/packs/data-art.js'),
+          out = { move: [] };
+        window.raf = window.requestAnimationFrame;
+        window.requestAnimationFrame = () => 0;
+        await new Promise(r => setTimeout(r, 100));
+        const W = 240,
+          H = 240,
+          real = g.size;
+        g.size = () => ({ W, H });
+        const clear = () => {
+            for (const k of [...g.nodes.keys()]) g.remove(k);
+          },
+          show = n => {
+            const o = g.add('output', { params: { grain: 0 } });
+            g.connect(n.id, o.id, 0);
+          },
+          pic = (n, t = 6) => {
+            // a 3D preview may stand still for a few frames to save work
+            for (let i = 0; i < 12; i++) {
+              f.runner.t = t;
+              f.runner.frame(0.001, new Set());
+            }
+            return f.eng.snapshot(f.runner.res.get(n.id), W, H).data;
+          },
+          diff = (a, b) => a.reduce((s, v, i) => s + Math.abs(v - b[i]), 0) / a.length,
+          mean = a => {
+            const s = [0, 0, 0];
+            let k = 0;
+            for (let i = 0; i < a.length; i += 4)
+              if (Math.max(a[i], a[i + 1], a[i + 2]) > 90) {
+                k++;
+                for (let j = 0; j < 3; j++) s[j] += a[i + j];
+              }
+            return [...s.map(v => Math.round(v / Math.max(1, k))), k];
+          };
+        // 1 anything can be taken apart
+        const src = {
+          'one shape': () => g.add('axshapes', { params: { only: 6 } }),
+          box: () => g.add('g3box'),
+          sphere: () => g.add('g3sphere'),
+          picture: () => g.add('media', { params: { scene: 0 } }),
+          'put on points': () => g.add('axpoints'),
+        };
+        for (const [type, still, big] of [
+          ['axmove', { open: 0, step: 0, swap: 0 }, { open: 1.5, cycle: 0 }],
+          ['axslide', { amt: 0 }, { amt: 3, share: 1 }],
+        ])
+          for (const k in src) {
+            clear();
+            const a = src[k](),
+              n = g.add(type, { params: still });
+            g.connect(a.id, n.id, 0);
+            show(n);
+            const x = pic(n);
+            Object.assign(n.params, big);
+            out.move.push([type + ' ' + k, +diff(x, pic(n)).toFixed(2), popStatus.get(n)?.note || '']);
+          }
+        // cut up and not moved, it is the same shape: same surface, same size, nothing lost
+        const area = m => {
+            let s = 0;
+            for (let i = 0; i < m.idx.length; i += 3) {
+              const [a, b, c] = [0, 1, 2].map(k => m.pos.subarray(m.idx[i + k] * 3, m.idx[i + k] * 3 + 3)),
+                u = [0, 1, 2].map(k => b[k] - a[k]),
+                v = [0, 1, 2].map(k => c[k] - a[k]);
+              s += Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]) / 2;
+            }
+            return s;
+          },
+          vol = m => {
+            let s = 0;
+            for (let i = 0; i < m.idx.length; i += 3) {
+              const [a, b, c] = [0, 1, 2].map(k => m.pos.subarray(m.idx[i + k] * 3, m.idx[i + k] * 3 + 3)),
+                nn = m.nrm.subarray(m.idx[i] * 3, m.idx[i] * 3 + 3),
+                x = [
+                  (b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1]),
+                  (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]),
+                  (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]),
+                ],
+                sg = x[0] * nn[0] + x[1] * nn[1] + x[2] * nn[2] < 0 ? -1 : 1;
+              s += (sg * (a[0] * x[0] + a[1] * x[1] + a[2] * x[2])) / 6;
+            }
+            return s;
+          };
+        out.cut = [core.box(2, 1, 1.5), core.sphere(1, 24), core.torus(1, 0.35, 36, 18)].map(m => {
+          const P = cutToParts([{ mesh: m, xf: core.I4() }]);
+          // the skin of the parts, without the sawn sides, is the skin of the shape
+          return [
+            P.length,
+            +(P.reduce((s, q) => s + vol(q.mesh), 0) / vol(m)).toFixed(3),
+            P.every(q => q.inst.length === 16 && area(q.mesh) > 0),
+          ];
+        });
+        // 2 wires in the colour that was chosen, with a picture on them too, and still that colour when they glow
+        out.wire = [];
+        for (const withPic of [0, 1])
+          for (const emit of [0, 3.2]) {
+            clear();
+            const a = g.add('g3box'),
+              m = g.add('g3mat', { params: { kind: 5, col: '#2060ff', emit, wire: 6 } });
+            g.connect(a.id, m.id, 0);
+            if (withPic) g.connect(g.add('media', { params: { scene: 3 } }).id, m.id, 1);
+            show(m);
+            out.wire.push(mean(pic(m)));
+          }
+        // 3 lines of light after Slide parts out, and on a bright picture turned up
+        clear();
+        const q = g.add('axshapes', { params: { only: 6 } }),
+          sl = g.add('axslide'),
+          li = g.add('axlines');
+        g.connect(q.id, sl.id, 0);
+        g.connect(sl.id, li.id, 0);
+        show(li);
+        const X = pic(li);
+        out.lines = X.reduce((s, v, i) => s + (i % 4 === 2 && v > 70 ? 1 : 0), 0);
+        clear();
+        const me = g.add('media', { params: { scene: 0 } }),
+          l2 = g.add('axlines', { params: { bright: 1, width: 3.5, len: 1.2 } });
+        g.connect(me.id, l2.id, 0);
+        show(l2);
+        const Y = pic(l2);
+        let w = 0,
+          lit = 0;
+        for (let i = 0; i < Y.length; i += 4) {
+          if (Y[i] > 60) lit++;
+          if (Math.min(Y[i], Y[i + 1], Y[i + 2]) > 245) w++;
+        }
+        out.white = +(w / lit).toFixed(3);
+        // 4 a trade log: the ticket is a number and says nothing
+        const rows = Array.from(
+          { length: 60 },
+          (_, i) => `${100 + i * 3 + (i % 2)},2026-01-0${1 + (i % 9)} 10:00,${(i * 37) % 900},${((i * 53) % 200) - 90}`,
+        );
+        const d = await readData(new File(['Ticket,openTime,hold_min,profit\n' + rows.join('\n')], 'log.csvHdjx'));
+        clear();
+        const df = g.add('datafile');
+        DATA.set(df.id, d);
+        show(df);
+        pic(df);
+        out.col = [d.name, d.auto.ch.name, d.auto.cc.name];
+        // pushed hard it still fits an upright picture
+        g.size = () => ({ W: 180, H: 320 });
+        Object.assign(df.params, { push: 2.4, info: false, names: 0, auto: 0 });
+        f.runner.frame(0.001, new Set());
+        const Z = f.eng.snapshot(f.runner.res.get(df.id), 180, 320).data;
+        out.edge = 0;
+        for (let y = 0; y < 320; y++) for (const x of [0, 179]) if (Z[(y * 180 + x) * 4 + 2] > 120) out.edge++;
+        DATA.delete(df.id);
+        g.size = () => ({ W, H });
+        // 8 a bright, colourful picture sewn with everything up is not white
+        clear();
+        const was = NODE_TYPES.noise.render;
+        NODE_TYPES.noise.render = c =>
+          c.eng.pass(
+            'test:bright',
+            '#version 300 es\nprecision highp float; in vec2 vUv; out vec4 o; void main(){ o=vec4(.7+.3*cos(vec3(0.,2.1,4.2)+vUv.y*7.),1.); }',
+            c.out,
+          );
+        const no = g.add('noise'),
+          em = g.add('embroidery', { params: { count: 60000, hi: 1, glow: 0.5, l3: 1, len: 2 } });
+        g.connect(no.id, em.id, 0);
+        show(em);
+        const E = pic(em);
+        NODE_TYPES.noise.render = was;
+        let ew = 0,
+          sat = 0;
+        for (let i = 0; i < E.length; i += 4) {
+          const hi = Math.max(E[i], E[i + 1], E[i + 2]),
+            lo = Math.min(E[i], E[i + 1], E[i + 2]);
+          if (lo > 240) ew++;
+          sat += hi > 60 ? (hi - lo) / hi : 0;
+        }
+        out.sew = [+(ew / (W * H)).toFixed(3), +(sat / (W * H)).toFixed(2)];
+        out.gl = f.eng.gl.getError();
+        out.errors = [...f.runner.errors];
+        // the rest is looked at on the screen
+        clear();
+        g.size = real;
+        window.SH = g.add('axshapes', { params: { bevel: 0.2 } });
+        window.DF = g.add('datafile', { x: 260 });
+        show(window.SH);
+        g.viewId = window.SH.id;
+        f.editor.sync();
+        f.editor.cb.onView();
+        window.requestAnimationFrame = window.raf;
+        f.editor.openSettings(window.SH.id);
+        return out;
+      });
+      ok(
+        r.move.every(q => q[1] > 0.4 && !q[2]),
+        `any shape and any picture comes apart (${r.move.map(q => q.join(' ')).join(', ')})`,
+      );
+      ok(
+        r.cut.every(q => q[0] > 20 && Math.abs(q[1] - 1) < 0.012 && q[2]),
+        `the parts together are the whole shape, and solid (${r.cut.map(q => q.join(' ')).join(', ')})`,
+      );
+      ok(
+        r.wire.every(q => q[3] > 200 && q[2] > 150 && q[2] > q[0] * 1.6),
+        `wires are the colour picked, with a picture and glowing too (${r.wire.map(q => q.join(' ')).join(' | ')})`,
+      );
+      ok(r.lines > 1500, `Lines of light after Slide parts out is full of lines (${r.lines})`);
+      ok(r.white < 0.12, `and turned up on a picture it is still lines (${r.white} white)`);
+      ok(r.col.join() === 'log,profit,hold_min', `a running number is not taken for a value (${r.col})`);
+      ok(r.edge < 6, `the ring stays inside an upright picture (${r.edge})`);
+      ok(r.sew[0] < 0.05 && r.sew[1] > 0.25, `embroidery keeps its colours (${r.sew[0]} white, colour ${r.sew[1]})`);
+      ok(r.gl === 0 && r.errors.length === 0, 'no graphics errors' + (r.errors.length ? ': ' + r.errors : ''));
+      await p.waitForTimeout(500);
+      const u = await p.evaluate(async () => {
+        const box = s => document.querySelector(s).getBoundingClientRect(),
+          L = box('#pip-label'),
+          H = box('#pip-head'),
+          M = box('#pip-min');
+        const out = { title: [Math.round(L.height), Math.round(H.height), L.right <= M.left + 1, L.width > 60] };
+        // names on both sides of a node do not touch
+        const el =
+            document.querySelector(`.node[data-id="${window.DF.id}"]`) ||
+            [...document.querySelectorAll('.node')].find(e => /data file/i.test(e.textContent)),
+          I = [...el.querySelectorAll('.port-name:not(.out)')].map(e => e.getBoundingClientRect()),
+          O = [...el.querySelectorAll('.port-name.out')].map(e => e.getBoundingClientRect());
+        out.names = I.every(a => O.every(b => a.right <= b.left + 1 || a.bottom <= b.top || b.bottom <= a.top));
+        return out;
+      });
+      ok(u.title[0] <= u.title[1] + 1 && u.title[2] && u.title[3], `a long name stays on its one line in the small window (${u.title})`);
+      ok(u.names, 'names on the two sides of a node keep apart');
+      const face = () =>
+        p.evaluate(() => [document.querySelector('.n-read .n-rv').textContent, document.querySelector('#inspector output').textContent]);
+      let same = true;
+      for (let i = 0; i < 4; i++) {
+        await p.locator('#inspector button[aria-label="Randomize settings"]').click();
+        await p.waitForTimeout(80);
+        const [a, b2] = await face();
+        same &&= a === b2;
+      }
+      ok(same, 'the number on the node follows the dice');
+      // every list shows its choice whole
+      await p.evaluate(() => window.__flux.editor.openSettings(window.DF.id));
+      await p.waitForTimeout(200);
+      const cut = await p.evaluate(async () => {
+        const c = document.createElement('canvas').getContext('2d'),
+          bad = [];
+        for (const t of document.querySelectorAll('#inspector .insp-page-tab')) {
+          t.click();
+          await new Promise(r => setTimeout(r, 60));
+          for (const s of document.querySelectorAll('#inspector select')) {
+            if (!s.offsetParent) continue;
+            const st = getComputedStyle(s),
+              room = s.clientWidth - parseFloat(st.paddingLeft) - parseFloat(st.paddingRight);
+            c.font = `${st.fontWeight} ${st.fontSize} ${st.fontFamily}`;
+            for (const o of s.options)
+              if (c.measureText(o.text).width > room + 2)
+                bad.push(o.text + ' ' + Math.round(c.measureText(o.text).width) + '>' + Math.round(room));
+          }
+        }
+        return bad;
+      });
+      ok(cut.length === 0, 'lists are as wide as their choices' + (cut.length ? ': ' + cut.slice(0, 6).join(', ') : ''));
+      ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
+      await p.ctx.close();
+    }
+
     if (!only || only === 'iphone') {
       console.log('iPhone videos (HEVC) on a computer that cannot show them');
       const p = await page(b, url, { viewport: { width: 1000, height: 700 } });

@@ -231,6 +231,14 @@ void main(){
     vec3 alb=(uTexOn>.5?texture(uTex,vUV).rgb:uCol)*vIC;
     // the material's own glow, plus any a clone has been given (a Cloner's picture, an effector lighting it up)
     float emit=uEmit+vIG;
+    // Wires and points are light, not surface: the material's own colour is the one they have, and a picture on it only
+    // makes them brighter and darker. With no colour chosen (near white) they take the picture's. The more they glow the
+    // deeper the colour gets, or a strong glow would wash it out to white.
+    if(uMode>.5){
+      float hi=max(uCol.r,max(uCol.g,uCol.b)), sat=(hi-min(uCol.r,min(uCol.g,uCol.b)))/max(hi,1e-3);
+      if(uTexOn>.5){ vec3 t=texture(uTex,vUV).rgb; alb=mix(t,uCol*(.45+.75*dot(t,vec3(.299,.587,.114))),smoothstep(.08,.3,sat))*vIC; }
+      float m=max(alb.r,max(alb.g,alb.b)); alb=m*pow(alb/max(m,1e-4),vec3(1.+.45*min(emit,4.)));
+    }
     if(uMode>1.5){ vec2 q=gl_PointCoord-.5; float d=length(q); if(d>.5) discard; c=alb*(1.2+emit)*(.45+.55*smoothstep(.5,.15,d)); }
     else if(uMode>.5){
       float ed=1e5; if((vM&1)!=0) ed=min(ed,px(vB.z)); if((vM&2)!=0) ed=min(ed,px(vB.x)); if((vM&4)!=0) ed=min(ed,px(vB.y));
@@ -313,13 +321,14 @@ export function fitDistance(b, yaws, pitchDeg, fov, aspect) {
 export const ALL_ROUND = Array.from({ length: 16 }, (_, k) => (k / 16) * 360);
 // With no Camera node: circle the scene slowly, standing just far enough back that the whole box round
 // it stays in the frame from every side (so the framing doesn't breathe as it turns), at this screen shape.
-export function defaultCam(b, t, turn = 1, aspect = 16 / 9) {
+// A flat picture has nothing to show edge-on, so round one it swings from side to side instead.
+export function defaultCam(b, t, turn = 1, aspect = 16 / 9, flat = false) {
   const fov = 38,
     pitch = (20 * Math.PI) / 180,
     cp = Math.cos(pitch),
     sp = Math.sin(pitch),
     dist = fitDistance(b, ALL_ROUND, 20, fov, aspect);
-  const yaw = ((30 + t * 10 * turn) * Math.PI) / 180;
+  const yaw = ((flat ? 36 * Math.sin(0.6 + t * 0.28 * turn) : 30 + t * 10 * turn) * Math.PI) / 180;
   return {
     eye: [b.c[0] + Math.sin(yaw) * cp * dist, b.c[1] + sp * dist, b.c[2] + Math.cos(yaw) * cp * dist],
     target: b.c.slice(),
@@ -327,6 +336,10 @@ export function defaultCam(b, t, turn = 1, aspect = 16 / 9) {
     fov,
   };
 }
+const isFlat = L => {
+  const M = L.filter(it => it.mesh);
+  return M.length > 0 && M.every(it => it.tiled || it.mesh.card);
+};
 const dirFrom = (turn, height) => {
   const a = (turn * Math.PI) / 180,
     h = (height * Math.PI) / 180;
@@ -396,7 +409,7 @@ export function drawScene(c, scene, o) {
   // does not breathe as the field sweeps out past the clones and back.
   const b = sceneBounds(items.some(it => it.noFrame) ? items.filter(it => !it.noFrame) : items);
   // camera
-  const cam = scene.cam || defaultCam(b, t, quick ? 1 : (o.turn ?? 1), out.w / out.h);
+  const cam = scene.cam || defaultCam(b, t, quick ? 1 : (o.turn ?? 1), out.w / out.h, isFlat(scene.items));
   let eye = cam.eye,
     tgt = cam.target;
   if (o.orbit) {

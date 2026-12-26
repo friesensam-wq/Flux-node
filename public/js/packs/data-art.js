@@ -20,8 +20,26 @@ const dataOf = id => DATA.get(id) || demoData(),
 // ---------------------------------------------------------------- which column does what
 // Numbers that only count or name things (1, 2, 3...; an id, a postcode) say nothing about how big something is
 const isCount = c => {
-  if (/(^|[^a-z])(id|index|idx|row|zip|postcode|phone|code|#|no\.?)([^a-z]|$)/i.test(c.name)) return true;
+  const words = c.name.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
+  if (
+    /(^|[^a-z])(id|ids|uid|uuid|key|index|idx|row|zip|postcode|phone|code|#|no\.?|nr|num|number|ticket|order|position|deal|trade|magic|account|serial|invoice|ref|reference)([^a-z]|$)/.test(
+      words,
+    )
+  )
+    return true;
   if (c.v.length < 4) return false;
+  // whole numbers that only ever go one way, never twice the same: a running number, or a clock
+  if (c.v.length > 20) {
+    let up = 0,
+      down = 0,
+      whole = true;
+    for (let i = 1; i < c.v.length; i++) {
+      if (c.v[i] > c.v[i - 1]) up++;
+      else if (c.v[i] < c.v[i - 1]) down++;
+      if (Number.isFinite(c.v[i]) && c.v[i] % 1) whole = false;
+    }
+    if (whole && Math.max(up, down) > (c.v.length - 1) * 0.98) return true;
+  }
   for (let i = 1; i < Math.min(c.v.length, 200); i++) if (c.v[i] - c.v[i - 1] !== c.v[1] - c.v[0]) return false;
   return c.v[1] !== c.v[0];
 };
@@ -38,8 +56,9 @@ function roles(d, P) {
       find = r => N.find(c => r.test(c.name));
     // where and when something was says less about it than how much of it there was
     const where = c => /(^|[^a-z])(year|month|day|hour|lat|latitude|lon|lng|longitude|x|y)([^a-z]|$)/i.test(c.name),
+      first = /profit|p&l|pnl|revenue|sales|earn|income|gain|return|spent|cost/i,
       much = /mag|amount|total|sales|sold|price|value|count|score|temp|played|duration|size|weight|population|steps|rate/i;
-    const h = N.find(c => !where(c) && much.test(c.name)) || N.find(c => !where(c)) || any,
+    const h = N.find(c => !where(c) && first.test(c.name)) || N.find(c => !where(c) && much.test(c.name)) || N.find(c => !where(c)) || any,
       rest = N.filter(c => c !== h).sort((a, b) => where(a) - where(b));
     d.auto = {
       co: dates[0] || null,
@@ -255,8 +274,9 @@ DATA_NODES.push({
   cat: 'gen',
   shelf: 'datdat',
   inputs: 1,
-  inputNames: ['picture (its colours)'],
-  outPorts: ['picture', 'data as a picture', '3D shapes'],
+  optionalInput: true,
+  inputNames: ['colours'],
+  outPorts: ['picture', 'heat map', '3D shapes'],
   depth: true,
   desc: 'Turns a file of data into generative art. Load a CSV, Excel (.xlsx) or JSON file: every row becomes a line, a dot, a tower or a hair, and you choose which column makes it tall, coloured or big. The file stays on your device. Until you load one it shows a made-up year of weather. Plug a picture in to take the colours from it.',
   actions: [
@@ -288,10 +308,10 @@ DATA_NODES.push({
     W(col('cx', 'Left to right'), { style: [5] }),
     W(col('cy', 'Bottom to top'), { style: [5] }),
     col('cz', 'Depth'),
-    S('scale', 'Spread each column', ['From its smallest to its largest', 'Leave out the few extremes', 'Evenly, by rank'], 1),
+    S('scale', 'Spread each column', ['Smallest to largest', 'Leave out the few extremes', 'Evenly, by rank'], 1),
     R('most', 'Most rows to draw', 100, 200000, 60000, 100),
     G('Movement'),
-    S('play', 'Play', ['Everything, all the time', 'A light runs through the rows', 'It draws itself, again and again', 'Both'], 1),
+    S('play', 'Play', ['Everything, all the time', 'A light runs through the rows', 'It draws itself, over and over', 'Both'], 1),
     R('playt', 'Seconds to go through it all', 2, 180, 20, 1, 's'),
     R('reveal', 'How much is drawn', 0, 1, 1),
     R('alive', 'Sway', 0, 3, 0.6),
@@ -345,10 +365,14 @@ DATA_NODES.push({
       wrap = wrapOf(P, P.style === 4 ? N : d.n),
       u = out.h / 1080,
       [vy, vp, vd] = VIEW[P.style],
+      // Pushed hard, the ring and the hair reach further out: stand back for it. By the slider and not by what a signal
+      // makes of it, or the picture would pump with every beat
+      base = c.node.params.push ?? 1,
+      reach = P.style === 0 ? Math.max(1, (0.3 + 0.62 * base) / 0.95) : P.style === 6 ? Math.max(1, (0.25 + 0.8 * base) / 1.05) : 1,
       o = dragOrbit(c, P, { turn: 1.4, minZoom: 0.3, maxZoom: 5 }),
       turn = (P.auto * c.t * Math.PI) / 180,
       narrow = Math.max(1, [1.12, 1.3, 1.5, 1.65, 1.35, 1.35, 1.15][P.style] / c.aspect) * (P.style === 0 && wrap > 1 ? 1.14 : 1),
-      dist = ((vd * P.dist) / o.zm) * narrow,
+      dist = ((vd * P.dist) / o.zm) * narrow * reach,
       cam = orbitCam({
         yaw: ((vy + P.orbit) * Math.PI) / 180 + o.dy + (still ? 0 : turn),
         pitch: ((vp + P.elev) * Math.PI) / 180 + o.dp,

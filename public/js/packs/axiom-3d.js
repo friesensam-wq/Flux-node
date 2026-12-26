@@ -8,6 +8,7 @@ import { freeSceneTargets } from '../r3d.js';
 import { drawScene } from '../geo/render.js';
 import { I4, box, mul, compose, acc, finish, emptyScene, sceneOf, sceneBounds, hexRGB, newId } from '../geo/core.js';
 import { BEAM } from '../geo/beams.js';
+import { cutToParts } from '../geo/parts.js';
 import { noise3, itemsKey } from './build-3d-tools.js';
 import { popStatus, bumpPopStatus } from '../pops/core.js';
 
@@ -30,7 +31,7 @@ function note(c, key) {
 const NEED = {
   parts: [
     'no parts · wire in a 3D set of parts',
-    'This node works on many parts at once. Put it after Put shapes on points (Axiom) or a Cloner.',
+    'This node works on many parts at once. Wire any 3D shape, a picture or a Cloner into it; a shape is cut into parts.',
   ],
 };
 
@@ -58,13 +59,33 @@ const BLOCK = 0,
   PLATE = 1,
   BEAM_K = 2;
 // A picture, or a plain shape, wired into a node that needs parts: the picture is cut into a wall of small tiles,
-// each in the colour of that bit of the picture (its dark bits left out), and a shape counts as one part.
+// each in the colour of that bit of the picture (its dark bits left out). A shape is cut into parts (geo/parts.js); one
+// that changes shape every frame, which would have to be cut again each time, is left in one piece.
 const TILE = box(1, 1, 1);
 function partsFrom(c, rt) {
   const g = sceneOf(rt);
   if (!g) return emptyScene();
   if (g.items.some(it => it.beam) || setsOf(g).length) return g;
-  if (rt.geo) return { ...g, items: g.items.map(it => (it.mesh && !it.labels && !it.vol ? { ...it, inst: I4() } : it)) };
+  if (rt.geo) {
+    const own = g.items.filter(it => it.mesh && !it.labels && !it.vol),
+      s = c.state,
+      key = own.map(it => it.mesh.id + '@' + Array.prototype.join.call(it.xf)).join('|');
+    if (s.cutKey !== key) {
+      // the same thing again and again in a moment: something that never stands still
+      s.cutRun = c.t - (s.cutAt ?? -9) < 0.12 && c.t !== s.cutAt ? (s.cutRun || 0) + 1 : 0;
+      s.cutAt = c.t;
+      s.cutKey = key;
+      s.cut = s.cutRun > 8 ? null : cutToParts(own);
+      s.cutOf = own.map(it => it.mesh);
+    }
+    if (!s.cut) return { ...g, items: g.items.map(it => (own.includes(it) ? { ...it, inst: I4() } : it)) };
+    // how it looks is not cut, so a colour that changes or a picture that moves is passed on as it is
+    const look = new Map(own.map((it, i) => [s.cutOf[i], it]));
+    return {
+      ...g,
+      items: [...g.items.filter(it => !own.includes(it)), ...s.cut.map(q => ({ ...q, mat: look.get(q.from)?.mat ?? q.mat }))],
+    };
+  }
   const s = c.state,
     asp = rt.w / rt.h,
     nx = Math.max(8, Math.round(34 * Math.min(1, asp * 1.2))),
@@ -493,7 +514,7 @@ add({
   notes: NEED,
   render(c) {
     const P = c.P,
-      g = sceneOf(c.ins[0]) || emptyScene(),
+      g = partsFrom(c, c.ins[0]),
       sets = setsOf(g);
     note(c, sets.length ? '' : 'parts');
     if (!sets.length) return show(c, g);
@@ -631,7 +652,7 @@ add({
   },
   render(c) {
     const P = c.P,
-      g = sceneOf(c.ins[0]) || emptyScene(),
+      g = partsFrom(c, c.ins[0]),
       s = sceneOf(c.ins[1]),
       sets = setsOf(g),
       shapes = (s?.items || []).filter(it => it.mesh && !it.beam && !it.labels);
@@ -825,7 +846,7 @@ add({
   notes: NEED,
   render(c) {
     const P = c.P,
-      g = sceneOf(c.ins[0]) || emptyScene(),
+      g = partsFrom(c, c.ins[0]),
       sets = setsOf(g);
     note(c, sets.length ? '' : 'parts');
     if (!sets.length) return show(c, g);
@@ -911,7 +932,7 @@ add({
   render(c) {
     const P = c.P,
       t = c.t,
-      g = sceneOf(c.ins[0]) || emptyScene(),
+      g = partsFrom(c, c.ins[0]),
       F = fieldFrom(c.ins[1]),
       sets = setsOf(g);
     note(c, sets.length ? '' : 'parts');
@@ -1012,7 +1033,7 @@ add({
   render(c) {
     const P = c.P,
       t = c.t * P.speed,
-      g = sceneOf(c.ins[0]) || emptyScene(),
+      g = partsFrom(c, c.ins[0]),
       F = fieldFrom(c.ins[1]),
       sets = setsOf(g);
     note(c, sets.length ? '' : 'parts');
@@ -1064,17 +1085,24 @@ add({
 // ---------------------------------------------------------------- 09 sampled points
 const withBeams = (g, f) => ({ ...g, items: g.items.filter(it => it.beam).map(f) });
 // lines straight from parts, for a node that was given no points
+const few = g => {
+  const n = setsOf(g).reduce((k, it) => k + it.inst.length / 16, 0);
+  return n < 200 ? Math.min(40, Math.ceil(1600 / Math.max(1, n))) : 0;
+};
 const linesFrom = g => ({
   ...g,
-  items: setsOf(g).map(it => ({
+  items: setsOf(g).map((it, i) => ({
     ...it,
     ax: axOf(it),
     beam: {
       ...BEAM,
+      // every set its own lines, or parts that are each a set would all have the same ones
+      seed: i * 13,
       len: 0.6,
       bright: it.tiled ? 1 : 0.5,
       dots: 0,
-      share: 0.6,
+      // a few large parts get many lines each, so that a shape looks as full as a machine of a thousand parts
+      ...(few(g) ? { per: few(g), share: 1 } : { share: 0.6 }),
       ...(it.tiled ? { inherit: 0.95, lift: 0.1, sizeK: 0.12 } : null),
     },
   })),
@@ -1158,6 +1186,9 @@ add({
     const P = c.P,
       g0 = partsFrom(c, c.ins[0]),
       g = g0.items.some(it => it.beam) ? g0 : linesFrom(g0);
+    // On a wall of tiles thick or long lines cover each other, and light on light soon is white: as they fill up, each
+    // gives a little less, so Thickness and Length make more lines and not more glare
+    const full = 1 + 0.5 * Math.max(0, (P.width / 0.9) * Math.max(0.3, P.len / 0.95) - 1);
     note(c, g.items.length ? '' : 'parts');
     show(
       c,
@@ -1175,7 +1206,7 @@ add({
           out: P.out,
           width: P.width * (it.tiled ? 1.6 : 1),
           // a wall of tiles stands much further apart than the parts of a model, so its lines need more light
-          bright: P.bright * (it.tiled ? 1.8 : 1),
+          bright: P.bright * (it.tiled ? 1.8 / full : 1),
           fade: P.fade,
           tint: hexRGB(P.tint),
           kin: [P.speed, P.pulse, P.click, 0.25],
@@ -1256,7 +1287,7 @@ add({
   render(c) {
     const P = c.P,
       t = c.t * P.speed,
-      g = sceneOf(c.ins[0]) || emptyScene(),
+      g = partsFrom(c, c.ins[0]),
       F = fieldFrom(c.ins[1]),
       sets = setsOf(g);
     note(c, sets.length ? '' : 'parts');
@@ -1313,7 +1344,7 @@ add({
     const P = c.P,
       t = c.t,
       st = c.state,
-      g = sceneOf(c.ins[0]) || emptyScene(),
+      g = partsFrom(c, c.ins[0]),
       sets = setsOf(g);
     note(c, sets.length ? '' : 'parts');
     if (!sets.length) return show(c, g);

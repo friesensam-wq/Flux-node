@@ -73,11 +73,12 @@ void main(){ ivec2 px=ivec2(gl_FragCoord.xy); int id=px.y*${SW}+px.x; if(uReset>
   float r=rnd(uint(id),31U); vec2 a=f*uCurl*uDisp*14.*(.16+1.3*wave)*(.45+1.1*r)+m*uFlowK*uDisp*90.; a-=s.xy*(2.5+26.*uSpring*uSpring)*(.35+uRecon)*(1.2-.8*wave); a-=s.zw*(.8+7.*uDamp);
   vec2 v=s.zw+a*uDt; vec2 p=s.xy+v*uDt; float far=uDisp*4.+.02, pl=length(p); if(pl>far){ p*=far/pl; v*=.6; } o=vec4(p,v); }`;
 // ---------------------------------------------------------------- 5 drawing them
-const LOOK = `uniform sampler2D uSt,uOri,uSrc,uAna,uMask,uFlow; uniform mat4 uVP; uniform vec2 uVPs; uniform float uHasMask,uSep,uRelief,uSat,uRom,uHi,uOpa,uN0,uSens; uniform vec4 uDust;
+const LOOK = `uniform sampler2D uSt,uOri,uSrc,uAna,uMask,uFlow; uniform mat4 uVP; uniform vec2 uVPs; uniform float uFray,uHasMask,uSep,uRelief,uSat,uRom,uHi,uOpa,uN0,uSens; uniform vec4 uDust;
 vec3 ROM(int i){ return i==0?vec3(.10,.09,.10):i==1?vec3(.33,.06,.13):i==2?vec3(.62,.33,.24):i==3?vec3(.78,.47,.50):i==4?vec3(.95,.60,.53):i==5?vec3(1.,.77,.63):i==6?vec3(.95,.86,.70):vec3(1.,.97,.90); }
 vec3 tone(vec3 c,float r){ float l=dot(c,vec3(.299,.587,.114)); c=max(mix(vec3(l),c,uSat),0.); if(uRom>0.){ float t=clamp(pow(l,.85)*6.4+(c.r-c.b)*2.+(r-.5)*1.2,0.,6.99); int i=int(t); vec3 k=mix(ROM(i),ROM(i+1),fract(t)); k*=(.04+.96*l)/max(dot(k,vec3(.299,.587,.114)),.08); c=mix(c,min(k,1.05),uRom); } return c*(.86+.28*r)*(1.+uHi*smoothstep(.62,1.,l)); }
 float zAt(vec2 u){ return (textureLod(uAna,u,0.).a-.45)*uRelief; }
-float maskAt(vec2 u){ return uHasMask>.5?smoothstep(.05,.6,dot(textureLod(uMask,u,0.).rgb,vec3(1./3.))):1.; }
+// the border of the picture frays: the nearer to it, the fewer threads, in uneven tufts
+float maskAt(vec2 u){ float m=uHasMask>.5?smoothstep(.05,.6,dot(textureLod(uMask,u,0.).rgb,vec3(1./3.))):1.; if(uFray<=0.) return m; vec2 b=min(u,1.-u)*vec2(uAspect,1.); float d=min(b.x,b.y), n=n3(vec3(u*vec2(uAspect,1.)*9.,2.)); return m*smoothstep(0.,uFray*(.05+.22*n*n),d); }
 vec4 st(int id){ return texelFetch(uSt,ivec2(id%${SW},id/${SW}),0); }`;
 const DOT_VERT = `#version 300 es
 precision highp float; precision highp int; ${HOME} ${LOOK} uniform float uPx1,uFloat; out vec4 vC; out float vR;
@@ -116,8 +117,13 @@ const DOWN = `#version 300 es
 precision highp float; in vec2 vUv; out vec4 o; uniform sampler2D uT; uniform vec2 uPx; uniform float uCut; void main(){ vec3 s=vec3(0.); for(int y=0;y<2;y++) for(int x=0;x<2;x++) s+=texture(uT,vUv+(vec2(float(x),float(y))-.5)*uPx*2.).rgb*.25; o=vec4(s*(uCut>.5?smoothstep(.45,1.1,max(s.r,max(s.g,s.b))):1.),1.); }`;
 const FIN = `#version 300 es
 precision highp float; in vec2 vUv; out vec4 o; uniform sampler2D uCur,uTr,uG1,uG2; uniform float uTrail,uGlow; uniform vec3 uBg;
-vec3 soft(sampler2D t){ vec2 p=1./vec2(textureSize(t,0)); vec3 s=vec3(0.); float w=0.; for(int y=-2;y<=2;y++) for(int x=-2;x<=2;x++){ float k=exp(-float(x*x+y*y)*.35); s+=texture(t,vUv+vec2(float(x),float(y))*p).rgb*k; w+=k; } return s/w; }
-void main(){ vec4 c=texture(uCur,vUv); vec3 t=texture(uTr,vUv).rgb; vec3 r=c.rgb+max(t-c.rgb,0.)*uTrail*.75; r+=uBg*(1.-clamp(max(r.r,max(r.g,r.b))*1.5,0.,1.)); if(uGlow>.001) r+=(soft(uG1)*.6+soft(uG2)*.5)*uGlow; o=vec4(r,1.); }`;
+// Light on light adds up to more than a screen can show. Cut off colour by colour it all turns white; brought down
+// together, with a soft shoulder, the brightest parts keep their colour and the threads in them can still be told apart
+vec3 hold(vec3 c){ float m=max(c.r,max(c.g,c.b)); if(m<=.7) return c; float k=.7+.3*(1.-exp(-(m-.7)/.55)); vec3 d=c*(k/m); return mix(d,vec3(k),.22*smoothstep(1.6,4.,m)); }
+void main(){ vec4 c=texture(uCur,vUv); vec3 t=texture(uTr,vUv).rgb; vec3 r=c.rgb+max(t-c.rgb,0.)*uTrail*.75; r+=uBg*(1.-clamp(max(r.r,max(r.g,r.b))*1.5,0.,1.)); if(uGlow>.001) r+=(texture(uG1,vUv).rgb*.6+texture(uG2,vUv).rgb*.5)*uGlow; o=vec4(hold(r),1.); }`;
+// the glow is softened where it is small, once, and not again for every pixel of the picture
+const SOFT = `#version 300 es
+precision highp float; in vec2 vUv; out vec4 o; uniform sampler2D uT; void main(){ vec2 p=1./vec2(textureSize(uT,0)); vec3 s=vec3(0.); float w=0.; for(int y=-2;y<=2;y++) for(int x=-2;x<=2;x++){ float k=exp(-float(x*x+y*y)*.35); s+=texture(uT,vUv+vec2(float(x),float(y))*p).rgb*k; w+=k; } o=vec4(s/w,1.); }`;
 // ---------------------------------------------------------------- other outputs
 const SHOW = `#version 300 es
 precision highp float; in vec2 vUv; out vec4 o; uniform sampler2D uOri,uFlow; uniform float uWhat;
@@ -156,6 +162,7 @@ SEW_NODES.push({
     R('wid', 'Filament thickness', 0.3, 8, 1.5, 0.1),
     R('bend', 'Filament curvature', 0, 1, 0.75),
     R('taper', 'Stroke taper', 0, 1, 0.75),
+    R('fray', 'Frayed edges', 0, 2, 0.7),
     G('Direction'),
     R('turn', 'Stroke orientation (0 = along the contour)', -90, 90, 0, 1, '°'),
     R('sens', 'Gradient sensitivity', 0, 4, 1.2),
@@ -303,7 +310,7 @@ SEW_NODES.push({
       base = { uSeed: P.seed, uAspect: asp, uT: T };
     let now = s.sf ? sB : sA;
     // small even steps, however uneven the frames are; a first frame runs ahead so it opens already in motion
-    const steps = fresh || jump ? 12 : Math.max(1, Math.min(3, Math.ceil(dt / 0.02))),
+    const steps = fresh || jump ? 12 : Math.max(1, Math.min(2, Math.ceil(dt / 0.022))),
       sd = fresh || jump ? 0.03 : dt / steps;
     if (dt > 0 || fresh || jump)
       for (let i = 0; i < steps; i++) {
@@ -353,6 +360,7 @@ SEW_NODES.push({
       look = {
         ...base,
         uVPs: [out.w, out.h],
+        uFray: P.fray,
         uHasMask: c.ins[4] ? 1 : 0,
         uSep: P.sep,
         uRelief: relief,
@@ -445,17 +453,21 @@ SEW_NODES.push({
     }
     const trail = s.tf ? tB : tA;
     const g1 = keep(c, 'g1', Math.max(2, out.w >> 2), Math.max(2, out.h >> 2)),
-      g2 = keep(c, 'g2', Math.max(2, out.w >> 3), Math.max(2, out.h >> 3));
+      g2 = keep(c, 'g2', Math.max(2, out.w >> 3), Math.max(2, out.h >> 3)),
+      g1s = keep(c, 'g1s', g1.w, g1.h),
+      g2s = keep(c, 'g2s', g2.w, g2.h);
     if (P.glow > 0.001) {
       e.pass('sew:down', DOWN, g1, { uPx: [1 / out.w, 1 / out.h], uCut: 1 }, { uT: cur.tex });
       e.pass('sew:down', DOWN, g2, { uPx: [1 / g1.w, 1 / g1.h], uCut: 0 }, { uT: g1.tex });
+      e.pass('sew:soft', SOFT, g1s, {}, { uT: g1.tex });
+      e.pass('sew:soft', SOFT, g2s, {}, { uT: g2.tex });
     }
     e.pass(
       'sew:fin',
       FIN,
       out,
       { uTrail: P.l5, uGlow: P.glow * 1.5, uBg: hexRGB(P.bg) },
-      { uCur: cur.tex, uTr: trail.tex, uG1: g1.tex, uG2: g2.tex },
+      { uCur: cur.tex, uTr: trail.tex, uG1: g1s.tex, uG2: g2s.tex },
     );
 
     // 6

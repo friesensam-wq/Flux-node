@@ -348,7 +348,7 @@ export async function readData(file) {
   if (file.size > 80 * 1048576) throw new Error('That file is over 80 MB, which is too big to open here. Try a shorter one.');
   const buf = await file.arrayBuffer(),
     b = new Uint8Array(buf, 0, Math.min(8, buf.byteLength)),
-    name = file.name.replace(/\.[^.]*$/, '') || 'Data';
+    name = file.name.replace(/(\.(csv|tsv|txt|json|geojson|jsonl|ndjson|xlsx?)[^.]*)+$/i, '').replace(/\.[^.]{1,8}$/, '') || 'Data';
   if (b[0] === 0x50 && b[1] === 0x4b) {
     const rows = await readXlsx(buf);
     if (!rows.length) throw new Error('I could not find a sheet with data in that file. An Excel file has to end in .xlsx.');

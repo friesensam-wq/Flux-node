@@ -1494,6 +1494,7 @@ export class Editor {
           }),
       this.tool(ICON.dice, 'Randomize settings', () => {
         Object.assign(n.params, randomParams(n.type));
+        this.refreshNode(n);
         this.renderInspector();
         this.cb.commit('Randomize');
       }),
