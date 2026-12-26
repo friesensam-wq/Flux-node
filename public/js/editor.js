@@ -1609,7 +1609,13 @@ export class Editor {
       if (!cur) pages.push((cur = { name: first, rows: [] }));
       if (p.inWheel) continue; // drawn with its wheel
       const row =
-        p.t === 'code' ? this.codeRow(n, def, p, dynBox) : p.wheel ? this.wheelRow(n, def, p, mod) : this.paramRow(n, def, p, mod);
+        p.t === 'code'
+          ? this.codeRow(n, def, p, dynBox)
+          : p.wheel
+            ? this.wheelRow(n, def, p, mod)
+            : p.pad
+              ? this.padRow(n, p)
+              : this.paramRow(n, def, p, mod);
       if (p.when) ruled.push([p, row]);
       cur.rows.push(row);
       if (dynBox && def.dynAfter === p.k) cur.rows.push(dynBox);
@@ -1979,6 +1985,120 @@ export class Editor {
       disc,
       mp ? this.paramRow(n, def, { ...mp, l: 'Brightness' }, mod) : null,
     );
+  }
+  // The node's own picture, to draw spots on: drag to make one, drag one to move it, tap one to take it away.
+  // They are kept as text, "x,y,wide,high;...", in parts of the picture from its top left corner.
+  padRow(n, p) {
+    const read = () =>
+        String(n.params[p.k] || '')
+          .split(';')
+          .map(q => q.split(',').map(Number))
+          .filter(q => q.length === 4 && q.every(Number.isFinite)),
+      cv = h('canvas', { class: 'pad-cv', role: 'img', 'aria-label': p.l + ': drag on the picture' }),
+      note = h('span', { class: 'pad-note' }),
+      g = cv.getContext('2d'),
+      pic = document.createElement('canvas'),
+      snap = v => Math.round(v * 100) / 100;
+    let L = read(),
+      drag = null;
+    const put = (done, what) => {
+      n.params[p.k] = L.map(q => q.map(v => +v.toFixed(3)).join()).join(';');
+      this.cb.live?.();
+      if (done) this.cb.commit(what);
+    };
+    const wipe = h('button', {
+      class: 'btn pad-clear',
+      type: 'button',
+      text: 'Clear spots',
+      onclick: () => {
+        L = [];
+        put(true, 'Clear spots');
+        draw();
+      },
+    });
+    const draw = () => {
+      const w = cv.width,
+        t = cv.height;
+      g.drawImage(pic, 0, 0, w, t);
+      if (L.length) {
+        g.fillStyle = 'rgba(0,0,0,.45)';
+        g.beginPath();
+        g.rect(0, 0, w, t);
+        g.fill();
+      }
+      for (const [x, y, a, b] of L) {
+        g.save();
+        g.beginPath();
+        g.rect(x * w, y * t, a * w, b * t);
+        g.clip();
+        g.drawImage(pic, 0, 0, w, t);
+        g.restore();
+        g.lineWidth = 3;
+        g.strokeStyle = '#000';
+        g.strokeRect(x * w, y * t, a * w, b * t);
+        g.lineWidth = 1.5;
+        g.strokeStyle = '#fff';
+        g.strokeRect(x * w, y * t, a * w, b * t);
+      }
+      note.textContent = L.length
+        ? `${L.length} spot${L.length > 1 ? 's' : ''}. Drag one to move it, tap it to remove it.`
+        : 'Drag on the picture to draw a spot. With none, boxes can go anywhere.';
+      wipe.disabled = !L.length;
+    };
+    // the picture is asked for again every so often, while the page it is on is the one being looked at
+    const look = first => {
+      if (!first && !cv.isConnected) return;
+      if ((first || cv.offsetParent) && !(drag && drag.i != null)) {
+        const im = this.cb.picture?.(n, 320);
+        if (im) {
+          if (pic.width !== im.width || pic.height !== im.height) ((pic.width = cv.width = im.width), (pic.height = cv.height = im.height));
+          pic.getContext('2d').putImageData(im, 0, 0);
+        } else if (first) ((pic.width = cv.width = 320), (pic.height = cv.height = 180));
+        draw();
+      }
+      setTimeout(look, 400);
+    };
+    const at = e => {
+      const r = cv.getBoundingClientRect();
+      return [Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), Math.max(0, Math.min(1, (e.clientY - r.top) / r.height))];
+    };
+    cv.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      cv.setPointerCapture?.(e.pointerId);
+      const [x, y] = at(e),
+        i = L.findLastIndex(q => x >= q[0] && x <= q[0] + q[2] && y >= q[1] && y <= q[1] + q[3]);
+      drag = { x, y, i, from: i >= 0 ? [...L[i]] : null, moved: false, px: e.clientX, py: e.clientY };
+    });
+    cv.addEventListener('pointermove', e => {
+      if (!drag) return;
+      if (!drag.moved && Math.hypot(e.clientX - drag.px, e.clientY - drag.py) < 5) return;
+      const [x, y] = at(e);
+      if (!drag.moved && drag.i < 0) drag.i = L.push([0, 0, 0, 0]) - 1;
+      drag.moved = true;
+      const f = drag.from;
+      L[drag.i] = f
+        ? [snap(Math.max(0, Math.min(1 - f[2], f[0] + x - drag.x))), snap(Math.max(0, Math.min(1 - f[3], f[1] + y - drag.y))), f[2], f[3]]
+        : [snap(Math.min(x, drag.x)), snap(Math.min(y, drag.y)), snap(Math.abs(x - drag.x)), snap(Math.abs(y - drag.y))];
+      draw();
+    });
+    const drop = e => {
+      if (!drag) return;
+      const { i, moved, from } = drag;
+      drag = null;
+      if (e.type === 'pointercancel') L = read();
+      else if (moved) {
+        if (L[i][2] < 0.02 || L[i][3] < 0.02) L.splice(i, 1);
+        put(true, from ? 'Move a spot' : 'Draw a spot');
+      } else if (i >= 0) {
+        L.splice(i, 1);
+        put(true, 'Remove a spot');
+      }
+      draw();
+    };
+    cv.addEventListener('pointerup', drop);
+    cv.addEventListener('pointercancel', drop);
+    look(true);
+    return h('div', { class: 'row pad' }, h('div', { class: 'pad-head' }, h('b', { text: p.l }), wipe), cv, note);
   }
   paramRow(n, def, p, mod) {
     const id = `p-${n.id}-${p.k}`;

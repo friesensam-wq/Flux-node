@@ -7,7 +7,9 @@
 //   3 two matrices for every piece: one for the picture inside its box, one for the box itself, kept in a small table
 //   4 the pieces: a solid relief, a cloud of points or a stack of layers, cut off at the six sides of their box
 //   5 the boxes, markers, links, measuring lines and numbers
-import { R, S, C, B, G, W, hexRGB } from '../kit.js';
+// Where the boxes go is a question of its own (Places, below): the whole picture, the subject, what moves, a colour, a
+// mask, or spots drawn by hand. A piece without a box lies flat where it belongs.
+import { R, S, C, B, G, T, W, hexRGB } from '../kit.js';
 import { dragOrbit, fingers } from '../touch.js';
 import { V3, perspective, lookAt, mul4, setMat } from '../r3d.js';
 import { boundsOf, newId, I4, box, emptyScene } from '../geo/core.js';
@@ -33,6 +35,9 @@ const SMALL = `#version 300 es
 precision highp float; in vec2 vUv; out vec4 o; uniform sampler2D uAna,uSub,uRot,uMask; uniform vec3 uHas;
 float g(sampler2D t){ return dot(texture(t,vUv).rgb,vec3(1./3.)); }
 void main(){ vec4 a=textureLod(uAna,vUv,1.5); o=vec4(uHas.x>.5?g(uSub):clamp(a.g*.7+a.b*1.1,0.,1.),uHas.y>.5?g(uRot):1.,uHas.z>.5?g(uMask):1.,1.); }`;
+
+const TINY = `#version 300 es
+precision highp float; in vec2 vUv; out vec4 o; uniform sampler2D uT; void main(){ o=vec4(textureLod(uT,vUv,max(0.,log2(float(textureSize(uT,0).x)/96.)-.3)).rgb,1.); }`;
 
 // ---------------------------------------------------------------- the pieces
 // Nine numbers-of-four for every piece: where it is in the picture, picture -> box, box -> space, and its own depth
@@ -115,12 +120,13 @@ void main(){ if(vR>2.&&length(gl_PointCoord-.5)*(vR+1.)>vR*.5) discard; if(uMode
 // ---------------------------------------------------------------- 2 the cutting
 const GW = 96;
 // the average of a small picture's channel over any rectangle, from a table of running sums
-function sums(buf, w, h, ch) {
+const sums = (buf, w, h, ch) => table(w, h, i => buf[i * 4 + ch] / 255);
+function table(w, h, val) {
   const T = new Float32Array((w + 1) * (h + 1));
   for (let y = 0; y < h; y++) {
     let row = 0;
     for (let x = 0; x < w; x++) {
-      row += buf[(y * w + x) * 4 + ch] / 255;
+      row += val(y * w + x);
       T[(y + 1) * (w + 1) + x + 1] = T[y * (w + 1) + x + 1] + row;
     }
   }
@@ -133,14 +139,112 @@ function sums(buf, w, h, ch) {
     return (T[d * k + c] - T[b * k + c] - T[d * k + a] + T[b * k + a]) / ((c - a) * (d - b));
   };
 }
-// Cuts the unit square into rectangles. sa: how many times wider than tall the picture is.
-export function cutUp(P, sa, detail) {
+
+// ---------------------------------------------------------------- places: where boxes may be
+// Spots drawn on the picture are kept as text, "x,y,wide,high;...", from its top left corner, in parts of 1.
+export const readSpots = t =>
+  String(t || '')
+    .split(';')
+    .map(q => q.split(',').map(Number))
+    .filter(q => q.length === 4 && q.every(Number.isFinite) && q[2] > 0.005 && q[3] > 0.005)
+    .slice(0, 60)
+    .map(([x, y, w, h]) => [c01(x), c01(1 - y - h), c01(x + w), c01(1 - y)])
+    .filter(q => q[2] - q[0] > 0.005 && q[3] - q[1] > 0.005);
+// A small picture of where the boxes belong, 0 to 1, out of a small copy of the source
+function places(s, P, buf, w, h, t) {
+  const n = w * h,
+    M = s.placeMap?.length === n ? s.placeMap : (s.placeMap = new Float32Array(n)),
+    at = i => [buf[i * 4] / 255, buf[i * 4 + 1] / 255, buf[i * 4 + 2] / 255];
+  if (P.where === 1) {
+    // the subject: whatever is not the plain backdrop, if the edge of the picture is mostly one colour. A picture
+    // without a backdrop is all subject, except where it is black
+    const edge = [];
+    for (let x = 0; x < w; x++) edge.push(at(x), at((h - 1) * w + x));
+    for (let y = 1; y < h - 1; y++) edge.push(at(y * w), at(y * w + w - 1));
+    const mid = [0, 1, 2].map(k => edge.map(q => q[k]).sort((a, b) => a - b)[edge.length >> 1]),
+      off = q => Math.max(Math.abs(q[0] - mid[0]), Math.abs(q[1] - mid[1]), Math.abs(q[2] - mid[2])),
+      same = edge.filter(q => off(q) < 0.1).length / edge.length;
+    s.plain = same > (s.plain ? 0.45 : 0.6);
+    for (let i = 0; i < n; i++) {
+      const q = at(i);
+      M[i] = s.plain ? ss(0.06, 0.16, off(q)) : ss(0.015, 0.04, Math.max(...q));
+    }
+  } else if (P.where === 2) {
+    // what moves: what is different from a tenth of a second ago, less what the whole picture did
+    if (s.was?.length !== n * 3 || t < s.wasAt) {
+      s.was = new Float32Array(n * 3);
+      for (let i = 0; i < n * 3; i++) s.was[i] = buf[((i / 3) | 0) * 4 + (i % 3)] / 255;
+      s.wasAt = t;
+      M.fill(0);
+    } else if (t - s.wasAt >= 0.095) {
+      const d = new Float32Array(n),
+        gone = t - s.wasAt,
+        th = 0.025 + 0.12 * (1 - P.wsens) ** 2;
+      for (let i = 0; i < n; i++)
+        for (let k = 0; k < 3; k++) {
+          const v = buf[i * 4 + k] / 255;
+          d[i] = Math.max(d[i], Math.abs(v - s.was[i * 3 + k]));
+          s.was[i * 3 + k] = v;
+        }
+      const all = Float32Array.from(d).sort()[n >> 1];
+      for (let i = 0; i < n; i++) M[i] = Math.max(ss(th, th * 2, d[i] - all), M[i] - gone / Math.max(0.05, P.whold));
+      s.wasAt = t;
+    }
+  } else if (P.where === 4) {
+    const tone = q => {
+        const m = q[0] + q[1] + q[2] + 0.12;
+        return [q[0] / m, q[1] / m, q[2] / m, m * 0.12];
+      },
+      want = tone(hexRGB(P.wtint)),
+      tol = 0.05 + 0.28 * P.wsens;
+    for (let i = 0; i < n; i++) M[i] = ss(tol, tol * 0.7, Math.hypot(...tone(at(i)).map((v, k) => v - want[k])));
+  }
+  return table(w, h, i => M[i]);
+}
+
+// Cuts the unit square into rectangles. sa: how many times wider than tall the picture is. With spots, they are cut
+// out first, exactly as drawn; only they are cut further, and the rest is marked `out`.
+export function cutUp(P, sa, detail, spots = []) {
   const kind = P.kind | 0,
-    want = kind === 3 ? P.hdiv * P.vdiv : Math.round(P.cells),
     seed = Math.imul((P.seed | 0) + 1, 0x2545f491),
     make = (u0, v0, u1, v1, key, lvl, grp, par) => ({ u0, v0, u1, v1, key, lvl, grp, par, d: detail(u0, v0, u1, v1) }),
     groups = [];
-  let L = [make(0, 0, 1, 1, seed, 0, -1, 0)];
+  let L = [make(0, 0, 1, 1, seed, 0, -1, 0)],
+    want = kind === 3 ? P.hdiv * P.vdiv : Math.round(P.cells);
+  if (spots.length) {
+    const inside = c =>
+      spots.some(q => q[0] <= (c[0] + c[2]) / 2 && q[2] >= (c[0] + c[2]) / 2 && q[1] <= (c[1] + c[3]) / 2 && q[3] >= (c[1] + c[3]) / 2);
+    let Q = [[0, 0, 1, 1]];
+    for (const [a, b, c, d] of spots)
+      Q = Q.flatMap(q => {
+        const x0 = Math.max(a, q[0]),
+          y0 = Math.max(b, q[1]),
+          x1 = Math.min(c, q[2]),
+          y1 = Math.min(d, q[3]);
+        if (x1 - x0 < 1e-4 || y1 - y0 < 1e-4) return [q];
+        return [
+          [x0, y0, x1, y1],
+          [q[0], q[1], x0, q[3]],
+          [x1, q[1], q[2], q[3]],
+          [x0, q[1], x1, y0],
+          [x0, y1, x1, q[3]],
+        ].filter(r => r[2] - r[0] > 1e-4 && r[3] - r[1] > 1e-4);
+      });
+    L = Q.map(q => ({
+      ...make(
+        ...q,
+        q.reduce((k, v) => Math.imul(k ^ Math.round(v * 4096), 0x01000193) ^ (k >>> 13), seed),
+        0,
+        -1,
+        0,
+      ),
+      out: !inside(q),
+    }));
+    // fewer boxes for a small part of the picture, though not as few as its share of it
+    const own = L.filter(c => !c.out),
+      share = own.reduce((k, c) => k + (c.u1 - c.u0) * (c.v1 - c.v0), 0);
+    want = L.length - own.length + Math.max(own.length, Math.round(want * Math.sqrt(share)));
+  }
   const group = () => {
     L.forEach((c, i) => ((c.grp = i), groups.push([c.u0, c.v0, c.u1, c.v1])));
   };
@@ -166,7 +270,8 @@ export function cutUp(P, sa, detail) {
     return out;
   };
   if (kind === 3) {
-    L = grid(L[0], Math.round(P.hdiv), Math.round(P.vdiv), 0);
+    const part = (n, d) => Math.max(1, Math.round(n * d));
+    L = L.flatMap(c => (c.out ? [c] : grid(c, part(P.hdiv, c.u1 - c.u0), part(P.vdiv, c.v1 - c.v0), 0)));
     // the groups of an even grid are its quarters
     L.forEach(c => (c.grp = (c.u0 >= 0.499 ? 1 : 0) + (c.v0 >= 0.499 ? 2 : 0)));
     for (let g = 0; g < 4; g++) {
@@ -193,7 +298,7 @@ export function cutUp(P, sa, detail) {
   const deep = Math.round(P.levels) * (kind === 0 || kind === 2 ? 2 : 1),
     sens = kind === 2 ? 0 : P.sens;
   const need = c => {
-    if (c.lvl >= deep || Math.max(wide(c), tall(c)) < least * 2 || Math.min(wide(c), tall(c)) < least) return -1;
+    if (c.out || c.lvl >= deep || Math.max(wide(c), tall(c)) < least * 2 || Math.min(wide(c), tall(c)) < least) return -1;
     const area = wide(c) * tall(c);
     return area ** (1 - 0.25 * sens) * (1 - sens + sens * (0.04 + c.d * c.d * 6)) * (1 + vr * 2.5 * (hsh(c.key, 2) - 0.35));
   };
@@ -286,11 +391,30 @@ CELL_NODES.push({
   inputNames: ['picture', 'depth map', 'subdivision map', 'rotation map', 'displacement map', 'mask'],
   outPorts: ['picture', 'depth', 'cell IDs', 'fragment geometry', 'wireframe geometry'],
   depth: true,
-  desc: 'Cuts any picture or video into clear 3D boxes, like small display cases. The boxes stand still while the piece of picture inside each one turns by itself in 3D, and every so often all the pieces line up and the picture is whole again. Master transformation at 0 is the untouched picture, 1 is fully open. The other dots on the left take optional maps: bright parts of a depth map come forward, of a subdivision map get smaller boxes, of a rotation map turn more; a mask keeps its dark parts whole.',
+  desc: 'Cuts any picture or video into clear 3D boxes, like small display cases. The boxes stand still while the piece of picture inside each one turns by itself in 3D, and every so often all the pieces line up and the picture is whole again. Master transformation at 0 is the untouched picture, 1 is fully open. The other dots on the left take optional maps: bright parts of a depth map come forward, of a subdivision map get smaller boxes, of a rotation map turn more; a mask keeps its dark parts whole. Where the boxes go puts them only on the subject, on what moves, on a colour, or in spots you draw.',
   params: [
     G('Overall'),
     R('master', 'Master transformation', 0, 1, 1),
     S('quality', 'Detail', ['Automatic (follows your device)', 'Always full', 'Light'], 0),
+    G('Where the boxes go'),
+    S(
+      'where',
+      'Put boxes',
+      [
+        'On the whole picture',
+        'Only on the subject (skips a plain background)',
+        'Only on what moves',
+        'Only in the spots I draw',
+        'Only on one colour',
+        'Only where the mask is bright',
+      ],
+      1,
+    ),
+    W({ ...T('spots', 'Draw your spots', ''), pad: true }, { where: [1, 2, 3, 4] }),
+    W(C('wtint', 'The colour to look for', '#ff3b30'), { where: [4] }),
+    W(R('wsens', 'How easily a box appears', 0, 1, 0.5), { where: [1, 2, 4, 5] }),
+    W(R('whold', 'How long a box stays', 0, 6, 0.8, 0.1, 's'), { where: [2] }),
+    W(S('rest', 'The rest of the picture', ['Stays, flat and still', 'Hidden'], 0), { where: [1, 2, 3, 4, 5] }),
     G('Subdivision'),
     S('kind', 'Subdivision type', ['Follows the detail', 'Quadtree', 'Irregular', 'Even grid', 'Recursive'], 0),
     W(R('cells', 'Cell count', 4, 400, 64, 1), { kind: [0, 1, 2, 4] }),
@@ -385,6 +509,8 @@ CELL_NODES.push({
   ],
   dispose(st, e) {
     dropKept(st, e);
+    e.freeHold(st.hold2);
+    st.hold2 = null;
     for (const k of ['cellTex', 'mapTex']) if (st[k]) (e.gl.deleteTexture(st[k]), (st[k] = null));
   },
   render(c) {
@@ -429,8 +555,19 @@ CELL_NODES.push({
       s.newer = true;
     }
 
+    // where boxes belong: spots cut the picture their own way, the rest is asked of every piece
+    const spots = P.where >= 1 && P.where <= 4 ? readSpots(P.spots) : [];
+    if (s.whereWas !== P.where) ((s.whereWas = P.where), (s.place = null), (s.was = null), (s.plain = false));
+    if ([1, 2, 4].includes(P.where)) {
+      s.hold2 ||= {};
+      const tiny = keep(c, 'tiny', GW, gh, { eightBit: true });
+      e.pass('cells:tiny', TINY, tiny, {}, { uT: src.tex });
+      const b2 = e.readSmallLater(tiny, GW, gh, s.hold2, c.t);
+      if (s.hold2.fresh || !s.place || s.tintWas !== P.wtint) ((s.place = places(s, P, b2, GW, gh, c.t)), (s.tintWas = P.wtint));
+    }
+
     // 2 cut again when a setting asks for it, or when the picture has become a different one
-    const how = [P.kind, P.cells, P.hdiv, P.vdiv, P.vary, P.sens, P.levels, P.seed, sa.toFixed(3), !!c.ins[2]].join();
+    const how = [P.kind, P.cells, P.hdiv, P.vdiv, P.vary, P.sens, P.levels, P.seed, sa.toFixed(3), !!c.ins[2], spots.join('/')].join();
     let again = s.how !== how;
     const seen = () => {
       const f = new Float32Array(144);
@@ -446,12 +583,13 @@ CELL_NODES.push({
     }
     s.newer = false;
     if (again) {
-      const next = cutUp(P, sa, s.detail),
+      const next = cutUp(P, sa, s.detail, spots),
         jump = s.how !== how || !s.cur;
       s.how = how;
       s.cutAt = c.t;
       s.saw = seen();
-      if (jump) this.take(s, next, true);
+      // a setting has the last word: a new set still waiting its turn was cut for the old settings
+      if (jump) (this.take(s, next, true), (s.next = null));
       else s.next = next;
     }
     if (s.next) {
@@ -465,6 +603,14 @@ CELL_NODES.push({
         }
       if (!busy) (this.take(s, s.next, false), (s.next = null));
     } else for (const x of s.cur.cells) x.k = Math.min(1, x.k + dt * 0.7);
+
+    // which pieces have a box: it takes a little more to get one than to keep it, so none flickers
+    const least = 0.01 + 0.3 * (1 - P.wsens) ** 2,
+      score = [1, 2, 4].includes(P.where) ? s.place : P.where === 5 && c.ins[5] ? s.maskMap : null;
+    for (const x of s.cur.cells) {
+      x.has = !x.out && (!score || score(x.u0, x.v0, x.u1, x.v1) > least * (x.has ? 0.55 : 1));
+      x.w = x.w === undefined ? +x.has : Math.max(0, Math.min(1, x.w + dt * (x.has ? 5 : -2.5)));
+    }
 
     // 3
     this.pose(c, s, P, sa);
@@ -604,6 +750,7 @@ CELL_NODES.push({
       const was = old.get(x.name);
       if (was) x.key = was.key;
       x.k = was ? was.k : open ? 1 : 0;
+      if (was) ((x.w = was.w), (x.has = was.has));
       x.id = 100 + (((x.key >>> 0) * 7919) % 900);
     }
     // which of them touch, for the links
@@ -667,7 +814,7 @@ CELL_NODES.push({
       } else if (style === 3) a *= 0.12 + 0.88 * ss(-0.7, 0.7, Math.sin(s.clock * 0.9 - (cx * 0.8 + cy * 0.35) * (1 + P.stagger * 3)));
       else if (style === 4) a *= ss(-0.35, 0.35, Math.sin(s.clock * 0.7 + (x.par ? Math.PI : 0)));
       else if (f) a *= ss(0.1, 0.45 + 0.3 * P.stagger, Math.hypot((f.x - cu) * sa, f.y - cv) / Math.max(sa, 1));
-      const own = x.k * s.maskMap(x.u0, x.v0, x.u1, x.v1);
+      const own = x.k * ss(0.25, 1, x.w) * s.maskMap(x.u0, x.v0, x.u1, x.v1);
       a *= P.master * own;
       x.a = a;
       // how far its picture has turned
@@ -707,12 +854,14 @@ CELL_NODES.push({
         sc *= Math.min(1, hw / r(0), hh / r(3), Math.min(zf, zb) / Math.max(1e-4, r(6)));
       }
       sc = 1 + (sc - 1) * ss(0, 0.35, a);
+      // a piece without a box can be left out altogether, but not when the picture is to be whole
+      if (P.where && P.rest === 1) sc *= Math.max(1e-4, 1 - (1 - ss(0, 0.4, x.w)) * ss(0, 0.15, P.master));
       const pi = P.pivot === 7 ? Math.floor(h(17) * 7) : P.pivot | 0,
         pv = [PIVOT[pi][0] * hw, PIVOT[pi][1] * hh, PIVOT[pi][2] * size],
         tp = app3(T, pv).map((v, k) => pv[k] - v * sc);
 
       // the box in space. A still lattice only listens to the master control; the others move with their piece
-      const am = still ? P.master * (x.k > 0 ? 1 : 0) : a,
+      const am = still ? P.master * (x.k > 0 ? 1 : 0) * ss(0, 1, x.w) : a,
         ex = P.expl + (mode === 3 ? 0.3 : 0),
         t2 = s.clock * 0.6 + h(21) * TAU,
         wob = still ? 0 : 1,
@@ -782,8 +931,8 @@ CELL_NODES.push({
 
   wires(c, s, P, sa, eye, dist) {
     const m = (s.marks ||= new Marks()).clear(),
-      on = ss(0, 0.08, P.master) * P.wop;
-    if (on <= 0 || P.wvis <= 0) return m;
+      all = ss(0, 0.08, P.master) * P.wop;
+    if (all <= 0 || P.wvis <= 0) return m;
     const { cells, links, groups } = s.cur,
       D = s.data,
       col = hexRGB(P.wcol),
@@ -802,14 +951,15 @@ CELL_NODES.push({
       for (let i = 0; i < 8; i++)
         for (const b of [1, 2, 4]) if (!(i & b)) m.line(at[i], at[i | b], col, al * (far(at[i]) + far(at[i | b])) * 0.5, w);
     };
-    const shown = cells.map(x => hsh(x.key, 40) < P.wvis),
+    const shown = cells.map(x => x.w > 0.01 && hsh(x.key, 40) < P.wvis),
       ends = cells.map((x, i) => {
         const [hw, hh, zb, zf] = x.h;
         return Array.from({ length: 8 }, (_, j) => toSpace(i, [j & 1 ? hw : -hw, j & 2 ? hh : -hh, j & 4 ? zf : -zb]));
       });
     cells.forEach((x, i) => {
       if (!shown[i]) return;
-      const at = ends[i],
+      const on = all * ss(0, 0.6, x.w),
+        at = ends[i],
         h = n => hsh(x.key, n),
         [hw, hh, zb, zf] = x.h;
       cage(at, on * 0.62, P.lw);
@@ -864,7 +1014,8 @@ CELL_NODES.push({
     links.forEach(([i, j], n) => {
       const r = hsh(cells[i].key ^ cells[j].key, 60);
       if (!shown[i] || !shown[j] || (!el && r > P.conn * 0.7) || (el && r > 0.35 + P.conn)) return;
-      const ks = el ? [4, 5, 6, 7, 0, 3] : [4 + (n % 4)];
+      const on = all * ss(0, 0.6, Math.min(cells[i].w, cells[j].w)),
+        ks = el ? [4, 5, 6, 7, 0, 3] : [4 + (n % 4)];
       for (const k of ks) {
         let best = null,
           bd = 1e9;
@@ -878,13 +1029,13 @@ CELL_NODES.push({
     if ((P.lattice | 0) === 4)
       groups.forEach((g, i) => {
         const q = s.G3[i];
-        if (!q?.R) return;
+        if (!q?.R || !cells.some(x => x.grp === i && x.w > 0.5)) return;
         const hw = (g[2] - g[0]) * sa * 1.02,
           hh = (g[3] - g[1]) * 1.02,
           z = P.thick * Math.sqrt(hw * hh) * 0.6;
         cage(
           Array.from({ length: 8 }, (_, j) => app3(q.R, [j & 1 ? hw : -hw, j & 2 ? hh : -hh, j & 4 ? z : -z]).map((v, k) => v + q.c[k])),
-          on * 0.75,
+          all * 0.75,
           P.lw * 1.2,
         );
       });
@@ -980,6 +1131,7 @@ CELL_NODES.push({
       w = 0.0035 * P.lw;
     let k = 0;
     cells.forEach((x, i) => {
+      if (x.w < 0.3) return void (k += 192);
       const o = i * FW * 4 + 16,
         [hw, hh, zb, zf] = x.h,
         half = [hw, hh, (zb + zf) / 2];

@@ -5675,6 +5675,13 @@ async function page(b, url, opts = {}) {
             stagger: { anim: 2 },
             levels: {},
             touch: null,
+            // where the boxes go has a test of its own
+            where: null,
+            spots: null,
+            wtint: null,
+            wsens: null,
+            whold: null,
+            rest: null,
             quality: null,
             sync: {},
           };
@@ -5738,6 +5745,170 @@ async function page(b, url, opts = {}) {
           `all five maps do something (${r.maps.map(q => q.join(' ')).join(', ')})`,
         );
       } else ok(r.idle.length === 0, 'every control and every choice changes the picture' + (r.idle.length ? ': ' + r.idle : ''));
+      ok(r.gl === 0 && r.errors.length === 0, 'no graphics errors' + (r.errors.length ? ': ' + r.errors : ''));
+      ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
+      await p.ctx.close();
+    }
+
+    if (!only || only === 'cells4') {
+      console.log('Spatial Cell Decomposition: boxes only where they are wanted');
+      const p = await page(b, url, { viewport: { width: 1200, height: 900 } });
+      const r = await p.evaluate(async () => {
+        const f = window.__flux,
+          g = f.graph,
+          { NODE_TYPES } = await import('./js/nodes.js'),
+          { cutUp, readSpots } = await import('./js/packs/cells-3d.js'),
+          out = {};
+        window.raf = window.requestAnimationFrame;
+        window.requestAnimationFrame = () => 0;
+        await new Promise(r => setTimeout(r, 100));
+        for (const id of [...g.nodes.keys()]) g.remove(id);
+        g.cfg.height = 120;
+        g.cfg.aspect = '16:9';
+        const m = g.add('noise', {}),
+          n = g.add('spatialcells', {}),
+          o = g.add('output', { params: { grain: 0 } }),
+          mask = g.add('noise', {});
+        g.connect(m.id, n.id, 0);
+        g.connect(n.id, o.id, 0);
+        window.N = n;
+        // a green square that stands still at the top left and a red one that goes to and fro on the right, on black or on a pattern
+        let busy = 0;
+        window.wasNoise = NODE_TYPES.noise.render;
+        NODE_TYPES.noise.render = c =>
+          c.eng.pass(
+            'test:places',
+            `#version 300 es
+            precision highp float; in vec2 vUv; out vec4 o; uniform float uT,uB,uM; float sq(vec2 c,vec2 h){ vec2 d=abs(vUv-c); return step(d.x,h.x)*step(d.y,h.y); }
+            void main(){ if(uM>.5){ o=vec4(vec3(step(.5,vUv.x)*step(vUv.y,.5)),1.); return; } vec3 b=uB>.5?vec3(.3,.4,.6)+.3*cos(vUv.x*40.)*cos(vUv.y*25.):vec3(0.);
+              b=mix(b,vec3(.1,.9,.3),sq(vec2(.2,.8),vec2(.1,.12))); b=mix(b,vec3(.95,.15,.1),sq(vec2(.75+.05*sin(uT*9.),.35),vec2(.08,.14))); o=vec4(b,1.); }`,
+            c.out,
+            { uT: c.t, uB: busy, uM: c.node.id === mask.id ? 1 : 0 },
+          );
+        const base = { ...n.params };
+        let t = 5;
+        const { W, H } = g.size(),
+          run = async (q, k = 12) => {
+            Object.assign(n.params, base, q);
+            // the small copy of the picture comes when the graphics chip is done with it, late on one that is slow
+            let got = 0;
+            for (let i = 0; i < k || (i < 90 && got < 5 && [1, 2, 4].includes(q.where)); i++) {
+              f.runner.t = t += 0.06;
+              f.runner.frame(0.06, new Set());
+              // reading a dot back waits until the picture is truly done; finish() does not in Chrome
+              f.eng.snapshot(f.runner.res.get(n.id), 1, 1);
+              await new Promise(r => setTimeout(r, 15));
+              if (f.runner.states.get(n.id).hold2?.fresh && i > 1) (got++, got === 5 && (k = Math.max(k, i + 12)));
+            }
+            const s = f.runner.states.get(n.id);
+            return s.cur.cells.map(x => ({ u: (x.u0 + x.u1) / 2, v: (x.v0 + x.v1) / 2, ...x }));
+          },
+          pic = id => f.eng.snapshot(f.runner.res.get(id), W, H).data.slice(),
+          near = (x, u, v, a, b) => x.u1 > u - a && x.u0 < u + a && x.v1 > v - b && x.v0 < v + b,
+          green = x => near(x, 0.2, 0.8, 0.1, 0.12),
+          red = x => near(x, 0.75, 0.35, 0.15, 0.16),
+          tell = L => [L.filter(x => x.has).length, L.filter(x => x.has && green(x)).length, L.filter(x => x.has && red(x)).length];
+        out.seen = () => f.runner.states.get(n.id).plain;
+        out.def = base.where;
+        out.all = tell(await run({ where: 0 }));
+        out.subject = tell(await run({ where: 1 }));
+        busy = 1;
+        out.photo = tell(await run({ where: 1 }));
+        out.plain = out.seen();
+        delete out.seen;
+        out.moves = tell(await run({ where: 2, whold: 0.3 }, 20));
+        out.colour = tell(await run({ where: 4, wtint: '#22dd55' }));
+        const spots = '0.55,0.1,0.3,0.4;0.05,0.6,0.2,0.3',
+          L = await run({ where: 3, spots });
+        out.kinds = [];
+        for (const kind of [0, 1, 2, 3, 4]) {
+          const { cells } = cutUp({ ...base, kind }, 1.78, () => 0.3, readSpots(spots)),
+            A = q => q.reduce((s, x) => s + (x.u1 - x.u0) * (x.v1 - x.v0), 0),
+            ins = cells.filter(x => !x.out),
+            S = readSpots(spots);
+          out.kinds.push(
+            Math.abs(A(cells) - 1) < 1e-6 &&
+              Math.abs(A(ins) - 0.18) < 1e-6 &&
+              ins.length > 5 &&
+              ins.every(x => S.some(q => x.u0 > q[0] - 1e-6 && x.u1 < q[2] + 1e-6 && x.v0 > q[1] - 1e-6 && x.v1 < q[3] + 1e-6)),
+          );
+        }
+        out.spots = [L.filter(x => x.has).length, L.filter(x => x.has && x.out).length];
+        // the part of the picture without boxes: there and flat, or not there; and the whole picture at 0 either way
+        const still = f.runner.states.get(n.id);
+        out.flat = still.cur.cells.every((x, i) => !x.out || still.data[i * 36 + 28] === 0);
+        const lit = a => a.reduce((s, v, i) => s + (i % 4 < 3 ? v : 0), 0) / a.length,
+          a = lit(pic(n.id));
+        await run({ where: 3, spots, rest: 1 });
+        out.hidden = [a, lit(pic(n.id))];
+        await run({ where: 3, spots, rest: 1, master: 0 }, 2);
+        const x = pic(n.id),
+          y = pic(m.id);
+        out.whole = x.reduce((s, v, i) => Math.max(s, Math.abs(v - y[i])), 0);
+        g.connect(mask.id, n.id, 5);
+        const K = await run({ where: 5 });
+        out.mask = [K.filter(x => x.has).length, K.filter(x => x.has && (x.u1 < 0.5 || x.v0 > 0.5)).length, K.length];
+        g.disconnect(n.id, 5);
+        // a setting changed while the picture is being cut anew: the setting wins
+        const S = f.runner.states.get(n.id);
+        await run({ where: 0 }, 2);
+        S.next = cutUp({ ...base, cells: 9 }, 1.78, () => 0.3);
+        out.last = (await run({ where: 0, cells: 30 }, 20)).length;
+        g.connect(m.id, n.id, 0);
+        await run({ where: 3 }, 3);
+        out.gl = f.eng.gl.getError();
+        out.errors = [...f.runner.errors];
+        f.editor.sync();
+        window.requestAnimationFrame = window.raf;
+        f.editor.select(n.id);
+        f.editor.openInspector?.(n.id);
+        return out;
+      });
+      const inspector = '#inspector .pad-cv';
+      ok(r.def === 1 && r.all[0] === 64, 'a new one looks for the subject; the whole picture is still there to pick');
+      ok(r.subject[1] > 0 && r.subject[2] > 0 && r.subject[0] < 45, `on a plain background only the subject gets boxes (${r.subject})`);
+      ok(r.photo[0] === 64, `a picture that fills the frame is all subject (${r.photo[0]}, ${r.plain})`);
+      ok(r.moves[2] > 0 && r.moves[1] === 0 && r.moves[0] - r.moves[2] < 3, `only what moves (${r.moves})`);
+      ok(r.colour[1] > 0 && r.colour[2] === 0 && r.colour[0] - r.colour[1] < 3, `only one colour (${r.colour})`);
+      ok(r.kinds.every(Boolean), `spots are filled exactly, in every way of cutting (${r.kinds})`);
+      ok(r.spots[0] > 5 && r.spots[1] === 0 && r.flat, `boxes only in the spots, the rest lies still (${r.spots})`);
+      ok(r.hidden[1] < r.hidden[0] * 0.6, `the rest can be hidden (${r.hidden.map(v => v.toFixed(0))})`);
+      ok(r.whole <= 2, `and at 0 it is the whole picture all the same (${r.whole})`);
+      ok(r.mask[0] > 0 && r.mask[1] === 0, `only where a mask is bright (${r.mask})`);
+      ok(r.last === 30, `a changed setting is not undone by a cut that was waiting (${r.last})`);
+      // drawing by hand, the way a person does it
+      await p.locator('#inspector .insp-page-tab', { hasText: 'Where the boxes go' }).click();
+      await p.locator(inspector).scrollIntoViewIfNeeded();
+      const q = await p.locator(inspector).boundingBox(),
+        drag = async (a, b) => {
+          await p.mouse.move(q.x + q.width * a[0], q.y + q.height * a[1]);
+          await p.mouse.down();
+          await p.mouse.move(q.x + q.width * b[0], q.y + q.height * b[1], { steps: 4 });
+          await p.mouse.up();
+        },
+        got = () => p.evaluate(() => window.N.params.spots);
+      await drag([0.2, 0.2], [0.5, 0.6]);
+      const one = await got();
+      await drag([0.3, 0.3], [0.5, 0.4]);
+      const moved = await got();
+      await drag([0.05, 0.7], [0.15, 0.9]);
+      const two = await got();
+      await p.mouse.click(q.x + q.width * 0.5, q.y + q.height * 0.5);
+      const less = await got();
+      await p.locator('#inspector .pad-clear').click();
+      const none = await got();
+      ok(/^0\.2,0\.2,0\.3,0\.4$/.test(one), `a drag on the picture draws a spot (${one})`);
+      ok(moved === '0.4,0.3,0.3,0.4', `dragging a spot moves it (${moved})`);
+      ok(
+        two.split(';').length === 2 && less.split(';').length === 1 && less.startsWith('0.05') && none === '',
+        `a tap takes one away, and Clear all of them (${two} | ${less} | ${none})`,
+      );
+      const px = await p.evaluate(s => {
+        const c = document.querySelector(s),
+          d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+        return [c.width / c.height, d.reduce((a, v, i) => a + (i % 4 < 3 ? v : 0), 0) / d.length];
+      }, inspector);
+      ok(Math.abs(px[0] - 1.78) < 0.05 && px[1] > 20, `it shows the picture that goes in (${px.map(v => v.toFixed(2))})`);
       ok(r.gl === 0 && r.errors.length === 0, 'no graphics errors' + (r.errors.length ? ': ' + r.errors : ''));
       ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
       await p.ctx.close();

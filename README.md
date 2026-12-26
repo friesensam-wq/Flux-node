@@ -140,7 +140,9 @@ link that opens live for anyone. Everything runs on the device with WebGL 2; not
   All three share `js/fields.js` (picture analysis, point tracking, markers, automatic detail for slower devices).
 - **Spatial Cell Decomposition** (`js/packs/cells-3d.js`): a picture or video cut into 3D boxes that stand still while the
   piece in each one turns by itself, as a solid relief, a point cloud or layers; at 0 it is the picture again, pixel for
-  pixel. Six inputs (picture, depth, subdivision, rotation, displacement, mask) and five outputs. Look: Spatial cells.
+  pixel. Boxes go on the whole picture, only on the subject (the default: a plain background gets
+  none), only on what moves, on one colour, where a mask is bright, or in spots drawn by hand on the picture.
+  Six inputs (picture, depth, subdivision, rotation, displacement, mask) and five outputs. Look: Spatial cells.
 - **AXIOM** (`js/packs/axiom-3d.js`): a machine that keeps taking itself apart, as a Look of 27 separate nodes.
 
 - **My projects.** Every project you change is kept on the device by itself, with a picture. Open, rename, copy or delete them from the project menu.

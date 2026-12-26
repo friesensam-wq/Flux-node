@@ -204,6 +204,13 @@ const editor = new Editor({
   cb: {
     commit,
     toast,
+    // a small copy of what goes into a node, for settings that are drawn on the picture
+    picture: (n, w) => {
+      const rt = scopeRunner()?.res.get(n.inputs[0]);
+      if (!rt?.tex || !rt.w) return null;
+      const k = w / Math.max(rt.w, rt.h);
+      return eng.snapshot(rt, Math.max(8, Math.round(rt.w * k)), Math.max(8, Math.round(rt.h * k)));
+    },
     onView: () => {
       updateViewerBar();
       commit();
