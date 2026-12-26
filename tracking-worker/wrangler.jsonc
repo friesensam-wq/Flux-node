@@ -1,0 +1,8 @@
+// Separate Workers Builds project. Set root directory to /tracking-worker
+// and production branch to codex/tracked-fragments. Run npx wrangler deploy there.
+{
+  "name": "flux-tracking",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "assets": { "directory": "../public" }
+}
