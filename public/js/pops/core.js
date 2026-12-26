@@ -165,6 +165,7 @@ export function particlePass(c, key, frag, set, u, s, { row0 = 0, rows = set.row
   gl.disable(gl.DEPTH_TEST);
   gl.disable(gl.SCISSOR_TEST);
   eng.setUniforms(p, u, s);
+  eng.clearRest(p, s);
   setArrays(eng, p, arrays);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
   return true;

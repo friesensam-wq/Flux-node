@@ -6181,6 +6181,98 @@ async function page(b, url, opts = {}) {
       await p.ctx.close();
     }
 
+    if (!only || only === 'health') {
+      console.log('Nothing piles up: every node hands back what it made, and makes nothing new while it just plays');
+      const p = await page(b, url);
+      const r = await p.evaluate(async () => {
+        const f = window.__flux,
+          g = f.graph,
+          { NODE_TYPES } = await import('./js/nodes.js'),
+          gl = f.eng.gl,
+          live = { Texture: 0, Framebuffer: 0, Renderbuffer: 0 },
+          made = { Texture: 0, Framebuffer: 0, Renderbuffer: 0 },
+          out = { left: [], busy: [], n: 0 };
+        window.requestAnimationFrame = () => 0;
+        await new Promise(r => setTimeout(r, 100));
+        const own = new Set();
+        for (const k in live) {
+          const mk = gl['create' + k].bind(gl),
+            del = gl['delete' + k].bind(gl);
+          gl['create' + k] = () => {
+            const x = mk();
+            own.add(x);
+            live[k]++;
+            made[k]++;
+            return x;
+          };
+          gl['delete' + k] = x => {
+            if (own.delete(x)) live[k]--;
+            return del(x);
+          };
+        }
+        g.size = () => ({ W: 160, H: 90 });
+        let t = 1;
+        const run = n => {
+          for (let i = 0; i < n; i++) {
+            f.runner.t = t += 0.04;
+            f.runner.frame(0.04, new Set());
+          }
+        };
+        for (const k of [...g.nodes.keys()]) g.remove(k);
+        const o = g.add('output');
+        run(2);
+        for (const type of Object.keys(NODE_TYPES)) {
+          if (['output', 'camera', 'screencap', 'blockin'].includes(type)) continue;
+          out.n++;
+          const seen = [];
+          for (let z = 0; z < 3; z++) {
+            const n = g.add(type),
+              a = g.add('noise');
+            if (NODE_TYPES[type].inputs) g.connect(a.id, n.id, 0);
+            g.connect(n.id, o.id, 0);
+            run(3);
+            const was = made.Texture + made.Framebuffer;
+            if (z === 2) {
+              run(4);
+              if (made.Texture + made.Framebuffer - was >= 4) out.busy.push(type);
+            }
+            g.remove(n.id);
+            g.remove(a.id);
+            run(2);
+            seen.push(live.Texture + live.Framebuffer + live.Renderbuffer);
+          }
+          if (seen[2] > seen[1] && seen[1] > seen[0]) out.left.push(type + ' ' + (seen[2] - seen[1]));
+        }
+        // a slot of a shader that is not used any more must not go on pointing at the picture being drawn
+        while (gl.getError());
+        const at = g.add('popattract', { params: { shape: 9 } });
+        g.connect(at.id, o.id, 0);
+        run(3);
+        g.remove(at.id);
+        g.connect(g.add('popattract').id, o.id, 0);
+        run(3);
+        out.gl = gl.getError();
+        out.errors = [...f.runner.errors];
+        return out;
+      });
+      ok(
+        r.left.length === 0,
+        `a deleted node leaves nothing behind in graphics memory (${r.n} nodes)` +
+          (r.left.length ? ': ' + r.left.length + ' do, ' + r.left.slice(0, 12).join(', ') : ''),
+      );
+      ok(
+        r.busy.length === 0,
+        'and makes no new pictures frame after frame' +
+          (r.busy.length ? ': ' + r.busy.length + ' do, ' + r.busy.slice(0, 12).join(', ') : ''),
+      );
+      ok(
+        r.gl === 0 && r.errors.length === 0,
+        `a new Attract after one that used a scan draws without a graphics error (${r.gl})` + (r.errors.length ? ': ' + r.errors : ''),
+      );
+      ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
+      await p.ctx.close();
+    }
+
     if (!only || only === 'fixes') {
       console.log('Eight things from a phone: parts, wires, lines of light, columns, names, numbers, lists, embroidery');
       const p = await page(b, url, { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });

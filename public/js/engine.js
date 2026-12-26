@@ -168,6 +168,33 @@ export class Engine {
     }
   }
 
+  // A picture slot of the shader that is given nothing this time still points at what it held the last time, and that
+  // may be the very picture about to be drawn into: the browser then refuses to draw at all. Such slots get plain black.
+  // For passes that hand over all their pictures at once; a program fed in several goes must not call this.
+  clearRest(p, s) {
+    const gl = this.gl;
+    if (!p.pics) {
+      p.pics = [];
+      const n = gl.getProgramParameter(p.prog, gl.ACTIVE_UNIFORMS);
+      for (let i = 0; i < n; i++) {
+        const a = gl.getActiveUniform(p.prog, i);
+        if (a?.type === gl.SAMPLER_2D && a.size === 1) p.pics.push(a.name);
+      }
+    }
+    let unit = 0;
+    for (const k in s) if (this.loc(p, k) !== null) unit++;
+    let at = -1;
+    for (const k of p.pics) {
+      if (k in s) continue;
+      if (at < 0) {
+        at = Math.min(unit, 15);
+        gl.activeTexture(gl.TEXTURE0 + at);
+        gl.bindTexture(gl.TEXTURE_2D, this.black);
+      }
+      gl.uniform1i(this.loc(p, k), at);
+    }
+  }
+
   // Draw a fullscreen pass into target (RT or null for the canvas)
   pass(key, frag, target, u = {}, s = {}) {
     const gl = this.gl;
@@ -183,6 +210,7 @@ export class Engine {
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.SCISSOR_TEST);
     this.setUniforms(p, u, s);
+    this.clearRest(p, s);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     return true;
   }

@@ -1078,7 +1078,6 @@ const defs = [
           ...CAM3D,
           style: 1,
           crawl: 0,
-          field: 170,
           zoom: 0.52,
           depth: 1,
           thr: 0.15,

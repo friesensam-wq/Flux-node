@@ -636,7 +636,7 @@ export class Runner {
     const e = this.eng;
     for (const k in st.tmps || {}) {
       const r = st.tmps[k];
-      if (!r || r.w !== st.sw || r.h !== st.sh || k === '__lock') continue;
+      if (!r || r.w !== st.frameW0 || r.h !== st.frameH0 || k === '__lock') continue;
       const n = e.rt(w, h, { depth: r.depth, eightBit: r.eightBit, f32: r.f32 });
       e.copy(r, n);
       e.free(r);
@@ -648,13 +648,9 @@ export class Runner {
     this.g = g;
   }
   freeAll() {
+    this.eng.free(this.demoRT);
     this.demoRT = null;
-    for (const [id, st] of this.states) {
-      const n = this.g.nodes.get(id);
-      const d = n && NODE_TYPES[n.type];
-      d?.dispose?.(st, this.eng);
-      for (const k in st.tmps || {}) this.eng.free(st.tmps[k]);
-    }
+    for (const id of [...this.states.keys()]) this.drop(id);
     for (const rt of this.rts.values()) this.eng.free(rt);
     this.rts.clear();
     this.states.clear();
@@ -682,12 +678,21 @@ export class Runner {
     e.free(this.demoRT);
     this.demoRT = null;
   }
+  // Everything a node made for itself. What the node's own dispose does not know of is found here: the picture it
+  // paints its lines or words on, the mask of what it found, and the small copy it reads back
+  freeState(def, st) {
+    const e = this.eng;
+    def?.dispose?.(st, e);
+    for (const k in st.tmps || {}) e.free(st.tmps[k]);
+    for (const k of ['tex', 'mtex', 'mk', 'atlas']) if (st[k] instanceof WebGLTexture) (e.gl.deleteTexture(st[k]), (st[k] = null));
+    for (const h of [st.hold, st.bright?.hold]) if (h?.rt) e.freeHold(h);
+    if (st.vrt?.fbo) (e.free(st.vrt), (st.vrt = null));
+  }
   drop(id) {
     const st = this.states.get(id);
-    const n = this.g.nodes.get(id);
     if (st) {
-      NODE_TYPES[n?.type]?.dispose?.(st, this.eng);
-      for (const k in st.tmps || {}) this.eng.free(st.tmps[k]);
+      // by now the node itself is usually gone, so what it was is kept with its state
+      this.freeState(NODE_TYPES[st.type0 || this.g.nodes.get(id)?.type], st);
       for (const k in st.fx || {}) this.freeAddon(st.fx[k]);
     }
     this.states.delete(id);
@@ -801,7 +806,7 @@ export class Runner {
         this.freeAddon(S);
         S = null;
       }
-      if (!S) S = st.fx[a.id] = { st: {}, out: eng.rt(W, H, { depth: !!ad.depth }), iso: eng.rt(W, H), res: eng.rt(W, H) };
+      if (!S) S = st.fx[a.id] = { type: a.type, st: {}, out: eng.rt(W, H, { depth: !!ad.depth }), iso: eng.rt(W, H), res: eng.rt(W, H) };
       const part = a.scope !== 1 && !!base;
       const U = { uRes: [W, H], uAspect: W / H, uTime: t, uHas: [1, 1], uThr: a.thr ?? 0.04, uPart: part ? 1 : 0, uMix: a.mix ?? 1 };
       let src = cur;
@@ -826,7 +831,7 @@ export class Runner {
   freeAddon(S) {
     if (!S) return;
     for (const r of [S.out, S.iso, S.res]) this.eng.free(r);
-    for (const k in S.st.tmps || {}) this.eng.free(S.st.tmps[k]);
+    this.freeState(NODE_TYPES[S.type], S.st);
   }
   effective(node, def, nodeH) {
     const P = {},
@@ -934,7 +939,7 @@ export class Runner {
     for (const n of sigs) {
       const def = NODE_TYPES[n.type];
       let st = this.states.get(n.id);
-      if (!st) this.states.set(n.id, (st = {}));
+      if (!st) this.states.set(n.id, (st = { type0: n.type }));
       const sins = n.inputs.map(s => (s == null ? undefined : this.vals.get(s))),
         sstr = n.inputs.map(s => (s == null ? undefined : this.streams.get(s)));
       st.stream = undefined;
@@ -1064,7 +1069,7 @@ export class Runner {
         continue;
       }
       let st = this.states.get(id);
-      if (!st) this.states.set(id, (st = {}));
+      if (!st) this.states.set(id, (st = { type0: n.type }));
       // the Common page: Lock keeps the picture the node had when it was locked
       const com = n.type === 'output' ? null : n.com;
       if (!com?.lock && st.tmps?.__lock) {
@@ -1086,9 +1091,9 @@ export class Runner {
         rt.fmt = fmt;
         this.rts.set(id, rt);
       }
-      if (st.sw && (st.sw !== w || st.sh !== h)) this.regrow(st, w, h);
-      st.sw = w;
-      st.sh = h;
+      if (st.frameW0 && (st.frameW0 !== w || st.frameH0 !== h)) this.regrow(st, w, h);
+      st.frameW0 = w;
+      st.frameH0 = h;
       const P = this.effective(n, def, h);
       const mk = P.wh_area | 0;
       const wet = P.wet !== undefined && (P.wet < 0.999 || mk > 0) && ins[0] && !def.depth;
