@@ -228,7 +228,11 @@ export class Editor {
       x1 = Math.max(...ns.map(n => n.x + NODE_W)),
       y1 = Math.max(...ns.map(n => n.y + this.nodeH(n)));
     const narrow = this.paneRect.w < 700;
-    const k = clamp(Math.min((this.paneRect.w - 70) / (x1 - x0), (this.paneRect.h - 90) / (y1 - y0)), narrow ? 0.55 : 0.3, 1.1);
+    const k = clamp(
+      Math.min((this.paneRect.w - 70) / (x1 - x0), (this.paneRect.h - 90) / (y1 - y0)),
+      narrow ? 0.55 : 0.3,
+      narrow ? 1.1 : 1.35,
+    );
     const cx = narrow && (x1 - x0) * k > this.paneRect.w - 32 ? 20 - x0 * k : (this.paneRect.w - (x1 - x0) * k) / 2 - x0 * k;
     this.view = { k, x: cx, y: (this.paneRect.h - (y1 - y0) * k) / 2 - y0 * k + 14 };
     this.applyView();
@@ -1516,7 +1520,8 @@ export class Editor {
     box.append(
       h('div', { class: 'insp-head' }, h('span', { class: 'insp-type', text: def.label }), tools),
       name,
-      h('p', { class: 'insp-desc', text: def.desc }),
+      // on a computer it is cut to two lines, so the sliders come first; a click shows the rest
+      h('p', { class: 'insp-desc', text: def.desc, title: def.desc, onclick: e => e.currentTarget.classList.toggle('all') }),
     );
     // an action with `when` shows only while it applies (an effector's Put a Cloner in front of it)
     const acts = (def.actions || []).filter(a => !a.when || a.when(n));

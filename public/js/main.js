@@ -1,3 +1,4 @@
+import { layOut, dividers, columns } from './layout.js';
 import { SCANS, parseScan, spacingOf } from './scan.js';
 import { MODELS, parseModel } from './geo/models.js';
 import { LUTS, parseCube } from './packs/colour-tools.js';
@@ -221,6 +222,7 @@ const editor = new Editor({
     // the map slides the node clear of its settings card only when the card is open; the first time a node is
     // picked out on a phone, say how to open its settings, since a tap no longer does
     onSelect: (id, open) => {
+      buildMode.uncover(id);
       if (open) buildMode.reveal(id);
       else if (id != null && buildMode.on() && !store.get(TAP_HINT)) {
         store.set(TAP_HINT, 1);
@@ -792,6 +794,7 @@ function syncConfigUI() {
   $('#aspect').value = graph.cfg.aspect;
   $('#quality').value = String(graph.cfg.height);
   document.documentElement.style.setProperty('--aspect', String(graph.aspect));
+  layOut(graph.aspect);
 }
 $('#aspect').addEventListener('change', e => {
   graph.cfg.aspect = e.target.value;
@@ -1505,8 +1508,33 @@ function placeCard() {
   document.body.classList.toggle('pb', pb);
   if (pb && insp.parentElement !== document.body) document.body.append(insp);
   else if (!pb && insp.parentElement !== side) side.append(insp);
+  // on a computer Save and Record are in the bar at the top, always in reach; on a phone they are under the picture
+  const wide = !narrow(),
+    acts = [$('#save'), $('#record')];
+  if (wide !== (acts[0].parentElement === $('.bar'))) {
+    if (wide) $('#share-btn').before(...acts);
+    else $('.vb-row.tools').append(...acts);
+  }
 }
+dividers(() => editor.measure());
 for (const b of document.querySelectorAll('.tabs button')) b.addEventListener('click', () => setMode(b.dataset.tab));
+// slide the map by so much, smoothly
+function glide(dx, dy) {
+  const v = editor.view,
+    x0 = v.x,
+    y0 = v.y,
+    t0 = performance.now(),
+    still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const step = now => {
+    const t = still ? 1 : Math.min(1, (now - t0) / 240),
+      e = 1 - (1 - t) ** 3;
+    v.x = x0 + dx * e;
+    v.y = y0 + dy * e;
+    editor.applyView();
+    if (t < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
 const buildMode = {
   on: () => narrow() && stage.dataset.tab === 'build' && !fs,
   // after a tap, slide the map so the chosen node sits above its settings card
@@ -1548,19 +1576,23 @@ const buildMode = {
     if (sx < 10) dx = 10 - sx;
     else if (sx + w > P.w - 10) dx = Math.max(10 - sx, P.w - 10 - (sx + w));
     if (!dx && !dy) return;
-    const x0 = v.x,
-      y0 = v.y,
-      t0 = performance.now(),
-      still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const step = now => {
-      const t = still ? 1 : Math.min(1, (now - t0) / 240),
-        e = 1 - (1 - t) ** 3;
-      v.x = x0 + dx * e;
-      v.y = y0 + dy * e;
-      editor.applyView();
-      if (t < 1) requestAnimationFrame(step);
-    };
-    requestAnimationFrame(step);
+    glide(dx, dy);
+  },
+  // On a computer the settings column opens beside the map when a node is picked. If it would cover that very node, the
+  // map slides over: after the time a double click takes, so the second click still finds the node where it was.
+  wasOpen: false,
+  uncover(id) {
+    const was = this.wasOpen;
+    this.wasOpen = id != null;
+    if (id == null || was || !columns() || fs) return;
+    setTimeout(() => {
+      const n = editor.graph.nodes.get(id);
+      if (!n || editor.sel !== id || editor.drag || !columns()) return;
+      editor.measure();
+      const v = editor.view,
+        over = v.x + (n.x + NODE_W) * v.k - (editor.paneRect.w - 24);
+      if (over > 0) glide(-Math.min(over, Math.max(0, v.x + n.x * v.k - 12)), 0);
+    }, 420);
   },
 };
 

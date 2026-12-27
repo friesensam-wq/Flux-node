@@ -6181,6 +6181,169 @@ async function page(b, url, opts = {}) {
       await p.ctx.close();
     }
 
+    if (!only || only === 'layout') {
+      console.log('How a laptop screen is shared out: map, settings and picture');
+      const p = await page(b, url, { viewport: { width: 1536, height: 730 } });
+      const sz = () =>
+        p.evaluate(() => {
+          const R = s => {
+            const e = document.querySelector(s),
+              r = e?.getBoundingClientRect();
+            return r && getComputedStyle(e).display !== 'none' ? [r.left, r.top, r.width, r.height].map(Math.round) : null;
+          };
+          return {
+            map: R('#graph'),
+            insp: R('#inspector'),
+            pic: R('#hole'),
+            view: R('#viewer'),
+            bar: document.querySelector('.bar').scrollWidth - innerWidth,
+          };
+        });
+      const shape = a =>
+        p.evaluate(a => {
+          const q = document.querySelector('#aspect');
+          q.value = a;
+          q.dispatchEvent(new Event('change'));
+        }, a);
+      const pick = id => p.evaluate(id => window.__flux.editor.select(id), id);
+      const drag = async (sel, dx, dy) => {
+        const r = await p.locator(sel).boundingBox(),
+          x = r.x + r.width / 2,
+          y = r.y + r.height / 2;
+        await p.mouse.move(x, y);
+        await p.mouse.down();
+        await p.mouse.move(x + dx, y + dy, { steps: 5 });
+        await p.mouse.up();
+      };
+      await p.evaluate(() => {
+        const f = window.__flux,
+          g = f.graph;
+        g.cfg.height = 360;
+        for (const k of [...g.nodes.keys()]) g.remove(k);
+        const a = g.add('noise', { x: 0, y: 0 }),
+          c = g.add('blur', { x: 300, y: 0 }),
+          o = g.add('output', { x: 1000, y: 0 });
+        g.connect(a.id, c.id, 0);
+        g.connect(c.id, o.id, 0);
+        window.ID = [a.id, c.id, o.id];
+        f.editor.sync();
+        f.editor.fit();
+      });
+      const [first, , last] = await p.evaluate(() => window.ID);
+      await shape('9:16');
+      const t0 = await sz();
+      ok(!t0.insp && t0.map[2] > 1100, `a tall picture with nothing picked: no settings, all the rest is map (${t0.map[2]} wide)`);
+      ok(
+        t0.pic[3] > 500 && Math.abs(t0.pic[2] / t0.pic[3] - 9 / 16) < 0.01,
+        `and the picture fills its column (${t0.pic[2]}x${t0.pic[3]})`,
+      );
+      await p.evaluate(() => window.__flux.editor.fit());
+      const nodeAt = id =>
+        p.evaluate(
+          id =>
+            (r => [r.left + r.width / 2, r.top + 14, r.right])(document.querySelector(`.node[data-id="${id}"]`).getBoundingClientRect()),
+          id,
+        );
+      const at = await nodeAt(last);
+      await p.mouse.dblclick(at[0], at[1]);
+      const t1 = await sz();
+      ok(
+        t1.insp && t1.insp[3] > 640 && t1.insp[0] >= t1.map[0] + t1.map[2] - 1 && t1.view[0] >= t1.insp[0] + t1.insp[2] - 1,
+        `picking a node opens the settings between them, full height (${t1.insp})`,
+      );
+      await p.waitForTimeout(900);
+      const now = await nodeAt(last),
+        sel = await p.evaluate(() => window.__flux.editor.sel);
+      ok(
+        sel === last && now[2] <= t1.map[2],
+        `a node the settings would cover slides into view and stays picked, double click or not (${Math.round(now[2])} of ${t1.map[2]})`,
+      );
+      const row = await p.evaluate(() => (r => r.top)(document.querySelector('#inspector .row').getBoundingClientRect()));
+      ok(row < 420, `sliders start near the top (${Math.round(row)})`);
+      await pick(await p.evaluate(() => window.ID[1]));
+      const chips = await p.evaluate(() => {
+        const r = document.querySelector('#inspector').getBoundingClientRect(),
+          f = window.__flux,
+          n = f.graph.add('embroidery', { x: 0, y: 300 });
+        f.editor.sync();
+        f.editor.select(n.id);
+        const c = [...document.querySelectorAll('.insp-presets .chip')].filter(e => e.getBoundingClientRect().right < r.right).length;
+        f.editor.select(window.ID[2]);
+        f.graph.remove(n.id);
+        f.editor.sync();
+        return c;
+      });
+      ok(chips >= 1, `Quick looks can be seen (${chips} at once, the rest by scrolling)`);
+      await drag('.split.mid', -60, 0);
+      const t2 = await sz();
+      ok(
+        t2.view[2] >= t1.view[2] + 55 && t2.insp[2] <= t1.insp[2] - 28 && Math.abs(t2.map[2] - t1.map[2]) < 40,
+        `the line beside the picture makes it bigger (${t1.view[2]} to ${t2.view[2]})`,
+      );
+      await drag('.split.edge', -80, 0);
+      const t3 = await sz();
+      ok(t3.map[2] <= t2.map[2] - 75, `the line beside the map gives the settings more (${t2.insp[2]} to ${t3.insp[2]})`);
+      await p.reload();
+      await p.waitForSelector('.node');
+      await shape('9:16');
+      await pick(first);
+      const t4 = await sz();
+      ok(
+        Math.abs(t4.view[2] - t3.view[2]) < 3 && Math.abs(t4.insp[2] - t3.insp[2]) < 3,
+        'and it is all still so after opening the page again',
+      );
+      await drag('.split.edge', -2000, 0);
+      const t5 = await sz();
+      ok(t5.map[2] >= 330, `the map cannot be squeezed away (${t5.map[2]})`);
+      const e = await p.locator('.split.edge').boundingBox();
+      await p.mouse.dblclick(e.x, e.y + 200);
+      await shape('16:9');
+      const w = await sz();
+      ok(
+        w.insp[1] > w.view[1] + 200 && Math.abs(w.insp[0] - w.view[0]) < 3 && w.pic[2] > 420,
+        `a wide picture goes across the top with the settings under it (${w.pic[2]}x${w.pic[3]})`,
+      );
+      await drag('.split.mid', 0, -70);
+      const w2 = await sz();
+      ok(
+        w2.pic[3] < w.pic[3] - 40 && w2.insp[3] > w.insp[3] + 40,
+        `the line between them moves too (${w.insp[3]} to ${w2.insp[3]} of settings)`,
+      );
+      const m = await p.locator('.split.mid').boundingBox();
+      await p.mouse.dblclick(m.x + 40, m.y);
+      const fit = [];
+      for (const width of [1920, 1536, 1366, 1280, 1180, 1024, 920]) {
+        await p.setViewportSize({ width, height: 720 });
+        for (const a of ['9:16', '1:1', '16:9', '21:9']) {
+          await shape(a);
+          await p.waitForTimeout(30);
+          const q = await sz();
+          const tools = await p.evaluate(() =>
+            [...document.querySelectorAll('.bar .btn, .bar .icon-btn, .viewer-bar select, .viewer-bar .icon-btn, .insp-tools button')]
+              .filter(e => e.offsetParent)
+              .every(e => (r => r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1)(e.getBoundingClientRect())),
+          );
+          if (q.bar > 0 || !tools || q.map[2] < 330 || q.pic[2] < 120) fit.push(width + ' ' + a + ' ' + JSON.stringify(q));
+        }
+      }
+      ok(fit.length === 0, 'everything fits from a small window to a big screen' + (fit.length ? ': ' + fit.slice(0, 3).join(' | ') : ''));
+      await p.setViewportSize({ width: 1366, height: 720 });
+      await p.keyboard.press('f');
+      const full = await sz();
+      ok(full.pic[2] === 1366 && full.pic[3] === 720, 'full screen still fills the screen');
+      await p.keyboard.press('Escape');
+      await p.setViewportSize({ width: 390, height: 844 });
+      await p.waitForTimeout(80);
+      const ph = await p.evaluate(() => [
+        document.querySelector('#save').closest('.viewer') !== null,
+        getComputedStyle(document.querySelector('.split')).display,
+        document.querySelector('#graph').clientWidth,
+      ]);
+      ok(ph.join() === 'true,none,390', `a phone keeps its own layout (${ph})`);
+      ok(p.errs.length === 0, 'no console errors' + (p.errs.length ? ': ' + p.errs.slice(0, 3).join(' | ') : ''));
+      await p.ctx.close();
+    }
+
     if (!only || only === 'health') {
       console.log('Nothing piles up: every node hands back what it made, and makes nothing new while it just plays');
       const p = await page(b, url);

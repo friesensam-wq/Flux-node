@@ -147,6 +147,8 @@ link that opens live for anyone. Everything runs on the device with WebGL 2; not
   pixel. Boxes go on the whole picture, only on the subject (the default: a plain background gets
   none), only on what moves, on one colour, where a mask is bright, or in spots drawn by hand on the picture.
   Six inputs (picture, depth, subdivision, rotation, displacement, mask) and five outputs. Look: Spatial cells.
+- **Laptop layout** (`js/layout.js`, the end of `orbit.css`): a tall or square picture gets its own full-height column with
+  the settings beside it; a wide one goes on top with the settings under it. The lines between can be dragged.
 - **Any shape in parts** (`js/geo/parts.js`): the AXIOM nodes that move parts (Move along axes, Slide parts out, Lines of
   light and the rest) take any 3D shape or picture: a shape is sawn into about seventy solid parts, a picture into tiles.
 - **AXIOM** (`js/packs/axiom-3d.js`): a machine that keeps taking itself apart, as a Look of 27 separate nodes.
